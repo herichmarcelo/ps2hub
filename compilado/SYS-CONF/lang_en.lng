@@ -1,0 +1,105 @@
+# ==============================================================================
+# PS2 HUB / NULD Launcher - English Translation File
+# Place this file in mc0:/SYS-CONF/, mass:/SYS-CONF/, or host:SYS-CONF/
+# ==============================================================================
+
+lang_id=en
+lang_name=English (US)
+
+# Main Menu (Hub)
+app.title=PS2 HUB
+home.games=My Games
+home.files=Files
+home.utilities=Utilities
+home.store=Store
+home.downloads=Downloads
+home.settings=Settings
+
+# Subtitles
+games.subtitle=Launch ISOs via OPL / Neutrino
+files.subtitle=USB, MC and HDD File Manager
+utils.subtitle=Memory Card and PS2 HDD Manager
+store.subtitle=Download Homebrews and Apps
+dl.subtitle=Queue and installed packages
+set.subtitle=Network, Video and System
+
+# Common Navigation Hints
+hint.select=Select
+hint.open=Open
+hint.back=Back
+hint.navigate=Navigate
+hint.change=Change Option
+hint.save=Save
+hint.cancel=Cancel
+hint.switch_tab=Switch Tab
+hint.edit_octets=Edit Octets
+hint.type_name=Type Name
+hint.type_text=Type Text
+hint.launch=Launch
+hint.options=Options
+hint.filter=Filter
+
+# Alerts & Errors
+err.neutrino_title=Neutrino Not Found
+err.neutrino_msg1=The Neutrino plugin was not found in the SYS-LOAD/ folder.
+err.neutrino_msg3=Copy Neutrino files to your USB drive (mass:).
+err.ok=OK (Close)
+
+# Settings Categories (Tabs)
+tab.general=General & Language
+tab.network=Network & SMB (SMB2/3)
+tab.store=Store & Storage
+tab.boot=Launchers & Boot
+tab.hardware=PS2 Hardware
+
+# Tab 0: General & Language
+opt.language=Interface Language
+opt.language.desc=Changes the language of menus, buttons and system notifications.
+opt.theme=Theme / Accent Color
+opt.theme.desc=Primary accent color for active cards, highlights and borders.
+opt.video_mode=Video Resolution
+opt.video_mode.desc=Native Graphics Synthesizer output video resolution.
+opt.waves_bg=Background Waves
+opt.waves_bg.desc=Bioluminescent animated wave effect over carbon background.
+
+# Tab 1: Network & SMB
+opt.smb_proto=SMB Protocol
+opt.smb_proto.desc=Network protocol version. SMB2/3 required for Windows 10/11 and modern Linux.
+opt.smb_port=SMB Connection Port
+opt.smb_port.desc=Standard TCP communication port for the file sharing service.
+opt.net_mode=Network IP Mode
+opt.net_mode.desc=Automatic assignment via DHCP or static manual configuration with octet editing.
+opt.ip_addr=PS2 IP Address
+opt.ip_addr.desc=Fixed IP address assigned to this console. Press [X] to edit octets.
+opt.netmask=Subnet Mask
+opt.netmask.desc=Subnet mask identifying the local network range. Press [X] to edit.
+opt.gateway=Default Gateway (Router)
+opt.gateway.desc=Router IP address that connects the local network to internet. Press [X] to edit.
+opt.dns=DNS Server
+opt.dns.desc=Internet domain name resolution server for downloads. Press [X] to edit.
+opt.smb_addr_type=SMB Server Address Type
+opt.smb_addr_type.desc=Define the file sharing host using IPv4 address or NetBIOS hostname.
+opt.smb_server=File Server (IP/Host)
+opt.smb_server.desc=IP address or hostname of the PC/NAS sharing the games folder. Press [X] to edit.
+opt.smb_auth=SMB Authentication
+opt.smb_auth.desc=Login method for the shared folder on the local network.
+opt.smb_user=SMB Network Username
+opt.smb_user.desc=Username for logging into the computer with the shared folder. Press [X] to edit.
+opt.smb_password=SMB Network Password
+opt.smb_password.desc=Password for the network user. Press [X] to type via virtual keyboard.
+
+# Tab 2: Store & Storage
+opt.store_dest=Download Destination
+opt.store_dest.desc=Target storage device for saving downloaded games, homebrews and covers.
+opt.store_auto=Package Auto-Installation
+opt.store_auto.desc=Automatically extract ZIP archives and place ELFs in /APPS upon download.
+
+# Tab 3: Launchers & Boot
+opt.ps2_runner=Default PS2 Game Runner
+opt.ps2_runner.desc=Primary execution engine for loading and running PS2 ISOs.
+opt.ps1_runner=PS1 Game Runner
+opt.ps1_runner.desc=Native launcher for PlayStation 1 games (.VCD) via POPStarter.
+opt.quick_boot=Quick Boot
+opt.quick_boot.desc=Skip PlayStation 2 BIOS intro animation and boot directly into games.
+opt.hdd_support=Internal HDD (ATA) Support
+opt.hdd_support.desc=Automatic initialization and partition mounting for internal PS2 HDD.

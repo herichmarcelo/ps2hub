@@ -1,0 +1,40 @@
+# Build artifacts
+*.o
+*.map
+build/
+obj/
+*.log
+*.bak
+*.pyc
+__pycache__/
+
+# Binários gerados na raiz (o release oficial fica em compilado/ e nas GitHub Releases)
+/*.elf
+
+# Imagens de disco, ROMs e arquivos compactados de teste (>100MB não permitidos no GitHub)
+*.iso
+*.ISO
+*.zso
+*.ZSO
+*.vcd
+*.VCD
+*.cso
+*.CSO
+*.bin
+*.BIN
+*.rar
+*.zip
+*.7z
+*.img
+
+# Diretórios de mídias pesadas de teste e referências
+compilado/DVD/
+compilado/CD/
+compilado/POPS/
+compilado/EMULADORES/
+compilado/VMC/
+ref_*/
+
+# Sistema operacional
+.DS_Store
+Thumbs.db

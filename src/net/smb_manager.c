@@ -1,0 +1,488 @@
+#include "net/smb_manager.h"
+#include "net/net_manager.h"
+#include "irx/irx_modules.h"
+#include "util/log.h"
+#include "util/ini.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <stdint.h>
+#include <time.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <dirent.h>
+
+#include <kernel.h>
+#include <sifrpc.h>
+#include <loadfile.h>
+#include <ps2smb.h>
+
+#include <smb2/smb2.h>
+#include <smb2/libsmb2.h>
+
+extern void *_gp;
+
+/* Declaração de devctl para módulos IOP sem conflitar tipos POSIX stat */
+int fileXioDevctl(const char *name, int cmd, void *arg, unsigned int arglen, void *buf, unsigned int buflen);
+
+/* Stub obrigatório para libsmb2 compilar no PlayStation 2 EE */
+int gethostname(char *name, size_t len)
+{
+    if (name && len > 0) {
+        strncpy(name, "PS2HUB", len - 1);
+        name[len - 1] = '\0';
+    }
+    return 0;
+}
+
+static volatile SmbState s_smb_state = SMB_STATE_OFF;
+static volatile int s_smb_running = 0;
+static volatile int s_connect_req = 0;
+static volatile int s_disconnect_req = 0;
+
+static char s_smb_stack[16384] __attribute__((aligned(16)));
+static int  s_smb_thread_id = -1;
+
+static struct smb2_context *s_smb2_ctx = NULL;
+static int s_smbman_loaded  = 0;
+static int s_smb1_logged_on = 0;
+
+static void smb_worker_thread(void *arg)
+{
+    (void)arg;
+    s_smb_running = 1;
+
+    while (s_smb_running) {
+        if (s_disconnect_req) {
+            s_disconnect_req = 0;
+            if (s_smb2_ctx) {
+                smb2_destroy_context(s_smb2_ctx);
+                s_smb2_ctx = NULL;
+            }
+            if (s_smb1_logged_on) {
+                fileXioDevctl("smb:", SMB_DEVCTL_LOGOFF, NULL, 0, NULL, 0);
+                s_smb1_logged_on = 0;
+            }
+            s_smb_state = SMB_STATE_OFF;
+            log_info("SMB: Desconectado com sucesso");
+        }
+
+        if (s_connect_req) {
+            s_connect_req = 0;
+
+            /* 1. Aguarda conectividade de rede (link físico e IP) */
+            if (!net_manager_is_connected()) {
+                s_smb_state = SMB_STATE_WAIT_NET;
+                int wait_count = 0;
+                while (s_smb_running && !net_manager_is_connected() && wait_count < 60) {
+                    usleep(200000); /* 200ms */
+                    wait_count++;
+                }
+                if (!net_manager_is_connected()) {
+                    log_warn("SMB: Pilha de rede nao conectada apos timeout. Conexao SMB suspensa.");
+                    s_smb_state = SMB_STATE_WAIT_NET;
+                    continue;
+                }
+            }
+
+            LauncherConfig *cfg = ini_get();
+            if (!cfg || cfg->smb_server[0] == '\0') {
+                log_warn("SMB: Servidor nao definido nas configuracoes");
+                s_smb_state = SMB_STATE_ERROR;
+                continue;
+            }
+
+            if (cfg->smb_share[0] == '\0') {
+                strncpy(cfg->smb_share, "ps2smb", sizeof(cfg->smb_share) - 1);
+            }
+
+            s_smb_state = SMB_STATE_CONNECTING;
+            log_info("SMB: Conectando a '%s/%s' (Proto: %s, Porta: %d)...",
+                     cfg->smb_server, cfg->smb_share,
+                     (cfg->smb_proto == 0) ? "SMB2/3" : "SMB1", cfg->smb_port);
+
+            if (cfg->smb_proto == 0) {
+                /* ─── Modo Moderno: SMB2 / SMB3 via libsmb2 no EE ───────── */
+                if (s_smb2_ctx) {
+                    smb2_destroy_context(s_smb2_ctx);
+                    s_smb2_ctx = NULL;
+                }
+
+                s_smb2_ctx = smb2_init_context();
+                if (!s_smb2_ctx) {
+                    log_error("SMB2: Falha ao alocar contexto smb2");
+                    s_smb_state = SMB_STATE_ERROR;
+                    continue;
+                }
+
+                /* Habilita e suporta assinatura obrigatória para compatibilidade com Windows 11 */
+                smb2_set_security_mode(s_smb2_ctx, SMB2_NEGOTIATE_SIGNING_ENABLED | SMB2_NEGOTIATE_SIGNING_REQUIRED);
+                smb2_set_timeout(s_smb2_ctx, 5); /* 5s timeout max */
+
+                const char *user = (cfg->smb_user[0] && strcasecmp(cfg->smb_user, "guest") != 0)
+                                   ? cfg->smb_user : "GUEST";
+                smb2_set_user(s_smb2_ctx, user);
+
+                if (cfg->smb_password[0]) {
+                    smb2_set_password(s_smb2_ctx, cfg->smb_password);
+                }
+
+                int ret = smb2_connect_share(s_smb2_ctx, cfg->smb_server, cfg->smb_share, user);
+                if (ret < 0) {
+                    const char *err = smb2_get_error(s_smb2_ctx);
+                    log_warn("SMB2: Erro ao conectar share '%s/%s': %s (ret=%d)",
+                             cfg->smb_server, cfg->smb_share, err ? err : "desconhecido", ret);
+
+                    if (err && (strstr(err, "LOGON_FAILURE") || strstr(err, "ACCESS_DENIED"))) {
+                        s_smb_state = SMB_STATE_AUTH_FAILED;
+                    } else if (err && (strstr(err, "BAD_NETWORK_NAME") || strstr(err, "NOT_FOUND"))) {
+                        s_smb_state = SMB_STATE_SHARE_NOT_FOUND;
+                    } else {
+                        s_smb_state = SMB_STATE_SERVER_DOWN;
+                    }
+
+                    smb2_destroy_context(s_smb2_ctx);
+                    s_smb2_ctx = NULL;
+                } else {
+                    s_smb_state = SMB_STATE_CONNECTED;
+                    log_info("SMB2: Conexao estabelecida com sucesso em '%s/%s'!",
+                             cfg->smb_server, cfg->smb_share);
+                }
+            } else {
+                /* ─── Modo Legado: SMB1 via smbman.irx no IOP ───────────── */
+                if (!s_smbman_loaded) {
+                    iop_mod_lock();
+                    int ret = 0;
+                    int id = SifExecModuleBuffer(smbman_irx, size_smbman_irx, 0, NULL, &ret);
+                    iop_mod_unlock();
+                    if (id < 0 || ret == 1) {
+                        log_error("SMB1: Falha ao carregar smbman.irx (id=%d ret=%d)", id, ret);
+                        s_smb_state = SMB_STATE_ERROR;
+                        continue;
+                    }
+                    s_smbman_loaded = 1;
+                    log_info("SMB1: smbman.irx carregado no IOP");
+                }
+
+                smbLogOn_in_t logon;
+                memset(&logon, 0, sizeof(logon));
+                snprintf(logon.serverIP, sizeof(logon.serverIP), "%.15s", cfg->smb_server);
+                logon.serverPort = cfg->smb_port;
+                snprintf(logon.User, sizeof(logon.User), "%.31s", cfg->smb_user[0] ? cfg->smb_user : "GUEST");
+                snprintf(logon.Password, sizeof(logon.Password), "%.31s", cfg->smb_password);
+                logon.PasswordType = PLAINTEXT_PASSWORD;
+
+                int ret = fileXioDevctl("smb:", SMB_DEVCTL_LOGON, (void *)&logon, sizeof(logon), NULL, 0);
+                if (ret != 0) {
+                    log_warn("SMB1: Logon falhou com codigo 0x%X", ret);
+                    if (ret == SMB_DEVCTL_LOGON_ERR_LOGON) {
+                        s_smb_state = SMB_STATE_AUTH_FAILED;
+                    } else {
+                        s_smb_state = SMB_STATE_SERVER_DOWN;
+                    }
+                    continue;
+                }
+
+                smbOpenShare_in_t share;
+                memset(&share, 0, sizeof(share));
+                strncpy(share.ShareName, cfg->smb_share, sizeof(share.ShareName) - 1);
+                strncpy(share.Password, cfg->smb_password, sizeof(share.Password) - 1);
+                share.PasswordType = PLAINTEXT_PASSWORD;
+
+                ret = fileXioDevctl("smb:", SMB_DEVCTL_OPENSHARE, (void *)&share, sizeof(share), NULL, 0);
+                if (ret != 0) {
+                    log_warn("SMB1: OpenShare '%s' falhou: 0x%X", cfg->smb_share, ret);
+                    s_smb_state = SMB_STATE_SHARE_NOT_FOUND;
+                    fileXioDevctl("smb:", SMB_DEVCTL_LOGOFF, NULL, 0, NULL, 0);
+                    continue;
+                }
+
+                s_smb1_logged_on = 1;
+                s_smb_state = SMB_STATE_CONNECTED;
+                log_info("SMB1: Conectado e compartilhamento '%s' aberto!", cfg->smb_share);
+            }
+        }
+
+        usleep(250000); /* 250ms */
+    }
+}
+
+void smb_manager_init(void)
+{
+    s_smb_state = SMB_STATE_OFF;
+    s_connect_req = 0;
+    s_disconnect_req = 0;
+
+    if (s_smb_thread_id < 0) {
+        ee_thread_t th;
+        memset(&th, 0, sizeof(th));
+        th.func = smb_worker_thread;
+        th.stack = s_smb_stack;
+        th.stack_size = sizeof(s_smb_stack);
+        th.gp_reg = &_gp;
+        th.initial_priority = 0x48;
+        s_smb_thread_id = CreateThread(&th);
+        if (s_smb_thread_id >= 0) {
+            StartThread(s_smb_thread_id, NULL);
+            log_info("SMB: Thread de suporte assincrono iniciada (id=%d)", s_smb_thread_id);
+        } else {
+            log_error("SMB: Falha ao criar thread de suporte (ret=%d)", s_smb_thread_id);
+        }
+    }
+}
+
+void smb_manager_connect(void)
+{
+    if (s_smb_thread_id < 0) {
+        smb_manager_init();
+    }
+    s_connect_req = 1;
+}
+
+void smb_manager_disconnect(void)
+{
+    s_disconnect_req = 1;
+}
+
+SmbState smb_manager_get_state(void)
+{
+    return s_smb_state;
+}
+
+int smb_manager_is_connected(void)
+{
+    return (s_smb_state == SMB_STATE_CONNECTED);
+}
+
+const char *smb_manager_get_status_str(void)
+{
+    switch (s_smb_state) {
+    case SMB_STATE_OFF:             return "Desativado";
+    case SMB_STATE_WAIT_NET:        return "Aguardando Rede...";
+    case SMB_STATE_CONNECTING:      return "Conectando ao Servidor...";
+    case SMB_STATE_CONNECTED:       return "Conectado e Operacional";
+    case SMB_STATE_AUTH_FAILED:     return "Erro: Usuario / Senha Invalidos";
+    case SMB_STATE_SHARE_NOT_FOUND: return "Erro: Pasta Compartilhada Inexistente";
+    case SMB_STATE_SERVER_DOWN:     return "Erro: Servidor Inacessivel / Timeout";
+    case SMB_STATE_ERROR:           return "Erro de Comunicacao SMB";
+    default:                        return "Desconhecido";
+    }
+}
+
+const char *smb_manager_get_server(void)
+{
+    LauncherConfig *cfg = ini_get();
+    return cfg ? cfg->smb_server : "";
+}
+
+const char *smb_manager_get_share(void)
+{
+    LauncherConfig *cfg = ini_get();
+    return cfg ? cfg->smb_share : "";
+}
+
+int smb_manager_list_dir(const char *subpath, SmbDirCallback cb, void *user_data)
+{
+    if (s_smb_state != SMB_STATE_CONNECTED) {
+        return -1;
+    }
+
+    LauncherConfig *cfg = ini_get();
+    if (!cfg) return -1;
+
+    /* Remove prefixos redundantes ("smb:/", "smb:", "/") */
+    char clean[256];
+    const char *p = subpath ? subpath : "";
+    if (strncmp(p, "smb:/", 5) == 0) p += 5;
+    else if (strncmp(p, "smb:", 4) == 0) p += 4;
+    while (*p == '/') p++;
+    strncpy(clean, p, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
+    int clen = strlen(clean);
+    if (clen > 0 && clean[clen - 1] == '/') clean[clen - 1] = '\0';
+
+    if (cfg->smb_proto == 0) {
+        /* SMB2 / SMB3 moderno via libsmb2 */
+        if (!s_smb2_ctx) return -1;
+
+        struct smb2dir *dir = smb2_opendir(s_smb2_ctx, clean);
+        if (!dir) {
+            log_info("SMB2: Pasta '%s' vazia ou inexistente no compartilhamento", clean);
+            return 0;
+        }
+
+        int count = 0;
+        struct smb2dirent *ent;
+        while ((ent = smb2_readdir(s_smb2_ctx, dir)) != NULL) {
+            if (!ent->name || strcmp(ent->name, ".") == 0 || strcmp(ent->name, "..") == 0)
+                continue;
+
+            int is_dir = (ent->st.smb2_type == SMB2_TYPE_DIRECTORY);
+            if (cb) {
+                cb(ent->name, (uint64_t)ent->st.smb2_size, is_dir, user_data);
+            }
+            count++;
+        }
+        smb2_closedir(s_smb2_ctx, dir);
+        return count;
+    } else {
+        /* SMB1 legado via fileXio/libcglue */
+        char smb_path[300];
+        if (clean[0]) {
+            snprintf(smb_path, sizeof(smb_path), "smb:/%s", clean);
+        } else {
+            snprintf(smb_path, sizeof(smb_path), "smb:/");
+        }
+
+        DIR *d = opendir(smb_path);
+        if (!d) return 0;
+
+        int count = 0;
+        struct dirent *ent;
+        while ((ent = readdir(d)) != NULL) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+                continue;
+
+            int is_dir = (ent->d_type == DT_DIR || !strchr(ent->d_name, '.'));
+            if (cb) {
+                cb(ent->d_name, 0, is_dir, user_data);
+            }
+            count++;
+        }
+        closedir(d);
+        return count;
+    }
+}
+
+int smb_manager_download_file(const char *smb_rel_path, const char *dest_local_path, SmbProgressCallback progress_cb)
+{
+    if (!smb_rel_path || !dest_local_path)
+        return -1;
+
+    LauncherConfig *cfg = ini_get();
+    if (!cfg) return -1;
+
+    /* Remove prefixos redundantes ("smb:/", "smb:", "/") */
+    char clean[256];
+    const char *p = smb_rel_path;
+    if (strncmp(p, "smb:/", 5) == 0) p += 5;
+    else if (strncmp(p, "smb:", 4) == 0) p += 4;
+    while (*p == '/') p++;
+    strncpy(clean, p, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
+    int clen = strlen(clean);
+    if (clen > 0 && clean[clen - 1] == '/') clean[clen - 1] = '\0';
+
+    log_info("SMB: Baixando '%s' para '%s'...", clean, dest_local_path);
+
+    /* Garante criacao do diretorio pai caso nao exista */
+    char dir_buf[256];
+    strncpy(dir_buf, dest_local_path, sizeof(dir_buf) - 1);
+    dir_buf[sizeof(dir_buf) - 1] = '\0';
+    char *last_slash = strrchr(dir_buf, '/');
+    if (last_slash) {
+        *last_slash = '\0';
+        mkdir(dir_buf, 0777);
+    }
+
+    /* Aloca buffer de transferencia de 32 KB */
+    uint8_t *chunk = (uint8_t *)malloc(32768);
+    if (!chunk) {
+        log_error("SMB: Falha de alocacao para buffer de 32KB");
+        return -1;
+    }
+
+    FILE *fout = fopen(dest_local_path, "wb");
+    if (!fout) {
+        log_error("SMB: Falha ao abrir destino '%s' para escrita", dest_local_path);
+        free(chunk);
+        return -2;
+    }
+
+    if (cfg->smb_proto == 0) {
+        /* SMB2 / SMB3 moderno via libsmb2 */
+        if (!s_smb2_ctx) {
+            log_error("SMB2: Contexto libsmb2 nao conectado");
+            fclose(fout);
+            remove(dest_local_path);
+            free(chunk);
+            return -3;
+        }
+
+        struct smb2_stat_64 st;
+        size_t total_size = 0;
+        if (smb2_stat(s_smb2_ctx, clean, &st) == 0) {
+            total_size = (size_t)st.smb2_size;
+        }
+
+        struct smb2fh *fh = smb2_open(s_smb2_ctx, clean, O_RDONLY);
+        if (!fh) {
+            log_error("SMB2: Arquivo '%s' nao encontrado no servidor", clean);
+            fclose(fout);
+            remove(dest_local_path);
+            free(chunk);
+            return -4;
+        }
+
+        size_t done = 0;
+        int nread = 0;
+        while ((nread = smb2_read(s_smb2_ctx, fh, chunk, 32768)) > 0) {
+            fwrite(chunk, 1, nread, fout);
+            done += nread;
+            if (progress_cb) {
+                progress_cb(done, total_size);
+            }
+        }
+        smb2_close(s_smb2_ctx, fh);
+    } else {
+        /* SMB1 legado via fileXio/libcglue */
+        char smb_path[300];
+        snprintf(smb_path, sizeof(smb_path), "smb:/%s", clean);
+        FILE *fin = fopen(smb_path, "rb");
+        if (!fin) {
+            log_error("SMB1: Falha ao abrir '%s'", smb_path);
+            fclose(fout);
+            remove(dest_local_path);
+            free(chunk);
+            return -4;
+        }
+
+        fseek(fin, 0, SEEK_END);
+        size_t total_size = (size_t)ftell(fin);
+        fseek(fin, 0, SEEK_SET);
+
+        size_t done = 0;
+        size_t nread = 0;
+        while ((nread = fread(chunk, 1, 32768, fin)) > 0) {
+            fwrite(chunk, 1, nread, fout);
+            done += nread;
+            if (progress_cb) {
+                progress_cb(done, total_size);
+            }
+        }
+        fclose(fin);
+    }
+
+    fclose(fout);
+    free(chunk);
+    log_info("SMB: Download de '%s' concluido com sucesso em '%s'", clean, dest_local_path);
+    return 0;
+}
+
+void smb_manager_shutdown(void)
+{
+    s_smb_running = 0;
+    if (s_smb2_ctx) {
+        smb2_destroy_context(s_smb2_ctx);
+        s_smb2_ctx = NULL;
+    }
+    if (s_smb1_logged_on) {
+        fileXioDevctl("smb:", SMB_DEVCTL_LOGOFF, NULL, 0, NULL, 0);
+        s_smb1_logged_on = 0;
+    }
+    s_smb_state = SMB_STATE_OFF;
+}
