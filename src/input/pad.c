@@ -1,4 +1,5 @@
 #include "input/pad.h"
+#include "input/usb_pad_mgr.h"
 #include "util/log.h"
 
 #include <kernel.h>
@@ -18,16 +19,18 @@ int pad_init(void)
     if (padPortOpen(0, 0, s_pad_buf) == 0) {
         log_error("padPortOpen falhou");
         s_ready = 0;
-        return -1;
+    } else {
+        s_ready = 1;
+        log_info("Pad porta 0 aberto");
     }
 
-    s_ready = 1;
-    log_info("Pad porta 0 aberto");
-    return 0;
+    usb_pad_mgr_init();
+    return s_ready ? 0 : -1;
 }
 
 void pad_shutdown(void)
 {
+    usb_pad_mgr_shutdown();
     if (s_ready) {
         padPortClose(0, 0);
         padEnd();
@@ -39,23 +42,26 @@ void pad_shutdown(void)
 void pad_poll(void)
 {
     struct padButtonStatus btn;
-    uint32_t raw;
+    uint32_t raw = 0;
     int state;
     int n;
 
     s_pressed = 0;
-    if (!s_ready)
-        return;
+    if (s_ready) {
+        state = padGetState(0, 0);
+        if (state == PAD_STATE_STABLE || state == PAD_STATE_FINDCTP1) {
+            n = padRead(0, 0, &btn);
+            if (n != 0) {
+                raw = 0xffffu ^ btn.btns;
+            }
+        }
+    }
 
-    state = padGetState(0, 0);
-    if (state != PAD_STATE_STABLE && state != PAD_STATE_FINDCTP1)
-        return;
+    uint32_t usb_raw = 0;
+    usb_pad_mgr_poll(&usb_raw);
 
-    n = padRead(0, 0, &btn);
-    if (n == 0)
-        return;
+    raw |= usb_raw;
 
-    raw = 0xffffu ^ btn.btns;
     s_pressed = raw & ~s_held;
     s_held = raw;
 }

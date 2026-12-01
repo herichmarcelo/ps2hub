@@ -57,6 +57,10 @@ void splash_vtext(const vfont *f, float x, float base, float cap, float track, c
 
 void splash_mark(float cx, float cy, float r)
 {
+	if (theme_is_sly_cooper()) {
+		theme_draw_sly_mask(cx, cy, r * 0.95f, 0x00A2FF, 0xFFFFFF, 1);
+		return;
+	}
 	float t = r * 0.18f;
 	np = 0;
 	for (int i = -1; i <= 49; i++) P(cx + (r - t / 2) * cosf(i * 2 * PI / 48), cy + (r - t / 2) * sinf(i * 2 * PI / 48));
@@ -109,7 +113,7 @@ static const int variant_top[4] = {230, 232, 252, 190}, variant_bot[4] = {370, 3
 // ---- background ----
 void splash_floor(float s, unsigned rgb, int amax)
 {
-	if (theme_has_bg_image()) {
+	if (theme_has_bg_image() || theme_has_animated_bg()) {
 		theme_draw_bg();
 		return;
 	}

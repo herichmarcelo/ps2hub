@@ -78,6 +78,30 @@ static const StaticEntry s_static_table[] = {
     {"game_opt.mc_game",        "Virtual do jogo",                              "Per-game virtual"},
     {"game_opt.mc_phys1",       "Fisica (ranura 1)",                            "Physical (slot 1)"},
     {"game_opt.mc_shared",      "Virtual compartilhada",                        "Shared virtual"},
+    {"games.vmc_title",         "Memory Card Virtual",                          "Virtual Memory Card"},
+    {"games.vmc_sub",           "CRIADO AO INICIAR PELA 1a VEZ (8 MB)",         "CREATED ON FIRST PLAY (8 MB)"},
+    {"games.emu_save_title",    "Save & Retorno",                               "Save & Return"},
+    {"games.rescan_hint",       "para re-escanear",                             "to rescan"},
+    {"game_opt.ps1_runner",     "Motor de Execucao",                            "Execution Engine"},
+    {"game_opt.ps1_status",     "Status do Motor",                              "Engine Status"},
+    {"game_opt.search_btn",     "BUSCAR",                                       "SEARCH"},
+    {"gsm.title",               "GSM (Saida de Video)",                         "GSM (Video Output)"},
+    {"gsm.compat_title",        "GSM Compatibilidade",                          "GSM Compatibility"},
+    {"gsm.use_default",         "Usar padrao",                                  "Use default"},
+    {"gsm.off",                 "Desligado",                                    "Off"},
+    {"gsm.fp2",                 "480p/576p (fp2)",                              "480p/576p (fp2)"},
+    {"gsm.fp1",                 "240p/288p (fp1)",                              "240p/288p (fp1)"},
+    {"gsm.1080x1",              "1080i x1",                                     "1080i x1"},
+    {"gsm.1080x2",              "1080i x2",                                     "1080i x2"},
+    {"gsm.1080x3",              "1080i x3",                                     "1080i x3"},
+    {"gsm.compat_none",         "Nenhuma",                                      "None"},
+    {"gsm.compat_1",            "1 (GSM/OPL)",                                  "1 (GSM/OPL)"},
+    {"gsm.compat_2",            "2",                                            "2"},
+    {"gsm.compat_3",            "3",                                            "3"},
+    {"gsm.unavailable",         "Indisponivel nesta versao",                    "Unavailable in this version"},
+    {"gsm.warn_short",          "Modos forcados podem causar faixas, cortes ou alterar velocidade (PAL). Nem toda TV/HDMI aceita. Se compat 1/2/3 falhar, use Desligado.",
+                                "Forced modes may cause bars, cropping or speed issues (esp. PAL). Not all TVs/HDMI accept all modes. If compat 1/2/3 fails, set Off."},
+    {"gsm.arg_limit_warn",      "Linha de comando >255 chars: iniciado sem -gsm", "Command line >255 chars: launched without -gsm"},
     {"common.yes",              "Sim",                                          "Yes"},
     {"common.no",               "Nao",                                          "No"},
 
@@ -131,7 +155,9 @@ static const char *s_sysconf_dirs[] = {
     "mass0:/SYS-CONF",
     "host:SYS-CONF",
     "SYS-CONF",
-    "compilado/SYS-CONF",
+#ifdef DEBUG_BUILD
+    "debug/SYS-CONF",
+#endif
     "./SYS-CONF"
 };
 

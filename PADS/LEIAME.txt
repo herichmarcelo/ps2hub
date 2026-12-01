@@ -1,0 +1,14 @@
+# PSW PS2 Hub - Perfis de Controles USB HID (.pad)
+
+Esta pasta contem os perfis de configuracao e mapeamento de controles USB generic / HID
+gerados pelo Assistente de Mapeamento do PS2 Hub (Menu Utilidades -> Mapeador de Controles USB).
+
+Arquivos globais por dispositivo:
+  PADS/<VID>_<PID>.pad  (ex: 045E_028E.pad, 2563_0575.pad)
+
+Remapeamentos por jogo:
+  PADS/GAMES/<GAME_ID>.pad (ex: SLUS_200.62.pad)
+
+Compatibilidade:
+- Interface do PS2 Hub: navega pelos menus instantaneamente com controles USB mapeados.
+- Emulacao nos jogos (PADEMU): ativado automaticamente via OPL quando perfis estao presentes.

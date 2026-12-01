@@ -65,13 +65,17 @@ static int find_file_in_candidate_paths(const char *filename, const char *alt_fi
         "mass:/SYS-LOAD/pops",
         "mass0:/SYS-LOAD/pops",
         "host:SYS-LOAD/pops",
-        "compilado/SYS-LOAD/pops",
+#ifdef DEBUG_BUILD
+        "debug/SYS-LOAD/pops",
+#endif
         "mc0:/SYS-LOAD/pops",
         "mc1:/SYS-LOAD/pops",
         "mass:/POPS",
         "mass0:/POPS",
         "host:POPS",
-        "compilado/POPS",
+#ifdef DEBUG_BUILD
+        "debug/POPS",
+#endif
         "mass:/EMULADORES/POPS",
         "mass0:/EMULADORES/POPS",
         "mass:/EMULADORES/PS1",

@@ -11,6 +11,7 @@ EE_OBJS = \
 	src/irx/bdmfs_fatfs_irx.o \
 	src/irx/usbd_irx.o \
 	src/irx/usbmass_bd_irx.o \
+	src/irx/ds34usb_irx.o \
 	src/irx/mx4sio_bd_irx.o \
 	src/irx/netman_irx.o \
 	src/irx/smap_irx.o \
@@ -29,11 +30,18 @@ EE_OBJS = \
 	src/gfx/gfx.o \
 	src/gfx/font_data.o \
 	src/gfx/ui_data.o \
+	src/gfx/hub_icons_data.o \
+	src/gfx/sly_hub_icons_data.o \
+	src/gfx/snes_cart_data.o \
+	src/gfx/md_cart_data.o \
 	src/gfx/splash.o \
 	src/gfx/logo_data.o \
 	src/gfx/cover.o \
 	src/gfx/theme.o \
 	src/input/pad.o \
+	src/input/padfile.o \
+	src/input/libds34usb.o \
+	src/input/usb_pad_mgr.o \
 	src/fs/filer.o \
 	src/fs/filer_ops.o \
 	src/fs/hdd_manager.o \
@@ -48,9 +56,31 @@ EE_OBJS = \
 	src/games/scan.o \
 	src/games/covers_mgr.o \
 	src/games/config.o \
+	src/games/gsm.o \
+	src/games/save_icon.o \
 	src/games/neutrino.o \
+	src/games/opl_smb.o \
 	src/games/popstarter.o \
+	src/games/ember.o \
 	src/games/emu_manager.o \
+	src/media/hms_engine.o \
+	src/media/hms_avi.o \
+	ref_SMS3.0/src/SMS_ContainerAVI.o \
+	ref_SMS3.0/src/SMS_MPEG4.o \
+	ref_SMS3.0/src/SMS_MSMPEG4.o \
+	ref_SMS3.0/src/SMS_H263.o \
+	ref_SMS3.0/src/SMS_MPEG.o \
+	ref_SMS3.0/src/SMS_MPEGInit.o \
+	ref_SMS3.0/src/SMS_VLC.o \
+	ref_SMS3.0/src/SMS_DSP.o \
+	ref_SMS3.0/src/SMS_DSP_MMI.o \
+	ref_SMS3.0/src/SMS_DSP_QPel.o \
+	ref_SMS3.0/src/SMS_Utils.o \
+	ref_SMS3.0/src/SMS_DMA_0.o \
+	ref_SMS3.0/src/SMS_IPU_0.o \
+	ref_SMS3.0/src/SMS_RingBuffer.o \
+	ref_SMS3.0/src/SMS_VideoBuffer.o \
+	ref_SMS3.0/src/SMS_Data.o \
 	src/ui/hub.o \
 	src/ui/games.o \
 	src/ui/emulators.o \
@@ -58,21 +88,45 @@ EE_OBJS = \
 	src/ui/store.o \
 	src/ui/downloads.o \
 	src/ui/settings.o \
+	src/ui/credits_icons_data.o \
 	src/ui/utilities.o \
 	src/ui/text_editor.o \
 	src/ui/wizard.o \
+	src/ui/pad_art.o \
+	src/ui/usb_pad_wizard.o \
+	src/ui/hms.o \
 	src/loader.o \
 	src/loader_elf.o \
 	src/util/log.o \
 	src/util/ini.o \
 	src/util/i18n.o
 
-EE_CFLAGS  += -std=gnu99 -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -I$(PS2SDK)/ports/include
-EE_INCS    += -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -I$(PS2SDK)/ports/include
-EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -laudsrv -lelf-loader2 -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read
+VERSION_FILE ?= VERSION
+APP_VERSION_RAW := $(shell cat $(VERSION_FILE) 2>/dev/null || echo "1.0.0")
+APP_VERSION ?= $(strip $(APP_VERSION_RAW))
+BUILD_NUM_FILE = debug/.build_number
 
-.PHONY: all clean
-.DEFAULT_GOAL := all
+ifeq ($(MAKECMDGOALS),release)
+  # Release orquestra debug e do_release separadamente
+else ifeq ($(MODE),release)
+  EE_OPTFLAGS ?= -O2
+  EE_DBGINFOFLAGS ?=
+  EE_CFLAGS += -std=gnu99 -DAPP_VERSION=\"$(APP_VERSION)\" -DRELEASE_BUILD -DLOG_LEVEL=1 -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -I$(PS2SDK)/ports/include
+  EE_LDFLAGS += -s
+else
+  # Debug build (padrão)
+  BUILD_NUM := $(shell if [ -f $(BUILD_NUM_FILE) ]; then expr $$(cat $(BUILD_NUM_FILE)) + 1; else echo 1; fi)
+  EE_OPTFLAGS ?= -Og
+  EE_DBGINFOFLAGS ?= -g
+  DEBUG_VER = $(APP_VERSION)-dev.$(BUILD_NUM)
+  EE_CFLAGS += -std=gnu99 -DAPP_VERSION=\"$(DEBUG_VER)\" -DAPP_BUILD=$(BUILD_NUM) -DDEBUG_BUILD -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -I$(PS2SDK)/ports/include
+endif
+
+EE_INCS    += -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -Iref_SMS3.0/include -I$(PS2SDK)/ports/include
+EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lmad -lid3tag -lvorbisfile -lvorbis -logg -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -lmpeg -laudsrv -lelf-loader2 -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read
+
+.PHONY: all debug release do_release clean clean_objs clean_all
+.DEFAULT_GOAL := debug
 
 sfx/sfx_%.c: sfx/%.wav
 	adpenc $< sfx/$*.adp && bin2c sfx/$*.adp $@ sfx_$*
@@ -87,11 +141,68 @@ BOOT_OBJS = \
 	src/loader.o \
 	src/loader_elf.o
 
-all: $(BOOT_BIN) $(EE_BIN)
-	@mkdir -p compilado/SYS-CONF compilado/BOOT
-	cp -f $(EE_BIN) compilado/$(EE_BIN)
-	cp -f $(BOOT_BIN) compilado/BOOT/BOOT.ELF
-	@cp -rf SYS-CONF/* compilado/SYS-CONF/ 2>/dev/null || true
+all: debug
+
+debug: $(BOOT_BIN) $(EE_BIN)
+	@mkdir -p debug/SYS-CONF debug/BOOT debug/PADS/GAMES
+	@echo $(BUILD_NUM) > $(BUILD_NUM_FILE)
+	cp -f $(EE_BIN) debug/$(EE_BIN)
+	cp -f $(BOOT_BIN) debug/BOOT/BOOT.ELF
+	@cp -rf SYS-CONF/* debug/SYS-CONF/ 2>/dev/null || true
+	@if [ -d "PADS" ]; then cp -rf PADS/* debug/PADS/ 2>/dev/null || true; fi
+	@echo "=========================================================="
+	@echo "PS2 HUB Debug compilado: debug/launcher.elf ($(DEBUG_VER))"
+	@echo "=========================================================="
+
+release:
+	@if [ -d "Release/$(APP_VERSION)" ]; then \
+		echo "=========================================================="; \
+		echo "ERRO: Release $(APP_VERSION) ja existe em Release/$(APP_VERSION)/!"; \
+		echo "Para gerar uma nova release, altere a versao em VERSION."; \
+		echo "Abortando sem sobrescrever."; \
+		echo "=========================================================="; \
+		exit 1; \
+	fi
+	@echo "--- [1/3] Compilando Debug primeiro para manter sincronizado ---"
+	$(MAKE) debug
+	@echo "--- [2/3] Limpando objetos intermediarios ---"
+	$(MAKE) clean_objs
+	@echo "--- [3/3] Compilando Release $(APP_VERSION) (-O2, stripped, logs reduzidos) ---"
+	$(MAKE) do_release MODE=release
+
+do_release: $(BOOT_BIN) $(EE_BIN)
+	@mkdir -p Release/$(APP_VERSION)/BOOT Release/$(APP_VERSION)/PADS/GAMES
+	$(EE_STRIP) --strip-all -o Release/$(APP_VERSION)/launcher.elf $(EE_BIN)
+	$(EE_STRIP) --strip-all -o Release/$(APP_VERSION)/BOOT/BOOT.ELF $(BOOT_BIN)
+	@mkdir -p Release/$(APP_VERSION)/SYS-CONF
+	@cp -rf SYS-CONF/* Release/$(APP_VERSION)/SYS-CONF/ 2>/dev/null || true
+	@if [ -d "PADS" ]; then cp -rf PADS/* Release/$(APP_VERSION)/PADS/ 2>/dev/null || true; fi
+	@if [ -d "debug/SYS-LOAD" ]; then cp -rf debug/SYS-LOAD Release/$(APP_VERSION)/; fi
+	@if [ -d "debug/THEMES" ]; then cp -rf debug/THEMES Release/$(APP_VERSION)/; fi
+	@if [ -d "debug/ART" ]; then cp -rf debug/ART Release/$(APP_VERSION)/; fi
+	@if [ -d "debug/covers" ]; then cp -rf debug/covers Release/$(APP_VERSION)/; fi
+	@if [ -f "debug/LEIAME.txt" ]; then cp -f debug/LEIAME.txt Release/$(APP_VERSION)/; fi
+	@if [ -f "debug/launcher.ini" ]; then cp -f debug/launcher.ini Release/$(APP_VERSION)/; fi
+	@if [ -f "CHANGELOG.md" ]; then \
+		sed -n '/## \[$(APP_VERSION)\]/,/## \[/p' CHANGELOG.md | sed '$$d' > Release/$(APP_VERSION)/CHANGELOG.md 2>/dev/null || true; \
+		if [ ! -s Release/$(APP_VERSION)/CHANGELOG.md ]; then cp -f CHANGELOG.md Release/$(APP_VERSION)/CHANGELOG.md; fi; \
+	fi
+	cd Release/$(APP_VERSION) && sha256sum launcher.elf BOOT/BOOT.ELF > SHA256SUMS.txt
+	cd Release/$(APP_VERSION) && zip -r -q ps2hub-$(APP_VERSION).zip . -x "ps2hub-$(APP_VERSION).zip" "SHA256SUMS.txt"
+	cd Release/$(APP_VERSION) && sha256sum ps2hub-$(APP_VERSION).zip >> SHA256SUMS.txt
+	@echo "=========================================================="
+	@echo "Release $(APP_VERSION) gerada com sucesso em Release/$(APP_VERSION)/"
+	@echo "Arquivo ZIP pronto para USB: Release/$(APP_VERSION)/ps2hub-$(APP_VERSION).zip"
+	@echo "=========================================================="
+
+ref_SMS3.0/src/%.o: ref_SMS3.0/src/%.c
+	$(EE_CC) $(EE_CFLAGS) $(EE_INCS) -DPS2_HUB_EMBEDDED -include ctype.h -Wno-unused-but-set-variable -Wno-unused-variable -Wno-pointer-sign -c $< -o $@
+
+ref_SMS3.0/src/%.o: ref_SMS3.0/src/%.S
+	$(EE_CC) $(EE_CFLAGS) $(EE_INCS) -c $< -o $@
+
+ref_SMS3.0/src/%.o: ref_SMS3.0/src/%.s
+	$(EE_AS) $(EE_ASFLAGS) $< -o $@
 
 $(BOOT_BIN): $(BOOT_OBJS)
 	$(EE_CC) -T$(PS2SDK)/ee/startup/linkfile -O2 -s -o $@ $(BOOT_OBJS) -L$(PS2SDK)/ee/lib -Wl,-zmax-page-size=128 -L$(PS2SDK)/ports/lib -lps2_drivers -lfileXio -lpatches -ldebug -lc
@@ -99,8 +210,14 @@ $(BOOT_BIN): $(BOOT_OBJS)
 src/boot_stub_elf.c: $(BOOT_BIN)
 	bin2c $(BOOT_BIN) $@ boot_stub_elf
 
-clean:
-	rm -f $(EE_BIN) $(EE_OBJS) $(BOOT_BIN) $(BOOT_OBJS) compilado/$(EE_BIN) compilado/BOOT/BOOT.ELF
+clean_objs:
+	rm -f $(EE_BIN) $(EE_OBJS) $(BOOT_BIN) $(BOOT_OBJS) src/boot_stub_elf.c
+
+clean: clean_objs
+	rm -f debug/$(EE_BIN) debug/BOOT/BOOT.ELF
+
+clean_all: clean
+	rm -rf Release
 
 src/irx/ps2_bdm_irx.c: $(PS2SDK)/iop/irx/bdm.irx
 	@mkdir -p src/irx

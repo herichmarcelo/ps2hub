@@ -55,7 +55,23 @@ typedef void (*SmbProgressCallback)(size_t bytes_done, size_t bytes_total);
  * Retorna 0 em caso de sucesso, negativo em caso de erro */
 int smb_manager_download_file(const char *smb_rel_path, const char *dest_local_path, SmbProgressCallback progress_cb);
 
+/* Extrai o Game ID (Serial) do SYSTEM.CNF diretamente de uma ISO remota no compartilhamento SMB.
+ * subpath: caminho relativo no SMB (ex: "DVD/Sly 3.iso")
+ * out_id: buffer de destino para o serial (ex: "SCES_538.16")
+ * max_len: tamanho do buffer
+ * Retorna 1 se encontrou e extraiu com sucesso, 0 caso contrario */
+int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len);
+
 /* Finaliza o subsistema SMB antes de transferir controle a outro ELF */
 void smb_manager_shutdown(void);
+
+/* Streaming direto de arquivos SMB (SMB1 e SMB2/SMB3) para o HMS Media Player */
+typedef struct SmbStreamFile SmbStreamFile;
+SmbStreamFile *smb_manager_stream_open(const char *smb_path);
+int            smb_manager_stream_read(SmbStreamFile *f, void *buf, size_t len);
+int64_t        smb_manager_stream_seek(SmbStreamFile *f, int64_t offset, int whence);
+uint64_t       smb_manager_stream_size(SmbStreamFile *f);
+uint64_t       smb_manager_stream_tell(SmbStreamFile *f);
+void           smb_manager_stream_close(SmbStreamFile *f);
 
 #endif /* PS2L_SMB_MANAGER_H */

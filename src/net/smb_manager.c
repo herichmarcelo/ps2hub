@@ -1,6 +1,7 @@
 #include "net/smb_manager.h"
 #include "net/net_manager.h"
 #include "irx/irx_modules.h"
+#include "games/iso9660.h"
 #include "util/log.h"
 #include "util/ini.h"
 
@@ -473,6 +474,155 @@ int smb_manager_download_file(const char *smb_rel_path, const char *dest_local_p
     return 0;
 }
 
+struct smb_reader_ctx {
+    struct smb2_context *smb2;
+    struct smb2fh *fh;
+};
+
+static int smb_iso_read_cb(void *ctx, unsigned lba, void *buf, unsigned n)
+{
+    struct smb_reader_ctx *rc = (struct smb_reader_ctx *)ctx;
+    if (!rc || !rc->smb2 || !rc->fh || !buf || n == 0) return 0;
+
+    uint64_t offset = (uint64_t)lba * 2048ULL;
+
+    /* Quando requisitado menos de um setor (ex: SYSTEM.CNF com ~60-120B),
+       lê o setor de 2048 bytes completo alinhado para evitar rejeição por alinhamento no servidor */
+    if (n < 2048) {
+        static uint8_t s_sec_tmp[2048] __attribute__((aligned(64)));
+        uint32_t rem = 2048;
+        uint8_t *psec = s_sec_tmp;
+        uint64_t off = offset;
+        int retries = 0;
+        while (rem > 0) {
+            int res = smb2_pread(rc->smb2, rc->fh, psec, rem, off);
+            if (res <= 0) {
+                if (++retries <= 2) {
+                    usleep(10000);
+                    continue;
+                }
+                log_warn("SMB2: smb2_pread falhou no lba %u (res=%d, err=%s)",
+                         lba, res, smb2_get_error(rc->smb2));
+                return 0;
+            }
+            psec += res;
+            off += (uint64_t)res;
+            rem -= (uint32_t)res;
+        }
+        memcpy(buf, s_sec_tmp, n);
+        return 1;
+    }
+
+    uint8_t *ptr = (uint8_t *)buf;
+    unsigned remaining = n;
+    int retries = 0;
+
+    while (remaining > 0) {
+        int res = smb2_pread(rc->smb2, rc->fh, ptr, remaining, offset);
+        if (res <= 0) {
+            if (++retries <= 2) {
+                usleep(10000);
+                continue;
+            }
+            log_warn("SMB2: smb2_pread falhou no lba %u (res=%d, err=%s)",
+                     lba, res, smb2_get_error(rc->smb2));
+            return 0;
+        }
+        ptr += res;
+        offset += (uint64_t)res;
+        remaining -= (unsigned)res;
+    }
+    return 1;
+}
+
+int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len)
+{
+    if (!subpath || !out_id || max_len == 0) return 0;
+    out_id[0] = '\0';
+
+    if (s_smb_state != SMB_STATE_CONNECTED) {
+        log_warn("SMB: extract_iso_id ignorado: SMB nao esta conectado");
+        return 0;
+    }
+
+    LauncherConfig *cfg = ini_get();
+    if (!cfg) return 0;
+
+    /* Limpa prefixos redundantes */
+    char clean[256];
+    const char *p = subpath;
+    if (strncmp(p, "smb:/", 5) == 0) p += 5;
+    else if (strncmp(p, "smb:", 4) == 0) p += 4;
+    while (*p == '/' || *p == '\\') p++;
+    strncpy(clean, p, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
+
+    if (cfg->smb_proto == 0) {
+        /* SMB2 / SMB3 moderno via libsmb2 */
+        if (!s_smb2_ctx) {
+            log_warn("SMB2: Contexto libsmb2 nulo ao extrair serial");
+            return 0;
+        }
+
+        /* 1. Tenta abrir com barra normal */
+        struct smb2fh *fh = smb2_open(s_smb2_ctx, clean, O_RDONLY);
+        if (!fh) {
+            /* 2. Tenta com contrabarras (padrão nativo Windows SMB) */
+            char win_path[256];
+            strncpy(win_path, clean, sizeof(win_path) - 1);
+            win_path[sizeof(win_path) - 1] = '\0';
+            for (int i = 0; win_path[i]; i++) {
+                if (win_path[i] == '/') win_path[i] = '\\';
+            }
+            fh = smb2_open(s_smb2_ctx, win_path, O_RDONLY);
+
+            if (!fh) {
+                /* 3. Tenta com contrabarra inicial (\DVD\jogo.iso) */
+                char win_lead[260];
+                snprintf(win_lead, sizeof(win_lead), "\\%s", win_path);
+                fh = smb2_open(s_smb2_ctx, win_lead, O_RDONLY);
+            }
+            if (!fh) {
+                /* 4. Tenta com barra inicial (/DVD/jogo.iso) */
+                char slash_lead[260];
+                snprintf(slash_lead, sizeof(slash_lead), "/%s", clean);
+                fh = smb2_open(s_smb2_ctx, slash_lead, O_RDONLY);
+            }
+        }
+
+        if (!fh) {
+            log_warn("SMB2: Nao foi possivel abrir '%s' para ler serial: %s",
+                     clean, smb2_get_error(s_smb2_ctx));
+            return 0;
+        }
+
+        struct smb_reader_ctx rctx;
+        rctx.smb2 = s_smb2_ctx;
+        rctx.fh = fh;
+
+        int res = iso9660_extract_from_reader(smb_iso_read_cb, &rctx, 0, out_id, (int)max_len);
+        smb2_close(s_smb2_ctx, fh);
+
+        if (res == 0 && out_id[0] != '\0') {
+            log_info("SMB2: Serial extraido de '%s': %s", clean, out_id);
+            return 1;
+        } else {
+            log_warn("SMB2: iso9660_extract_from_reader falhou para '%s' (res=%d)", clean, res);
+            return 0;
+        }
+    } else {
+        /* SMB1 legado via fileXio */
+        char smb_path[300];
+        snprintf(smb_path, sizeof(smb_path), "smb:/%s", clean);
+        int ret = iso9660_extract_id(smb_path, out_id, (int)max_len);
+        if (ret == 0 && out_id[0] != '\0') {
+            log_info("SMB1: Serial extraido de '%s': %s", clean, out_id);
+            return 1;
+        }
+        return 0;
+    }
+}
+
 void smb_manager_shutdown(void)
 {
     s_smb_running = 0;
@@ -485,4 +635,110 @@ void smb_manager_shutdown(void)
         s_smb1_logged_on = 0;
     }
     s_smb_state = SMB_STATE_OFF;
+}
+
+struct SmbStreamFile {
+    int            is_smb2;
+    struct smb2fh *fh2;
+    FILE          *fp1;
+    uint64_t       size;
+    uint64_t       pos;
+};
+
+SmbStreamFile *smb_manager_stream_open(const char *smb_path)
+{
+    if (!smb_path || !smb_manager_is_connected()) return NULL;
+
+    const char *rel = smb_path;
+    if (strncmp(rel, "smb://", 6) == 0) rel += 6;
+    else if (strncmp(rel, "smb:/", 5) == 0) rel += 5;
+    else if (strncmp(rel, "smb:", 4) == 0) rel += 4;
+    while (*rel == '/' || *rel == '\\') rel++;
+
+    SmbStreamFile *f = (SmbStreamFile *)calloc(1, sizeof(SmbStreamFile));
+    if (!f) return NULL;
+
+    if (s_smb2_ctx) {
+        struct smb2_stat_64 st;
+        if (smb2_stat(s_smb2_ctx, rel, &st) == 0) {
+            f->size = st.smb2_size;
+        }
+        f->fh2 = smb2_open(s_smb2_ctx, rel, O_RDONLY);
+        if (!f->fh2) {
+            free(f);
+            return NULL;
+        }
+        f->is_smb2 = 1;
+        f->pos = 0;
+        return f;
+    }
+
+    char full1[512];
+    snprintf(full1, sizeof(full1), "smb:/%s", rel);
+    f->fp1 = fopen(full1, "rb");
+    if (!f->fp1) {
+        free(f);
+        return NULL;
+    }
+    fseek(f->fp1, 0, SEEK_END);
+    long sz = ftell(f->fp1);
+    fseek(f->fp1, 0, SEEK_SET);
+    f->size = sz > 0 ? (uint64_t)sz : 0;
+    f->is_smb2 = 0;
+    f->pos = 0;
+    return f;
+}
+
+int smb_manager_stream_read(SmbStreamFile *f, void *buf, size_t len)
+{
+    if (!f || !buf || len == 0) return 0;
+    if (f->is_smb2) {
+        if (!s_smb2_ctx || !f->fh2) return -1;
+        int n = smb2_read(s_smb2_ctx, f->fh2, (uint8_t *)buf, (uint32_t)len);
+        if (n > 0) f->pos += (uint64_t)n;
+        return n;
+    }
+    size_t rd = fread(buf, 1, len, f->fp1);
+    f->pos += rd;
+    return (int)rd;
+}
+
+int64_t smb_manager_stream_seek(SmbStreamFile *f, int64_t offset, int whence)
+{
+    if (!f) return -1;
+    if (f->is_smb2) {
+        if (!s_smb2_ctx || !f->fh2) return -1;
+        uint64_t cur = 0;
+        int64_t res = smb2_lseek(s_smb2_ctx, f->fh2, offset, whence, &cur);
+        if (res >= 0) {
+            f->pos = cur;
+            return (int64_t)cur;
+        }
+        return res;
+    }
+    if (fseek(f->fp1, (long)offset, whence) != 0) return -1;
+    long p = ftell(f->fp1);
+    f->pos = p >= 0 ? (uint64_t)p : 0;
+    return (int64_t)f->pos;
+}
+
+uint64_t smb_manager_stream_size(SmbStreamFile *f)
+{
+    return f ? f->size : 0;
+}
+
+uint64_t smb_manager_stream_tell(SmbStreamFile *f)
+{
+    return f ? f->pos : 0;
+}
+
+void smb_manager_stream_close(SmbStreamFile *f)
+{
+    if (!f) return;
+    if (f->is_smb2) {
+        if (s_smb2_ctx && f->fh2) smb2_close(s_smb2_ctx, f->fh2);
+    } else {
+        if (f->fp1) fclose(f->fp1);
+    }
+    free(f);
 }

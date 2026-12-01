@@ -1,4 +1,5 @@
 #pragma once
+#include <gs_psm.h>
 // Render engine: 1280x720 CT16 double buffer, PATH3, one GIF packet per frame. Colours are 0xRRGGBB everywhere
 // (textured draws modulate a white texel by that colour). Alpha: 0..0x80, set by gfx_alpha (0x80 = opaque).
 #define GFX_W 1280
@@ -27,6 +28,8 @@ void gfx_rrect(int x, int y, int w, int h, int r, unsigned top, unsigned bottom)
 void gfx_line(float x0, float y0, float x1, float y1, unsigned rgb, int a0, int a1); // anti-aliased, alpha a0 -> a1
 void gfx_ribbon(const float *px, const float *py, int n, float width, unsigned rgb, int a); // soft thick polyline
 void gfx_stroke(const float *px, const float *py, int n, float width, unsigned rgb); // solid thick polyline, soft edge
+void gfx_add(int on);        // 1: what follows adds its light to the picture (Cs * As + Cd); 0: normal blending
+void gfx_strip(const float *xy, const unsigned *rgb, int n); // gouraud triangle strip (curtains, ribbons of light)
 void gfx_scissor(int x0, int y0, int x1, int y1); // draw only inside this rectangle (inclusive) until the next call
 // vector glyph (logo_data.c): triangles + contours (AA edges), font units y up, at (ox + x * s, oy - y * s)
 void gfx_vmesh(const short *v, int nv, const unsigned short *tri, int ntri, const unsigned short *ctr, int nctr,
@@ -34,6 +37,10 @@ void gfx_vmesh(const short *v, int nv, const unsigned short *tri, int ntri, cons
 // UI atlas entry (ui_data.h UI_*) at native size, or stretched to w x h with a vertical gradient (glows, sparkles)
 void gfx_icon(int id, int x, int y, unsigned rgb);
 void gfx_icon_scaled(int id, int x, int y, int w, int h, unsigned top, unsigned bottom);
+void gfx_hub_icon(int id, int x, int y, int size, unsigned rgb);
+void gfx_sly_logo(int x, int y, int w, int h);
+int  gfx_hub_icons_upload(const void *pix, int psm, const unsigned *clut, int is_custom);
+void gfx_hub_icons_reset(void);
 void gfx_orb(int x, int y, int size); // chrome orb, size px wide (pixel-exact at 56 and 110)
 void gfx_glow(int x, int y, int w, int h, unsigned top, unsigned bottom); // soft radial glow, 256 alpha levels
 void gfx_dither(int on); // GS dither for what follows: soft gradients and glows on, text / covers / orb off

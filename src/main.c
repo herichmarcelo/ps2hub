@@ -27,6 +27,13 @@ int main(int argc, char *argv[])
 
     log_init();
 
+#ifndef APP_VERSION
+#define APP_VERSION "1.0.0"
+#endif
+    log_info("=========================================");
+    log_info("PS2 Launcher & Hub v%s", APP_VERSION);
+    log_info("=========================================");
+
     /* 2. Carrega os modulos de armazenamento USB (BDM Core, FATFS, USBD, USB Mass) */
     init_ps2_hardware_bdm();
 
@@ -36,7 +43,7 @@ int main(int argc, char *argv[])
     i18n_scan_languages();
     i18n_set((LangId)cfg->lang);
 
-    log_info("PS2 Launcher & NULD Console Hub v1.2.0 (720p HD)");
+    log_info("PS2 Launcher & NULD Console Hub v%s (720p HD)", APP_VERSION);
 
     /* 4. Inicializa o subsistema grafico GS */
     if (gfx_init() == 0) {

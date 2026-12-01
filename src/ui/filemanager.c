@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <time.h>
 
 #define PANE_LEFT 0
 #define PANE_RIGHT 1
@@ -126,8 +127,13 @@ static void frame2(int x, int y, int w, int h, unsigned rgb)
 
 static void sel_row(int x, int y, int w, int h)
 {
-    gfx_rect(x, y, w, h, ROW);
-    gfx_rect(x, y, 4, h, ACID);
+    if (theme_is_curved()) {
+        gfx_rrect(x, y, w, h, 6, ROW, ROW);
+        gfx_rrect(x, y, 4, h, 2, ACID, ACID);
+    } else {
+        gfx_rect(x, y, w, h, ROW);
+        gfx_rect(x, y, 4, h, ACID);
+    }
 }
 
 static int hint_at(int x, int y, int key_icon, const char *key_text, const char *label, int gap)
@@ -683,8 +689,16 @@ static void draw_header(void)
     /* Título do wLaunchELF Modern */
     gfx_text(&gfx_font_ui, 100, 32, "wLaunchELF Modern  v4.43x_MX4", TEXT);
 
-    /* Status do sistema à direita */
-    const char *status_str = "16:10:41   IOP: 36.8MHz";
+    /* Status do sistema à direita (relógio RTC real com fallback seguro) */
+    char status_str[48];
+    time_t now_t = time(NULL);
+    struct tm *tm_now = (now_t != (time_t)-1) ? localtime(&now_t) : NULL;
+    if (tm_now && tm_now->tm_year >= 100) {
+        snprintf(status_str, sizeof(status_str), "%02d:%02d:%02d   IOP: 36.8MHz",
+                 tm_now->tm_hour, tm_now->tm_min, tm_now->tm_sec);
+    } else {
+        snprintf(status_str, sizeof(status_str), "v%s   IOP: 36.8MHz", APP_VERSION);
+    }
     int sw = gfx_text_width(&gfx_font_mono, status_str);
     gfx_text(&gfx_font_mono, GFX_W - 64 - sw, 34, status_str, TEXT2);
 }
@@ -740,11 +754,21 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
     unsigned border_col = is_active ? ACID : EDGE;
 
     /* Caixa de fundo do painel */
-    gfx_rect(px, py, pw, ph, 0x080B10);
-    if (is_active)
-        frame2(px, py, pw, ph, border_col);
-    else
-        frame1(px, py, pw, ph, border_col);
+    if (theme_is_curved()) {
+        gfx_rrect(px, py, pw, ph, 14, 0x080B10, 0x080B10);
+        gfx_alpha(0x80);
+        gfx_rrect(px, py, pw, ph, 14, border_col, border_col);
+        gfx_rrect(px + 1, py + 1, pw - 2, ph - 2, 13, 0x080B10, 0x080B10);
+        if (is_active) {
+            theme_halo(px, py, pw, ph, ACID, 4);
+        }
+    } else {
+        gfx_rect(px, py, pw, ph, 0x080B10);
+        if (is_active)
+            frame2(px, py, pw, ph, border_col);
+        else
+            frame1(px, py, pw, ph, border_col);
+    }
 
     /* Abas de dispositivos no topo */
     const char *devs[6] = {"mc0:", "mc1:", "USB", "MX4SIO", "host:", "hdd0:"};
@@ -755,22 +779,39 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
         int tx = px + 12 + i * (tab_w + 1);
         int is_sel_dev = (pane->device_idx == i);
 
-        if (is_sel_dev) {
-            unsigned tab_bg = is_active ? ACID : 0xE8ECF6;
-            unsigned tab_fg = BG;
-            gfx_rect(tx, tab_y, tab_w, 24, tab_bg);
-            int tw = gfx_text_width(&gfx_font_ui, devs[i]);
-            gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], tab_fg);
+        if (theme_is_curved()) {
+            if (is_sel_dev) {
+                unsigned tab_bg = is_active ? ACID : 0xE8ECF6;
+                unsigned tab_fg = is_active ? theme_accent_contrast_text() : BG;
+                gfx_rrect(tx, tab_y, tab_w, 24, 11, tab_bg, tab_bg);
+                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
+                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], tab_fg);
+            } else {
+                gfx_rrect(tx, tab_y, tab_w, 24, 11, EDGE, EDGE);
+                gfx_rrect(tx + 1, tab_y + 1, tab_w - 2, 22, 10, 0x080B10, 0x080B10);
+                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
+                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], TEXT2);
+            }
         } else {
-            frame1(tx, tab_y, tab_w, 24, EDGE);
-            int tw = gfx_text_width(&gfx_font_ui, devs[i]);
-            gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], TEXT2);
+            if (is_sel_dev) {
+                unsigned tab_bg = is_active ? ACID : 0xE8ECF6;
+                unsigned tab_fg = BG;
+                gfx_rect(tx, tab_y, tab_w, 24, tab_bg);
+                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
+                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], tab_fg);
+            } else {
+                frame1(tx, tab_y, tab_w, 24, EDGE);
+                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
+                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], TEXT2);
+            }
         }
     }
 
-    /* Linha de caminho atual em amarelo ouro */
+    /* Linha de caminho atual em amarelo ouro (com scissor para não vazar ao outro painel) */
     int path_y = tab_y + 34;
+    gfx_scissor(px + 10, path_y - 2, px + pw - 10, path_y + 24);
     gfx_text(&gfx_font_ui, px + 14, path_y, pane->current_path, 0xFFCA28);
+    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
 
     /* Linhas de arquivos */
     int list_y = path_y + 26;
@@ -779,7 +820,7 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
         if (h_st == HDD_STATE_IDLE) {
             gfx_icon(UI_CHIP_18, px + 24, list_y + 36, 0x38BDF8);
             gfx_text(&gfx_font_ui, px + 52, list_y + 34, "Disco Rigido em repouso (Modo Lazy)", TEXT);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Pressione [X] para carregar os drivers e acessar", 0x38BDF8);
+            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Pressione [X] para carregar drivers e acessar", 0x38BDF8);
             return;
         } else if (h_st == HDD_STATE_LOADING) {
             static int s_spin_tick = 0;
@@ -790,23 +831,23 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
             float sy = cy + sinf(rad) * 12.0f;
             gfx_rect((int)cx - 10, (int)cy - 10, 20, 20, 0x182436);
             gfx_rect((int)sx - 3, (int)sy - 3, 6, 6, ACID);
-            gfx_text(&gfx_font_ui, px + 64, list_y + 34, "Inicializando disco rigido e montando particoes...", 0x38BDF8);
-            gfx_text(&gfx_font_mono, px + 64, list_y + 64, "Aguarde o spin-up do disco ATA (IOP em execucao)...", TEXT2);
+            gfx_text(&gfx_font_ui, px + 64, list_y + 34, "Inicializando HDD e montando particoes...", 0x38BDF8);
+            gfx_text(&gfx_font_mono, px + 64, list_y + 64, "Aguarde o spin-up do disco ATA...", TEXT2);
             return;
         } else if (h_st == HDD_STATE_NO_DISK) {
             gfx_rect(px + 24, list_y + 38, 16, 16, 0xFF5252);
             gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Nenhum disco ATA conectado", 0xFF5252);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Conecte o Adaptador de Rede com um HD IDE/SATA compativel", TEXT2);
+            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Conecte o adaptador com um HD IDE/SATA", TEXT2);
             return;
         } else if (h_st == HDD_STATE_UNFORMATTED) {
             gfx_rect(px + 24, list_y + 38, 16, 16, 0xFFA000);
-            gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Disco detectado, mas NAO formatado no padrao APA", 0xFFA000);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Formate o HD pelo uLaunchELF ou HD Loader", TEXT2);
+            gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Disco NAO formatado no padrao APA", 0xFFA000);
+            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Formate em Utilidades > HDD Manager", TEXT2);
             return;
         } else if (h_st == HDD_STATE_ERROR) {
             gfx_rect(px + 24, list_y + 38, 16, 16, 0xFF1744);
-            gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Erro critico ao inicializar controladores ATA / DEV9", 0xFF1744);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Verifique o encaixe do adaptador e a alimentacao do disco", TEXT2);
+            gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Erro ao iniciar controladores ATA/DEV9", 0xFF1744);
+            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Verifique o adaptador e alimentacao do HD", TEXT2);
             return;
         }
     }
@@ -918,8 +959,15 @@ static void draw_action_menu(void)
     gfx_alpha(0x80);
 
     /* Caixa */
-    gfx_rect(dx, dy, dw, dh, PANEL);
-    frame2(dx, dy, dw, dh, ACID);
+    if (theme_is_curved()) {
+        theme_halo(dx, dy, dw, dh, ACID, 6);
+        gfx_rrect(dx, dy, dw, dh, 14, PANEL, PANEL);
+        gfx_rrect(dx, dy, dw, dh, 14, ACID, ACID);
+        gfx_rrect(dx + 1, dy + 1, dw - 2, dh - 2, 13, PANEL, PANEL);
+    } else {
+        gfx_rect(dx, dy, dw, dh, PANEL);
+        frame2(dx, dy, dw, dh, ACID);
+    }
 
     gfx_icon(UI_GEAR_18, dx + 24, dy + 20, ACID);
     gfx_text(&gfx_font_ui, dx + 52, dy + 18, "Menu de Acoes wLaunchELF", TEXT);
@@ -961,8 +1009,15 @@ static void draw_keyboard_modal(void)
     gfx_alpha(0x80);
 
     /* Caixa principal do OSK */
-    gfx_rect(dx, dy, dw, dh, PANEL);
-    frame2(dx, dy, dw, dh, ACID);
+    if (theme_is_curved()) {
+        theme_halo(dx, dy, dw, dh, ACID, 6);
+        gfx_rrect(dx, dy, dw, dh, 14, PANEL, PANEL);
+        gfx_rrect(dx, dy, dw, dh, 14, ACID, ACID);
+        gfx_rrect(dx + 1, dy + 1, dw - 2, dh - 2, 13, PANEL, PANEL);
+    } else {
+        gfx_rect(dx, dy, dw, dh, PANEL);
+        frame2(dx, dy, dw, dh, ACID);
+    }
 
     /* Cabeçalho */
     const char *title = (s_kbd_mode == KBD_MKDIR) ? "Criar Nova Pasta" : "Renomear Item Selecionado";
@@ -1291,6 +1346,14 @@ void filemanager_draw(void)
 
     draw_pane(&s_panes[PANE_LEFT], 64, top_y, pane_w, pane_h, s_active_pane == PANE_LEFT);
     draw_pane(&s_panes[PANE_RIGHT], 64 + pane_w + gap, top_y, pane_w, pane_h, s_active_pane == PANE_RIGHT);
+
+    /* Barra inferior translúcida do tema Aurora */
+    if (theme_has_footer_bar()) {
+        gfx_alpha(0x70);
+        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_alpha(0x80);
+        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+    }
 
     /* 3. Rodapé principal (quando não há modal aberto) */
     if (s_modal == MODAL_NONE) {

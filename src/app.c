@@ -1,6 +1,7 @@
 #include "app.h"
 #include "fs/hdd_manager.h"
 #include "games/covers_mgr.h"
+#include "games/save_icon.h"
 #include "games/scan.h"
 #include "gfx/gfx.h"
 #include "gfx/splash.h"
@@ -33,6 +34,7 @@ void app_init(void) {
    * O boot agora acontece em milissegundos. */
   smb_manager_init();
   theme_init();
+  save_icon_init();
 
   hub_init();
   games_init();
@@ -97,6 +99,8 @@ void app_goto(ScreenId id) {
     net_manager_ensure_started();
   } else if (id == SCREEN_WIZARD) {
     wizard_init();
+  } else if (id == SCREEN_MEDIA) {
+    hms_init();
   }
 }
 
@@ -104,6 +108,7 @@ unsigned app_accent(void) { return theme_accent(); }
 
 void app_tick(float dt) {
   theme_tick(dt);
+  covers_tick(dt);
   /* 1. Timer de inicialização automática do HDD (Modo Auto: 1.5s após o boot)
    */
   LauncherConfig *cfg = ini_get();
@@ -170,7 +175,8 @@ void app_tick(float dt) {
   if (pad_pressed(PAD_START) && s_app.screen != SCREEN_HOME &&
       s_app.screen != SCREEN_TEXT_EDITOR &&
       s_app.screen != SCREEN_FILEMANAGER &&
-      s_app.screen != SCREEN_WIZARD) {
+      s_app.screen != SCREEN_WIZARD &&
+      s_app.screen != SCREEN_MEDIA) {
     app_goto(SCREEN_HOME);
     return;
   }
@@ -205,6 +211,9 @@ void app_tick(float dt) {
     break;
   case SCREEN_WIZARD:
     wizard_update(dt);
+    break;
+  case SCREEN_MEDIA:
+    hms_update(dt);
     break;
   default:
     hub_update(dt);
@@ -243,6 +252,9 @@ void app_draw(void) {
     break;
   case SCREEN_WIZARD:
     wizard_draw();
+    break;
+  case SCREEN_MEDIA:
+    hms_draw();
     break;
   default:
     hub_draw();

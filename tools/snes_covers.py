@@ -3,8 +3,8 @@
 Usage:
   python tools/snes_covers.py [ROM_DIR] [OUT_COVERS_DIR] [--force]
 Defaults:
-  ROM_DIR        : compilado/EMULADORES/SNES/ROMS (or compilado/EMULADORES/SNES)
-  OUT_COVERS_DIR : compilado/EMULADORES/SNES/COVER
+  ROM_DIR        : debug/EMULADORES/SNES/ROMS (or debug/EMULADORES/SNES)
+  OUT_COVERS_DIR : debug/EMULADORES/SNES/COVER
   BOXART_URL     : Read from launcher.ini [Emulators] snes_boxart_url
 """
 
@@ -20,8 +20,8 @@ DEFAULT_BOXART_URL = "https://github.com/HarryTheTurtle/RetroArch-SNES-USA-Box-A
 
 def read_boxart_url_from_ini():
     ini_candidates = [
-        Path("compilado/launcher.ini"),
-        Path("compilado/SYS-CONF/launcher.ini"),
+        Path("debug/launcher.ini"),
+        Path("debug/SYS-CONF/launcher.ini"),
         Path("launcher.ini"),
     ]
     for p in ini_candidates:
@@ -179,12 +179,12 @@ def main():
     boxart_url = read_boxart_url_from_ini()
     print(f"SNES Box Art URL configured: {boxart_url}")
 
-    default_rom_dir = Path("compilado/EMULADORES/SNES/ROMS")
+    default_rom_dir = Path("debug/EMULADORES/SNES/ROMS")
     if not default_rom_dir.exists():
-        default_rom_dir = Path("compilado/EMULADORES/SNES")
+        default_rom_dir = Path("debug/EMULADORES/SNES")
 
     rom_dir = Path(sys.argv[1]) if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else default_rom_dir
-    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 and not sys.argv[2].startswith("-") else Path("compilado/EMULADORES/SNES/COVER")
+    out_dir = Path(sys.argv[2]) if len(sys.argv) > 2 and not sys.argv[2].startswith("-") else Path("debug/EMULADORES/SNES/COVER")
     force = "--force" in sys.argv
 
     if not rom_dir.exists():

@@ -8,6 +8,8 @@
 
 #include "games/emu_manager.h"
 #include "games/popstarter.h"
+#include "games/ember.h"
+#include "games/config.h"
 #include "loader.h"
 #include "util/log.h"
 #include "util/ini.h"
@@ -40,7 +42,9 @@ static char       s_loaded_console[32] = {0};
 static const char *s_search_roots[] = {
     "mass:/",
     "mass0:/",
-    "compilado/",
+#ifdef DEBUG_BUILD
+    "debug/",
+#endif
     "./",
     NULL
 };
@@ -74,7 +78,7 @@ static const EmuConsole s_builtin_consoles[] = {
     {
         .id = "POPS",
         .name = "PlayStation (POPS)",
-        .exts = "vcd",
+        .exts = "cue,vcd",
         .motor_spec = "SYS-LOAD/pops/POPSTARTER.ELF",
         .motor_elf = "",
         .dir_path = "",
@@ -86,7 +90,7 @@ static const EmuConsole s_builtin_consoles[] = {
     {
         .id = "PS1",
         .name = "PlayStation 1",
-        .exts = "vcd",
+        .exts = "cue,vcd",
         .motor_spec = "SYS-LOAD/pops/POPSTARTER.ELF",
         .motor_elf = "",
         .dir_path = "",
@@ -498,6 +502,15 @@ void emu_manager_init(void)
         const char *scan_dir = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
         if (scan_dir[0] != '\0') {
             c->game_count = count_roms_quick(scan_dir, c->exts, 0);
+            if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
+                static const char *ember_paths[] = {
+                    "mass:/SYS-LOAD/ember/games", "mass0:/SYS-LOAD/ember/games",
+                    "mass:/EMBER/games", "mass0:/EMBER/games", NULL
+                };
+                for (int p = 0; ember_paths[p]; p++) {
+                    c->game_count += count_roms_quick(ember_paths[p], c->exts, 0);
+                }
+            }
         } else {
             c->game_count = 0;
         }
@@ -629,6 +642,15 @@ static void scan_roms_recursive(const char *dir_path, const EmuConsole *c, int d
             if (strncmp(de->d_name, "XX.", 3) == 0 || strcasecmp(de->d_name, "POPSTARTER.ELF") == 0)
                 continue;
 
+            int is_pops = (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0);
+            if (is_pops) {
+                /* Para PS1/POPS: exibe apenas .cue e .vcd para nunca duplicar jogos com arquivos de trilha (.bin, etc.) */
+                const char *dot = strrchr(de->d_name, '.');
+                if (!dot || (strcasecmp(dot, ".cue") != 0 && strcasecmp(dot, ".vcd") != 0)) {
+                    continue;
+                }
+            }
+
             GameItem *g = &s_rom_list[s_rom_count];
             memset(g, 0, sizeof(GameItem));
 
@@ -637,7 +659,6 @@ static void scan_roms_recursive(const char *dir_path, const EmuConsole *c, int d
             emu_clean_title(de->d_name, g->title, sizeof(g->title));
             emu_get_cover_id(c->id, de->d_name, g->game_id, sizeof(g->game_id));
 
-            int is_pops = (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0);
             g->platform = is_pops ? PLATFORM_PS1 : PLATFORM_APPS;
             g->format   = is_pops ? FORMAT_VCD : FORMAT_ELF;
             g->runner   = is_pops ? RUNNER_POPSTARTER : RUNNER_ELF;
@@ -682,6 +703,15 @@ static void scan_roms_cb_helper(const char *dir_path, const EmuConsole *c, int d
             /* Ignora auxiliares do POPStarter */
             if (strncmp(de->d_name, "XX.", 3) == 0 || strcasecmp(de->d_name, "POPSTARTER.ELF") == 0)
                 continue;
+
+            int is_pops = (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0);
+            if (is_pops) {
+                /* Para PS1/POPS: exibe apenas .cue e .vcd para nunca duplicar jogos com arquivos de trilha (.bin, etc.) */
+                const char *dot = strrchr(de->d_name, '.');
+                if (!dot || (strcasecmp(dot, ".cue") != 0 && strcasecmp(dot, ".vcd") != 0)) {
+                    continue;
+                }
+            }
 
             char title[160];
             char game_id[48];
@@ -767,6 +797,20 @@ void emu_load_console_roms(const char *console_id)
     const char *scan_folder = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
     scan_roms_recursive(scan_folder, c, 0);
 
+    if (strcasecmp(console_id, "POPS") == 0 || strcasecmp(console_id, "PS1") == 0) {
+        static const char *ember_paths[] = {
+            "mass:/SYS-LOAD/ember/games", "mass0:/SYS-LOAD/ember/games",
+            "mass:/EMBER/games", "mass0:/EMBER/games", NULL
+        };
+        for (int p = 0; ember_paths[p]; p++) {
+            DIR *d = opendir(ember_paths[p]);
+            if (d) {
+                closedir(d);
+                scan_roms_recursive(ember_paths[p], c, 0);
+            }
+        }
+    }
+
     /* Ordena alfabeticamente por título */
     if (s_rom_count > 1) {
         qsort(s_rom_list, s_rom_count, sizeof(GameItem), compare_rom_items);
@@ -813,10 +857,20 @@ int emu_launch_game(const char *console_id, const GameItem *game)
 {
     if (!console_id || !game) return -1;
 
-    /* Lançamento dedicado de jogos PS1 / POPStarter */
-    if (strcasecmp(console_id, "POPS") == 0 || strcasecmp(console_id, "PS1") == 0 || game->runner == RUNNER_POPSTARTER) {
-        log_info("Emu: Lancando jogo de PS1 via POPStarter: %s", game->title);
-        return popstarter_launch(game);
+    /* Lançamento dedicado de jogos PS1 (POPStarter ou Ember) */
+    if (strcasecmp(console_id, "POPS") == 0 || strcasecmp(console_id, "PS1") == 0 ||
+        game->platform == PLATFORM_PS1 || game->runner == RUNNER_POPSTARTER || game->runner == RUNNER_EMBER) {
+        GameConfig cfg;
+        game_config_load(game->game_id[0] ? game->game_id : game->filename, &cfg);
+        const char *dot = strrchr(game->filename, '.');
+        int is_cue = (dot && (strcasecmp(dot, ".cue") == 0 || strcasecmp(dot, ".bin") == 0));
+        if (cfg.runner == 1 || is_cue) {
+            log_info("Emu: Lancando jogo de PS1 via Ember: %s", game->title);
+            return ember_launch(game);
+        } else {
+            log_info("Emu: Lancando jogo de PS1 via POPStarter: %s", game->title);
+            return popstarter_launch(game);
+        }
     }
 
     const EmuConsole *c = emu_find_console(console_id);

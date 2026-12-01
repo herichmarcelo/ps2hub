@@ -2,6 +2,7 @@
 #include "app.h"
 #include "fs/boot_installer.h"
 #include "gfx/gfx.h"
+#include "gfx/splash.h"
 #include "gfx/theme.h"
 #include "input/pad.h"
 #include "sound/sound.h"
@@ -214,19 +215,19 @@ void wizard_update(float dt)
 
 void wizard_draw(void)
 {
-    /* Fundo OLED Profundo */
-    gfx_rect(0, 0, GFX_W, GFX_H, NULD_BG);
+    /* Fundo seguindo o tema ativo */
+    splash_floor(s_time / 3.0f, TEXT, 0x12);
 
     /* Cabeçalho */
-    gfx_rect(0, 0, GFX_W, 78, NULD_PANEL);
-    gfx_line(0, 78, GFX_W, 78, NULD_EDGE, 0x80, 0x80);
+    gfx_rect(0, 0, GFX_W, 78, PANEL);
+    gfx_line(0, 78, GFX_W, 78, EDGE, 0x80, 0x80);
 
     /* Linha de acento no topo */
-    gfx_line(0, 0, GFX_W, 0, ACCENT, 0x80, 0x80);
+    gfx_line(0, 0, GFX_W, 0, ACID, 0x80, 0x80);
 
     /* Ícone / Título */
-    gfx_text(&gfx_font_ui, 48, 18, "PS2 HUB  |  ASSISTENTE DE CONFIGURACAO INICIAL", ACCENT);
-    gfx_text(&gfx_font_mono, 48, 44, "Configuracao rapida de hardware, video e atalho de Memory Card", NULD_MUTED);
+    gfx_text(&gfx_font_ui, 48, 18, "PS2 HUB  |  ASSISTENTE DE CONFIGURACAO INICIAL", ACID);
+    gfx_text(&gfx_font_mono, 48, 44, "Configuracao rapida de hardware, video e atalho de Memory Card", LABEL);
 
     /* Card Central */
     int card_x = 180;
@@ -234,11 +235,16 @@ void wizard_draw(void)
     int card_w = 920;
     int card_h = 430;
 
-    gfx_rrect(card_x, card_y, card_w, card_h, 8, NULD_PANEL, NULD_PANEL);
-    gfx_rect(card_x, card_y, card_w, 1, NULD_EDGE);
-    gfx_rect(card_x, card_y + card_h, card_w, 1, NULD_EDGE);
-    gfx_rect(card_x, card_y, 1, card_h, NULD_EDGE);
-    gfx_rect(card_x + card_w, card_y, 1, card_h, NULD_EDGE);
+    if (theme_is_curved()) {
+        gfx_rrect(card_x, card_y, card_w, card_h, 12, EDGE, EDGE);
+        gfx_rrect(card_x + 1, card_y + 1, card_w - 2, card_h - 2, 11, PANEL, PANEL);
+    } else {
+        gfx_rect(card_x, card_y, card_w, card_h, PANEL);
+        gfx_rect(card_x, card_y, card_w, 1, EDGE);
+        gfx_rect(card_x, card_y + card_h - 1, card_w, 1, EDGE);
+        gfx_rect(card_x, card_y, 1, card_h, EDGE);
+        gfx_rect(card_x + card_w - 1, card_y, 1, card_h, EDGE);
+    }
 
     /* Linhas de Opções */
     int row_y = card_y + 20;
@@ -249,13 +255,13 @@ void wizard_draw(void)
         int is_sel = (i == s_sel_row);
 
         if (is_sel) {
-            gfx_rect(card_x + 12, ry, card_w - 24, row_h - 8, NULD_ROW);
+            gfx_rect(card_x + 12, ry, card_w - 24, row_h - 8, ROW);
             /* Barra de destaque lateral */
-            gfx_rect(card_x + 12, ry, 4, row_h - 8, ACCENT);
+            gfx_rect(card_x + 12, ry, 4, row_h - 8, ACID);
         }
 
         /* Título da Opção */
-        gfx_text(&gfx_font_ui, card_x + 28, ry + 16, s_row_titles[i], is_sel ? NULD_FG : NULD_MUTED);
+        gfx_text(&gfx_font_ui, card_x + 28, ry + 16, s_row_titles[i], is_sel ? TEXT : LABEL);
 
         /* Valor da Opção */
         char val_buf[80] = {0};
@@ -278,51 +284,54 @@ void wizard_draw(void)
         }
 
         if (i == 4) {
-            /* Botão de conclusão com destaque */
-            if (is_sel) {
-                gfx_text(&gfx_font_ui, card_x + card_w - 420, ry + 16, val_buf, ACCENT);
-            } else {
-                gfx_text(&gfx_font_ui, card_x + card_w - 420, ry + 16, val_buf, NULD_FG);
-            }
+            /* Botão de conclusão alinhado dinamicamente à direita */
+            int vw = gfx_text_width(&gfx_font_ui, val_buf);
+            gfx_text(&gfx_font_ui, card_x + card_w - 28 - vw, ry + 16, val_buf, is_sel ? ACID : TEXT);
         } else {
-            gfx_text(&gfx_font_mono, card_x + card_w - 460, ry + 18, val_buf, is_sel ? ACCENT : NULD_MUTED);
+            int vw = gfx_text_width(&gfx_font_mono, val_buf);
+            gfx_text(&gfx_font_mono, card_x + card_w - 28 - vw, ry + 18, val_buf, is_sel ? ACID : LABEL);
         }
     }
 
     /* Card de Dicas / Informação da Opção Selecionada */
     int info_y = 548;
     int info_h = 88;
-    gfx_rrect(card_x, info_y, card_w, info_h, 6, NULD_PANEL, NULD_PANEL);
-    gfx_rect(card_x, info_y, card_w, 1, NULD_EDGE);
-    gfx_rect(card_x, info_y + info_h, card_w, 1, NULD_EDGE);
-    gfx_rect(card_x, info_y, 1, info_h, NULD_EDGE);
-    gfx_rect(card_x + card_w, info_y, 1, info_h, NULD_EDGE);
+    if (theme_is_curved()) {
+        gfx_rrect(card_x, info_y, card_w, info_h, 10, EDGE, EDGE);
+        gfx_rrect(card_x + 1, info_y + 1, card_w - 2, info_h - 2, 9, PANEL, PANEL);
+    } else {
+        gfx_rect(card_x, info_y, card_w, info_h, PANEL);
+        gfx_rect(card_x, info_y, card_w, 1, EDGE);
+        gfx_rect(card_x, info_y + info_h - 1, card_w, 1, EDGE);
+        gfx_rect(card_x, info_y, 1, info_h, EDGE);
+        gfx_rect(card_x + card_w - 1, info_y, 1, info_h, EDGE);
+    }
 
-    gfx_text(&gfx_font_mono, card_x + 24, info_y + 14, "DETALHES DA CONFIGURACAO:", ACCENT);
-    gfx_text(&gfx_font_ui, card_x + 24, info_y + 36, s_row_descs[s_sel_row], NULD_FG);
+    gfx_text(&gfx_font_mono, card_x + 24, info_y + 14, "DETALHES DA CONFIGURACAO:", ACID);
+    gfx_text(&gfx_font_ui, card_x + 24, info_y + 36, s_row_descs[s_sel_row], TEXT);
 
     if (s_sel_row == 2 || s_sel_row == 4) {
         gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
                  "[IGR Padrao]: Segure L1+L2+R1+R2+START+SELECT nos jogos para retornar instantaneamente!",
-                 NULD_MUTED);
+                 LABEL);
     } else {
         gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
                  "Utilize as setas Direita / Esquerda para alternar as opcoes.",
-                 NULD_MUTED);
+                 LABEL);
     }
 
     /* Mensagem de Status se estiver finalizando */
     if (s_status_msg[0] != '\0') {
-        gfx_rect(card_x + 20, card_y + card_h - 44, card_w - 40, 36, NULD_ROW);
-        gfx_line(card_x + 20, card_y + card_h - 44, card_x + card_w - 20, card_y + card_h - 44, ACCENT, 0x80, 0x80);
-        gfx_text(&gfx_font_ui, card_x + 40, card_y + card_h - 36, s_status_msg, ACCENT);
+        gfx_rect(card_x + 20, card_y + card_h - 44, card_w - 40, 36, ROW);
+        gfx_line(card_x + 20, card_y + card_h - 44, card_x + card_w - 20, card_y + card_h - 44, ACID, 0x80, 0x80);
+        gfx_text(&gfx_font_ui, card_x + 40, card_y + card_h - 36, s_status_msg, ACID);
     }
 
     /* Rodapé com atalhos de controle */
-    gfx_rect(0, 672, GFX_W, 48, NULD_PANEL);
-    gfx_line(0, 672, GFX_W, 672, NULD_EDGE, 0x80, 0x80);
+    gfx_rect(0, 672, GFX_W, 48, PANEL);
+    gfx_line(0, 672, GFX_W, 672, EDGE, 0x80, 0x80);
 
     gfx_text(&gfx_font_mono, 48, 688,
              "[D-Pad] Navegar e Alterar    [X / START] Confirmar    [Triangulo] Pular Assistente",
-             NULD_MUTED);
+             LABEL);
 }

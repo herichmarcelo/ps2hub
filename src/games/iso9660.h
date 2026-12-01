@@ -3,6 +3,13 @@
 
 #include <tamtypes.h>
 
+typedef int (*iso_read_fn)(void *ctx, unsigned lba, void *buf, unsigned n);
+
+/* Lê o arquivo ISO através de uma função de leitura de setores e extrai o ID a partir do SYSTEM.CNF.
+   ps1=0 para PS2 (BOOT2), ps1=1 para PS1 (BOOT).
+   Retorna 0 em caso de sucesso, ou -1 em caso de falha. */
+int iso9660_extract_from_reader(iso_read_fn read_at, void *ctx, int ps1, char *out_id, int max_len);
+
 /* Lê o arquivo ISO e extrai o ID do jogo a partir do SYSTEM.CNF (ex: "SLUS_200.62").
    Retorna 0 em caso de sucesso, ou -1 em caso de falha. */
 int iso9660_extract_id(const char *iso_path, char *out_id, int max_len);

@@ -33,6 +33,8 @@ typedef struct {
     int is_custom;                    /* 0 = built-in, 1 = pasta THEMES/ */
     int accent_is_cover;              /* 1 = "acento = portada" (dinâmico da capa) */
     int has_image;                    /* 1 se possui imagem de fundo */
+    int hub_cards;                    /* 1 = caixas de PS2 completas; 0 = modo limpo (somente ícones) */
+    int hub_icon_size;                /* Tamanho customizado do ícone ativo em px (0 = padrão) */
 } ThemeDef;
 
 /* Paleta ativa global acessível pela GPU/UI */
@@ -84,6 +86,18 @@ int  theme_set_current_by_key(const char *key);
 void theme_tick(float dt);
 void theme_draw_bg(void);
 int  theme_has_bg_image(void);
+int  theme_has_animated_bg(void);
+int  theme_is_curved(void);
+int  theme_has_footer_bar(void);
+int  theme_has_hub_cards(void);
+int  theme_hub_icon_size(void);
+void theme_apply_hub_icons(int idx);
+#define THEME_KEY_SLY_COOPER "slycooper"
+#define THEME_KEY_SLYCOOPER  "slycooper"
+
+int  theme_is_sly_cooper(void);
+void theme_draw_sly_mask(float cx, float cy, float r, unsigned outline_col, unsigned eye_col, int fill);
+void theme_halo(int x, int y, int w, int h, unsigned rgb, int grow);
 void theme_cover_update(const unsigned short *pix, int w, int h);
 unsigned theme_accent(void);
 unsigned theme_accent_contrast_text(void);

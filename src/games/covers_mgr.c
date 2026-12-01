@@ -5,6 +5,7 @@
 #include "gfx/cover.h"
 #include "net/http_client.h"
 #include "net/net_manager.h"
+#include "net/smb_manager.h"
 #include "util/ini.h"
 #include "util/log.h"
 #include "util/i18n.h"
@@ -524,131 +525,318 @@ void covers_migrate_emu_pngs(void)
     log_info("covers_mgr: Migracao concluida (movidos: %d, pulados/conflito: %d, nao identificados: %d)", moved, skipped, unk);
 }
 
+/* ─── Localização Universal de Arquivos de Capa (.jpg / .png) ──────────────── */
+
+static FILE *covers_find_file(const char *serial, char *out_found_path, size_t max_out)
+{
+    if (!serial || !serial[0]) return NULL;
+
+    const char *active_root = get_active_root();
+    const LauncherConfig *cfg = ini_get();
+    int has_smb1 = (smb_manager_is_connected() && cfg && cfg->smb_proto == 1);
+    const char *roots[] = {
+        active_root ? active_root : "mass:",
+        "mass:",
+        "mass0:",
+        "host:",
+        has_smb1 ? "smb:" : NULL,
+        NULL
+    };
+
+    const char *exts[] = { "png", "jpg", "jpeg", "PNG", "JPG", "JPEG", NULL };
+
+    /* 1. Separa chave composta se houver separador '|' (ex: "ID|STEM" ou "SCES_538.16|Sly 3") */
+    char part1[96] = "";
+    char part2[96] = "";
+    const char *pipe = strchr(serial, '|');
+    if (pipe) {
+        size_t p1_len = (size_t)(pipe - serial);
+        if (p1_len >= sizeof(part1)) p1_len = sizeof(part1) - 1;
+        strncpy(part1, serial, p1_len);
+        part1[p1_len] = '\0';
+        strncpy(part2, pipe + 1, sizeof(part2) - 1);
+        part2[sizeof(part2) - 1] = '\0';
+    } else {
+        strncpy(part1, serial, sizeof(part1) - 1);
+        part1[sizeof(part1) - 1] = '\0';
+    }
+
+    char emu_folder[32] = "POPS";
+    if (games_is_emulator_mode()) {
+        const char *cur_c = games_get_emulator_console();
+        if (cur_c && cur_c[0]) {
+            strncpy(emu_folder, cur_c, sizeof(emu_folder) - 1);
+            emu_folder[sizeof(emu_folder) - 1] = '\0';
+        }
+    }
+
+    /* Lista de candidatos para testar */
+    char cand_buf[48][160];
+    const char *candidates[48];
+    int cand_count = 0;
+
+    #define PUSH_CAND(str) do { \
+        const char *_s = (str); \
+        if (_s && _s[0] && cand_count < 47) { \
+            int _exists = 0; \
+            for (int _k = 0; _k < cand_count; _k++) { \
+                if (strcasecmp(candidates[_k], _s) == 0) { _exists = 1; break; } \
+            } \
+            if (!_exists) { \
+                strncpy(cand_buf[cand_count], _s, sizeof(cand_buf[0]) - 1); \
+                cand_buf[cand_count][sizeof(cand_buf[0]) - 1] = '\0'; \
+                candidates[cand_count] = cand_buf[cand_count]; \
+                cand_count++; \
+            } \
+        } \
+    } while (0)
+
+    const char *parts[2] = { part1, part2 };
+    int has_valid_serial = 0;
+    int is_pops = (strcasecmp(emu_folder, "POPS") == 0 || strcasecmp(emu_folder, "PS1") == 0 ||
+                   strstr(serial, "POPS") != NULL || strstr(serial, "pops") != NULL ||
+                   strstr(serial, "PS1") != NULL || strstr(serial, "ps1") != NULL);
+
+    char pops_rom_sub[128] = "";
+
+    for (int p_idx = 0; p_idx < 2; p_idx++) {
+        const char *raw = parts[p_idx];
+        if (!raw || !raw[0]) continue;
+
+        char clean[128];
+        strncpy(clean, raw, sizeof(clean) - 1);
+        clean[sizeof(clean) - 1] = '\0';
+
+        /* Trim */
+        char *s = clean;
+        while (*s == ' ' || *s == '\t') s++;
+        if (s != clean) memmove(clean, s, strlen(s) + 1);
+        size_t slen = strlen(clean);
+        while (slen > 0 && (clean[slen - 1] == ' ' || clean[slen - 1] == '\t')) clean[--slen] = '\0';
+
+        /* Remove extensao se houver */
+        char *dot = strrchr(clean, '.');
+        if (dot && (strcasecmp(dot, ".cue") == 0 || strcasecmp(dot, ".vcd") == 0 ||
+                    strcasecmp(dot, ".iso") == 0 || strcasecmp(dot, ".bin") == 0 ||
+                    strcasecmp(dot, ".elf") == 0)) {
+            *dot = '\0';
+            slen = strlen(clean);
+            while (slen > 0 && (clean[slen - 1] == ' ' || clean[slen - 1] == '\t')) clean[--slen] = '\0';
+        }
+
+        const char *stem = clean;
+        int is_ser = covers_is_valid_serial(clean);
+        if (is_ser) has_valid_serial = 1;
+
+        const char *under = strchr(clean, '_');
+        if (under && !is_ser) {
+            size_t pflen = (size_t)(under - clean);
+            if (pflen < sizeof(emu_folder) && !games_is_emulator_mode()) {
+                snprintf(emu_folder, sizeof(emu_folder), "%.*s", (int)pflen, clean);
+            }
+            stem = under + 1;
+        }
+
+        if (is_ser) {
+            char c_dash[32], c_opl[32], c_dash_cov[36], c_opl_cov[36];
+            covers_serial_to_dash(clean, c_dash, sizeof(c_dash));
+            covers_serial_to_opl(clean, c_opl, sizeof(c_opl));
+            snprintf(c_dash_cov, sizeof(c_dash_cov), "%s_COV", c_dash);
+            snprintf(c_opl_cov, sizeof(c_opl_cov), "%s_COV", c_opl);
+
+            PUSH_CAND(c_dash);
+            PUSH_CAND(c_opl);
+            PUSH_CAND(c_dash_cov);
+            PUSH_CAND(c_opl_cov);
+            PUSH_CAND(clean);
+        }
+
+        /* Variantes de nome/stem */
+        char c_stem[128], c_spaces[128], c_unders[128], c_tags_removed[128];
+        char c_cov_stem[136], c_cov_spaces[136], c_cov_unders[136];
+        char c_vcd[136], c_vcd_cov[140], c_cue[136], c_cue_cov[140];
+
+        strncpy(c_stem, stem, sizeof(c_stem) - 1); c_stem[sizeof(c_stem) - 1] = '\0';
+        strncpy(c_spaces, stem, sizeof(c_spaces) - 1); c_spaces[sizeof(c_spaces) - 1] = '\0';
+        strncpy(c_unders, stem, sizeof(c_unders) - 1); c_unders[sizeof(c_unders) - 1] = '\0';
+
+        for (int i = 0; c_spaces[i]; i++) if (c_spaces[i] == '_') c_spaces[i] = ' ';
+        for (int i = 0; c_unders[i]; i++) if (c_unders[i] == ' ') c_unders[i] = '_';
+
+        if (is_pops && !pops_rom_sub[0]) {
+            strncpy(pops_rom_sub, c_spaces, sizeof(pops_rom_sub) - 1);
+        }
+
+        size_t ti = 0; int in_p = 0, in_b = 0;
+        for (size_t i = 0; c_spaces[i] && ti < sizeof(c_tags_removed) - 1; i++) {
+            char ch = c_spaces[i];
+            if (ch == '(') { in_p++; continue; }
+            if (ch == ')') { if (in_p > 0) in_p--; continue; }
+            if (ch == '[') { in_b++; continue; }
+            if (ch == ']') { if (in_b > 0) in_b--; continue; }
+            if (!in_p && !in_b) c_tags_removed[ti++] = ch;
+        }
+        while (ti > 0 && (c_tags_removed[ti - 1] == ' ' || c_tags_removed[ti - 1] == '\t')) ti--;
+        c_tags_removed[ti] = '\0';
+
+        snprintf(c_cov_stem, sizeof(c_cov_stem), "%s_COV", c_stem);
+        snprintf(c_cov_spaces, sizeof(c_cov_spaces), "%s_COV", c_spaces);
+        snprintf(c_cov_unders, sizeof(c_cov_unders), "%s_COV", c_unders);
+        snprintf(c_vcd, sizeof(c_vcd), "%s.VCD", c_spaces);
+        snprintf(c_vcd_cov, sizeof(c_vcd_cov), "%s.VCD_COV", c_spaces);
+        snprintf(c_cue, sizeof(c_cue), "%s.cue", c_spaces);
+        snprintf(c_cue_cov, sizeof(c_cue_cov), "%s.cue_COV", c_spaces);
+
+        PUSH_CAND(c_spaces);
+        PUSH_CAND(c_stem);
+        PUSH_CAND(c_unders);
+        if (c_tags_removed[0]) PUSH_CAND(c_tags_removed);
+        PUSH_CAND(c_cov_spaces);
+        PUSH_CAND(c_cov_stem);
+        PUSH_CAND(c_cov_unders);
+        PUSH_CAND(c_vcd);
+        PUSH_CAND(c_vcd_cov);
+        PUSH_CAND(c_cue);
+        PUSH_CAND(c_cue_cov);
+    }
+
+    candidates[cand_count] = NULL;
+
+    /* Diretórios a verificar */
+    char dir_sub[64][384];
+    int dir_count = 0;
+    #define ADD_DIR(dpath) do { \
+        if (dir_count < 63) { \
+            strncpy(dir_sub[dir_count], (dpath), sizeof(dir_sub[0]) - 1); \
+            dir_sub[dir_count][sizeof(dir_sub[0]) - 1] = '\0'; \
+            dir_count++; \
+        } \
+    } while (0)
+
+    for (int r = 0; roots[r]; r++) {
+        const char *rt = roots[r];
+        char b[320];
+        if (is_pops) {
+            snprintf(b, sizeof(b), "%s/EMULADORES/POPS/COVER", rt); ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/EMULADORES/POPS", rt);       ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/POPS/COVER", rt);            ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/POPS/ART", rt);              ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/POPS", rt);                  ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/ART", rt);                   ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/COVER", rt);                 ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/covers", rt);                ADD_DIR(b);
+            if (pops_rom_sub[0]) {
+                snprintf(b, sizeof(b), "%s/EMULADORES/POPS/ROMS/%s", rt, pops_rom_sub); ADD_DIR(b);
+            }
+            snprintf(b, sizeof(b), "%s/EMULADORES/PS1/COVER", rt);  ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/EMULADORES/PS1", rt);        ADD_DIR(b);
+        } else if (!has_valid_serial) {
+            snprintf(b, sizeof(b), "%s/EMULADORES/%s/COVER", rt, emu_folder); ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/EMULADORES/%s", rt, emu_folder);       ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/COVER", rt);                           ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/ART", rt);                             ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/covers", rt);                          ADD_DIR(b);
+        } else {
+            snprintf(b, sizeof(b), "%s/COVER", rt);  ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/ART", rt);    ADD_DIR(b);
+            snprintf(b, sizeof(b), "%s/covers", rt); ADD_DIR(b);
+        }
+    }
+
+    FILE *f = NULL;
+
+    /* 1. Busca rápida direta por fopen */
+    for (int d = 0; d < dir_count && !f; d++) {
+        for (int c = 0; c < cand_count && !f; c++) {
+            for (int ex = 0; exts[ex] && !f; ex++) {
+                char test_path[512];
+                snprintf(test_path, sizeof(test_path), "%s/%s.%s", dir_sub[d], candidates[c], exts[ex]);
+                f = fopen(test_path, "rb");
+                if (f) {
+                    if (out_found_path && max_out > 0) {
+                        strncpy(out_found_path, test_path, max_out - 1);
+                        out_found_path[max_out - 1] = '\0';
+                    }
+                    return f;
+                }
+            }
+        }
+    }
+
+    /* 2. Fallback case-insensitive via opendir */
+    for (int d = 0; d < dir_count && !f; d++) {
+        DIR *dp = opendir(dir_sub[d]);
+        if (!dp) continue;
+
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL && !f) {
+            if (de->d_name[0] == '.') continue;
+            size_t nlen = strlen(de->d_name);
+            if (nlen < 5) continue;
+
+            const char *fdot = strrchr(de->d_name, '.');
+            if (!fdot) continue;
+            const char *fext = fdot + 1;
+
+            int ext_match = 0;
+            for (int ex = 0; exts[ex]; ex++) {
+                if (strcasecmp(fext, exts[ex]) == 0) { ext_match = 1; break; }
+            }
+            if (!ext_match) continue;
+
+            /* Base do arquivo sem extensão */
+            char base[160];
+            size_t blen = (size_t)(fdot - de->d_name);
+            if (blen >= sizeof(base)) blen = sizeof(base) - 1;
+            strncpy(base, de->d_name, blen);
+            base[blen] = '\0';
+
+            /* Compara com candidates case-insensitively */
+            for (int c = 0; c < cand_count; c++) {
+                if (strcasecmp(base, candidates[c]) == 0) {
+                    char full_found[512];
+                    snprintf(full_found, sizeof(full_found), "%s/%s", dir_sub[d], de->d_name);
+                    f = fopen(full_found, "rb");
+                    if (f) {
+                        if (out_found_path && max_out > 0) {
+                            strncpy(out_found_path, full_found, max_out - 1);
+                            out_found_path[max_out - 1] = '\0';
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        closedir(dp);
+    }
+
+    return f;
+}
+
 /* ─── Checagem de Capas Existentes (.jpg e .png) ───────────────────────────── */
 int covers_has_cover(const char *serial, int is_square)
 {
     (void)is_square;
     if (!serial || !serial[0]) return 0;
-
-    const char *roots[] = { "mass:", "mass0:", "host:", NULL };
-    const char *exts[] = { "jpg", "png", "jpeg", NULL };
-
-    if (!covers_is_valid_serial(serial)) {
-        char emu_folder[32] = "SNES";
-        const char *under = strchr(serial, '_');
-        const char *cand_name = serial;
-        if (under && (size_t)(under - serial) < sizeof(emu_folder)) {
-            snprintf(emu_folder, sizeof(emu_folder), "%.*s", (int)(under - serial), serial);
-            cand_name = under + 1;
-        }
-
-        char with_spaces[96];
-        strncpy(with_spaces, cand_name, sizeof(with_spaces) - 1);
-        with_spaces[sizeof(with_spaces) - 1] = '\0';
-        for (int i = 0; with_spaces[i]; i++) {
-            if (with_spaces[i] == '_') with_spaces[i] = ' ';
-        }
-
-        char cov_suffix[100];
-        snprintf(cov_suffix, sizeof(cov_suffix), "%s_COV", cand_name);
-
-        char cov_spaces[100];
-        snprintf(cov_spaces, sizeof(cov_spaces), "%s_COV", with_spaces);
-
-        const char *emu_cands[] = {
-            cand_name,
-            with_spaces,
-            cov_suffix,
-            cov_spaces,
-            NULL
-        };
-
-        for (int r = 0; roots[r]; r++) {
-            for (int ec = 0; emu_cands[ec]; ec++) {
-                for (int ex = 0; exts[ex]; ex++) {
-                    char path[512];
-                    snprintf(path, sizeof(path), "%s/EMULADORES/%s/COVER/%s.%s", roots[r], emu_folder, emu_cands[ec], exts[ex]);
-                    FILE *f = fopen(path, "rb");
-                    if (!f) {
-                        snprintf(path, sizeof(path), "%sEMULADORES/%s/COVER/%s.%s", roots[r], emu_folder, emu_cands[ec], exts[ex]);
-                        f = fopen(path, "rb");
-                    }
-                    if (f) {
-                        fclose(f);
-                        return 1;
-                    }
-                }
-            }
-        }
-        return 0;
-    }
-
-    char dash[32], opl[32];
-    covers_serial_to_dash(serial, dash, sizeof(dash));
-    covers_serial_to_opl(serial, opl, sizeof(opl));
-
-    char dash_cov[36], opl_cov[36];
-    snprintf(dash_cov, sizeof(dash_cov), "%s_COV", dash);
-    snprintf(opl_cov, sizeof(opl_cov), "%s_COV", opl);
-
-    const char *names[8];
-    int ncnt = 0;
-    names[ncnt++] = dash;
-    if (strcmp(dash, opl) != 0) names[ncnt++] = opl;
-    names[ncnt++] = dash_cov;
-    if (strcmp(dash_cov, opl_cov) != 0) names[ncnt++] = opl_cov;
-    if (strcmp(serial, dash) != 0 && strcmp(serial, opl) != 0) names[ncnt++] = serial;
-    names[ncnt] = NULL;
-
-    const char *dirs[] = { "COVER", "covers", NULL };
-
-    for (int r = 0; roots[r]; r++) {
-        for (int d = 0; dirs[d]; d++) {
-            for (int n = 0; n < ncnt; n++) {
-                for (int ex = 0; exts[ex]; ex++) {
-                    char path[512];
-                    snprintf(path, sizeof(path), "%s/%s/%s.%s", roots[r], dirs[d], names[n], exts[ex]);
-                    FILE *f = fopen(path, "rb");
-                    if (!f) {
-                        snprintf(path, sizeof(path), "%s%s/%s.%s", roots[r], dirs[d], names[n], exts[ex]);
-                        f = fopen(path, "rb");
-                    }
-                    if (f) {
-                        fclose(f);
-                        return 1;
-                    }
-                }
-            }
-        }
+    char found_path[512];
+    FILE *f = covers_find_file(serial, found_path, sizeof(found_path));
+    if (f) {
+        fclose(f);
+        return 1;
     }
     return 0;
 }
 
 int covers_has_emu_cover(const char *cover_dir, const char *slug, const char *stem)
 {
-    char dir_buf[256];
-    if (!cover_dir || !cover_dir[0]) {
-        snprintf(dir_buf, sizeof(dir_buf), "%s/EMULADORES/POPS/COVER", get_active_root());
-        cover_dir = dir_buf;
-    }
-    const char *names[4];
-    int ncnt = 0;
-    if (stem && stem[0]) names[ncnt++] = stem;
-    if (slug && slug[0] && (!stem || strcmp(slug, stem) != 0)) names[ncnt++] = slug;
-    names[ncnt] = NULL;
-
-    const char *exts[] = { "png", "jpg", "jpeg", NULL };
-
-    for (int n = 0; n < ncnt; n++) {
-        for (int ex = 0; exts[ex]; ex++) {
-            char path[512];
-            snprintf(path, sizeof(path), "%s/%s.%s", cover_dir, names[n], exts[ex]);
-            FILE *f = fopen(path, "rb");
-            if (f) {
-                fclose(f);
-                return 1;
-            }
-        }
+    (void)cover_dir;
+    char found_path[512];
+    FILE *f = NULL;
+    if (stem && stem[0]) f = covers_find_file(stem, found_path, sizeof(found_path));
+    if (!f && slug && slug[0]) f = covers_find_file(slug, found_path, sizeof(found_path));
+    if (f) {
+        fclose(f);
+        return 1;
     }
     return 0;
 }
@@ -720,11 +908,76 @@ int covers_save_emu_png(const char *cover_dir, const char *name, const void *dat
     return 0;
 }
 
-/* Stubs de compatibilidade legado (.c16 e ART/ descontinuados) */
+static int write_single_c16(const char *path, const void *px, unsigned w, unsigned h)
+{
+    if (!path || !px || w == 0 || h == 0) return 0;
+    unsigned hdr[4] = {0, w, h, 0};
+    memcpy(hdr, "C16\0", 4);
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    setvbuf(f, NULL, _IONBF, 0);
+    size_t px_bytes = (size_t)w * (size_t)h * 2;
+    int ok = (fwrite(hdr, 16, 1, f) == 1) && (fwrite(px, px_bytes, 1, f) == 1);
+    if (fclose(f) != 0) ok = 0;
+    if (!ok) remove(path);
+    return ok;
+}
+
 int covers_save_c16(const char *root, const char *serial, const void *big_px, const void *small_px, int is_square)
 {
-    (void)root; (void)serial; (void)big_px; (void)small_px; (void)is_square;
-    return 0;
+    if (!root || !serial || !serial[0]) return 0;
+
+    char dir[256], path[512];
+    snprintf(dir, sizeof(dir), "%s/COVER", root);
+    ensure_dir_exists(dir);
+
+    char dash[32];
+    covers_serial_to_dash(serial, dash, sizeof(dash));
+
+    int ok = 0;
+    if (big_px) {
+        unsigned bw = COVER_W;
+        unsigned bh = COVER_TALL(is_square, COVER_W, COVER_H);
+        snprintf(path, sizeof(path), "%s/%s.c16", dir, dash);
+        if (write_single_c16(path, big_px, bw, bh)) {
+            ok = 1;
+        }
+    }
+    if (small_px) {
+        unsigned sw = COVER_SW;
+        unsigned sh = COVER_TALL(is_square, COVER_SW, COVER_SH);
+        snprintf(path, sizeof(path), "%s/%s_s.c16", dir, dash);
+        if (write_single_c16(path, small_px, sw, sh)) {
+            ok = 1;
+        }
+    }
+    if (ok) {
+        s_covers_rev++;
+        log_info("covers_mgr: Capa .c16 salva em %s/%s[.c16 / _s.c16]", dir, dash);
+    }
+    return ok;
+}
+
+static int covers_save_downloaded_as_c16(const char *root, const char *serial, const void *img_data, size_t len, int is_square)
+{
+    if (!root || !serial || !serial[0] || !img_data || len == 0) return 0;
+
+    int lh = COVER_TALL(is_square, COVER_W, COVER_H);
+    int sh = COVER_TALL(is_square, COVER_SW, COVER_SH);
+    unsigned short *big = (unsigned short *)memalign(64, (size_t)COVER_W * (size_t)lh * 2);
+    unsigned short *small = (unsigned short *)memalign(64, (size_t)COVER_SW * (size_t)sh * 2);
+
+    int saved = 0;
+    if (big && small && cover_from_image((const unsigned char *)img_data, (int)len, big, small, is_square)) {
+        saved = covers_save_c16(root, serial, big, small, is_square);
+    }
+    free(big);
+    free(small);
+
+    if (!saved) {
+        saved = covers_save_png(root, serial, img_data, len);
+    }
+    return saved;
 }
 
 int covers_import_single_from_art(const char *serial, int is_square)
@@ -750,7 +1003,7 @@ typedef enum {
 } CoverSlotState;
 
 typedef struct {
-    char           game_id[64];
+    char           game_id[128];
     int            is_big;
     int            is_square;
     CoverSlotState state;
@@ -836,7 +1089,8 @@ int covers_manual_search(const char *game_id, int platform, char *out_msg, size_
     int status = https_get("raw.githubusercontent.com", req_path, net_buf, max_buf, &body_off, &body_len);
 
     if (status == 200 && body_len > 1024) {
-        covers_save_png(get_active_root(), dash, (unsigned char *)net_buf + body_off, body_len);
+        int is_sq = (platform == PLATFORM_PS1 || platform == PLATFORM_APPS) ? 1 : 0;
+        covers_save_downloaded_as_c16(get_active_root(), dash, (unsigned char *)net_buf + body_off, body_len, is_sq);
         free(net_buf);
         s_covers_rev++;
         if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n("cover.found"));
@@ -854,125 +1108,75 @@ int covers_manual_search(const char *game_id, int platform, char *out_msg, size_
     return 0;
 }
 
+static void *try_load_cached_c16(const char *serial, int is_big, int is_square, int *out_w, int *out_h)
+{
+    unsigned tw = is_big ? COVER_W : COVER_SW;
+    unsigned th = (unsigned)COVER_TALL(is_square, (int)tw, is_big ? COVER_H : COVER_SH);
+    const char *sfx = is_big ? "" : "_s";
+
+    /* Separa chave composta "ID|STEM" exatamente como covers_find_file */
+    char part1[96] = "", part2[96] = "";
+    const char *pipe = strchr(serial, '|');
+    if (pipe) {
+        size_t p1_len = (size_t)(pipe - serial);
+        if (p1_len >= sizeof(part1)) p1_len = sizeof(part1) - 1;
+        memcpy(part1, serial, p1_len);
+        part1[p1_len] = '\0';
+        snprintf(part2, sizeof(part2), "%s", pipe + 1);
+    } else {
+        snprintf(part1, sizeof(part1), "%s", serial);
+    }
+
+    char dash[32] = "", opl[32] = "";
+    if (part1[0]) {
+        covers_serial_to_dash(part1, dash, sizeof(dash));
+        covers_serial_to_opl(part1, opl, sizeof(opl));
+    }
+
+    const char *roots[5] = { get_active_root(), "mass:", "mass0:", "mass1:", "host:" };
+    const char *ids[4]   = { dash, opl, part1, part2 };
+
+    for (int r = 0; r < 5; r++) {
+        if (!roots[r] || !roots[r][0]) continue;
+        for (int k = 0; k < 4; k++) {
+            if (!ids[k][0]) continue;
+            char path[256];
+            snprintf(path, sizeof(path), "%s/COVER/%s%s.c16", roots[r], ids[k], sfx);
+            FILE *f = fopen(path, "rb");
+            if (!f) continue;
+            setvbuf(f, NULL, _IONBF, 0);
+            unsigned hdr[4] = {0};
+            void *pix = NULL;
+            if (fread(hdr, 16, 1, f) == 1 && memcmp(hdr, "C16\0", 4) == 0 && hdr[1] == tw && hdr[2] == th) {
+                size_t sz = (size_t)tw * (size_t)th * 2;
+                pix = memalign(64, sz);
+                if (pix && fread(pix, sz, 1, f) != 1) {
+                    free(pix);
+                    pix = NULL;
+                }
+            }
+            fclose(f);
+            if (pix) {
+                SyncDCache(pix, (u8 *)pix + (size_t)tw * (size_t)th * 2);
+                if (out_w) *out_w = (int)tw;
+                if (out_h) *out_h = (int)th;
+                log_info("covers_mgr: .c16 carregado direto do cache [%ux%u]: %s", tw, th, path);
+                return pix;
+            }
+        }
+    }
+    return NULL;
+}
+
 void *covers_load_c16_dim(const char *serial, int is_big, int is_square, int *out_w, int *out_h)
 {
     if (!serial || !serial[0]) return NULL;
 
-    char dash[32], opl[32];
-    covers_serial_to_dash(serial, dash, sizeof(dash));
-    covers_serial_to_opl(serial, opl, sizeof(opl));
+    void *fast_c16 = try_load_cached_c16(serial, is_big, is_square, out_w, out_h);
+    if (fast_c16) return fast_c16;
 
-    char dash_cov[36], opl_cov[36];
-    snprintf(dash_cov, sizeof(dash_cov), "%s_COV", dash);
-    snprintf(opl_cov, sizeof(opl_cov), "%s_COV", opl);
-
-    const char *candidates[6];
-    int count = 0;
-    candidates[count++] = dash;
-    if (strcmp(dash, opl) != 0) candidates[count++] = opl;
-    candidates[count++] = dash_cov;
-    if (strcmp(dash_cov, opl_cov) != 0) candidates[count++] = opl_cov;
-    if (strcmp(serial, dash) != 0 && strcmp(serial, opl) != 0) candidates[count++] = serial;
-
-    const char *active_root = get_active_root();
-    const char *roots[] = {
-        active_root ? active_root : "mass:",
-        "mass:",
-        "mass0:",
-        "host:",
-        NULL
-    };
-
-    const char *dirs[] = { "COVER", "covers", NULL };
-    const char *exts[] = { "png", "jpg", "jpeg", NULL };
-
-    FILE *f = NULL;
     char found_path[512] = "";
-
-    /* 1. Subpasta de emulador (apenas se nao for serial PS2) */
-    if (!covers_is_valid_serial(serial)) {
-        char emu_folder[32] = "POPS";
-        if (games_is_emulator_mode()) {
-            const char *cur_c = games_get_emulator_console();
-            if (cur_c && cur_c[0]) {
-                strncpy(emu_folder, cur_c, sizeof(emu_folder) - 1);
-                emu_folder[sizeof(emu_folder) - 1] = '\0';
-            }
-        }
-        const char *under = strchr(serial, '_');
-        const char *cand_name = serial;
-        if (under && (size_t)(under - serial) < sizeof(emu_folder)) {
-            snprintf(emu_folder, sizeof(emu_folder), "%.*s", (int)(under - serial), serial);
-            cand_name = under + 1;
-        }
-
-        char with_spaces[96];
-        strncpy(with_spaces, cand_name, sizeof(with_spaces) - 1);
-        with_spaces[sizeof(with_spaces) - 1] = '\0';
-        for (int i = 0; with_spaces[i]; i++) {
-            if (with_spaces[i] == '_') with_spaces[i] = ' ';
-        }
-
-        char cov_suffix[100];
-        snprintf(cov_suffix, sizeof(cov_suffix), "%s_COV", cand_name);
-
-        char cov_spaces[100];
-        snprintf(cov_spaces, sizeof(cov_spaces), "%s_COV", with_spaces);
-
-        const char *emu_cands[] = {
-            serial,
-            cand_name,
-            with_spaces,
-            cov_suffix,
-            cov_spaces,
-            NULL
-        };
-
-        for (int r = 0; roots[r] && !f; r++) {
-            for (int ec = 0; emu_cands[ec] && !f; ec++) {
-                for (int ex = 0; exts[ex] && !f; ex++) {
-                    snprintf(found_path, sizeof(found_path), "%s/EMULADORES/%s/COVER/%s.%s", roots[r], emu_folder, emu_cands[ec], exts[ex]);
-                    f = fopen(found_path, "rb");
-                    if (!f) {
-                        snprintf(found_path, sizeof(found_path), "%sEMULADORES/%s/COVER/%s.%s", roots[r], emu_folder, emu_cands[ec], exts[ex]);
-                        f = fopen(found_path, "rb");
-                    }
-                }
-            }
-        }
-    }
-
-    /* 2. Pasta COVER ou covers do PS2 (e EMULADORES/POPS/COVER para PS1) */
-    if (is_square || covers_is_valid_serial(serial)) {
-        for (int r = 0; roots[r] && !f; r++) {
-            for (int c = 0; c < count && !f; c++) {
-                for (int ex = 0; exts[ex] && !f; ex++) {
-                    snprintf(found_path, sizeof(found_path), "%s/EMULADORES/POPS/COVER/%s.%s", roots[r], candidates[c], exts[ex]);
-                    f = fopen(found_path, "rb");
-                    if (!f) {
-                        snprintf(found_path, sizeof(found_path), "%sEMULADORES/POPS/COVER/%s.%s", roots[r], candidates[c], exts[ex]);
-                        f = fopen(found_path, "rb");
-                    }
-                }
-            }
-        }
-    }
-
-    for (int r = 0; roots[r] && !f; r++) {
-        for (int d = 0; dirs[d] && !f; d++) {
-            for (int c = 0; c < count && !f; c++) {
-                for (int ex = 0; exts[ex] && !f; ex++) {
-                    snprintf(found_path, sizeof(found_path), "%s/%s/%s.%s", roots[r], dirs[d], candidates[c], exts[ex]);
-                    f = fopen(found_path, "rb");
-                    if (!f) {
-                        snprintf(found_path, sizeof(found_path), "%s%s/%s.%s", roots[r], dirs[d], candidates[c], exts[ex]);
-                        f = fopen(found_path, "rb");
-                    }
-                }
-            }
-        }
-    }
-
+    FILE *f = covers_find_file(serial, found_path, sizeof(found_path));
     if (!f) return NULL;
 
     setvbuf(f, NULL, _IONBF, 0);
@@ -1059,7 +1263,7 @@ static void cover_loader_thread(void *arg)
 
         for (;;) {
             int found_idx = -1;
-            char serial[64];
+            char serial[128];
             int is_big = 0, is_square = 0;
 
             if (s_cover_lock >= 0) WaitSema(s_cover_lock);
@@ -1259,6 +1463,22 @@ static char s_dl_stack[65536] __attribute__((aligned(16)));
 static int  s_dl_tid = -1;
 static volatile int s_dl_running = 0;
 static volatile int s_dl_rescan_needed = 0;
+
+static float s_covers_uptime = 0.0f;
+static volatile int s_covers_dl_scheduled = 0;
+
+void covers_tick(float dt)
+{
+    if (s_covers_uptime < 3600.0f) {
+        s_covers_uptime += dt;
+    }
+
+    if (s_covers_uptime >= 60.0f && s_covers_dl_scheduled) {
+        s_covers_dl_scheduled = 0;
+        log_info("covers_dl: 60 segundos de boot atingidos! Disparando downloader de capas...");
+        covers_start_downloader();
+    }
+}
 
 static int parse_boxart_url(const char *url, char *host, size_t host_sz, int *port, int *is_https, char *base_path, size_t path_sz)
 {
@@ -1924,32 +2144,153 @@ static void covers_dl_thread(void *arg)
                 if (!g || !g->game_id[0]) continue;
                 if (!covers_is_valid_serial(g->game_id)) continue;
 
-                int sq = (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS);
+                int is_ps1 = (g->platform == PLATFORM_PS1);
+                int sq = (is_ps1 || g->platform == PLATFORM_APPS);
                 char dash[32];
                 covers_serial_to_dash(g->game_id, dash, sizeof(dash));
 
                 if (covers_has_cover(g->game_id, sq)) continue;
                 if (covers_failure_cache_has("PS2", dash)) continue;
 
-                if (net_manager_is_connected() && covers_is_valid_serial(g->game_id)) {
-                    char req_path[160];
-                    snprintf(req_path, sizeof(req_path), "/xlenore/ps2-covers/main/covers/default/%s.jpg", dash);
+                if (net_manager_is_connected()) {
+                    int downloaded = 0;
 
-                    log_info("covers_dl: Baixando capa para '%s' (%s)...", g->title, dash);
-                    int body_off = 0, body_len = 0;
-                    int status = https_get(cover_host, req_path, net_buf, max_buf, &body_off, &body_len);
+                    if (is_ps1) {
+                        /* Tenta repositório de PS1 configurado */
+                        const char *ps1_url = ini_get() ? ini_get()->ps1_boxart_url : NULL;
+                        if (!ps1_url || !ps1_url[0]) ps1_url = "https://github.com/herichmarcelo/psx-Cover";
 
-                    if (status == 200 && body_len > 1024) {
+                        char host[128], base_path[256];
+                        int port = 443, is_https = 1;
+                        if (parse_boxart_url(ps1_url, host, sizeof(host), &port, &is_https, base_path, sizeof(base_path))) {
+                            char stem[128];
+                            strncpy(stem, g->filename, sizeof(stem) - 1);
+                            stem[sizeof(stem) - 1] = '\0';
+                            char *dot = strrchr(stem, '.');
+                            if (dot) *dot = '\0';
+
+                            char candidates[24][192];
+                            int cand_count = get_emu_boxart_candidates(g->title[0] ? g->title : stem, stem, candidates);
+                            for (int k = 0; k < cand_count && s_dl_running && !downloaded; k++) {
+                                char enc_cand[256];
+                                url_encode_filename(candidates[k], enc_cand, sizeof(enc_cand));
+                                char req_path[512];
+                                if (base_path[0]) snprintf(req_path, sizeof(req_path), "%s/%s", base_path, enc_cand);
+                                else snprintf(req_path, sizeof(req_path), "/%s", enc_cand);
+
+                                int body_off = 0, body_len = 0;
+                                int status = http_request(host, port, is_https, req_path, net_buf, max_buf, &body_off, &body_len);
+                                if (status == 404 && strstr(req_path, "/main/")) {
+                                    char req_master[512];
+                                    char *m = strstr(req_path, "/main/");
+                                    if (m) {
+                                        size_t pre = (size_t)(m - req_path);
+                                        snprintf(req_master, sizeof(req_master), "%.*s/master/%s", (int)pre, req_path, m + 6);
+                                        status = http_request(host, port, is_https, req_master, net_buf, max_buf, &body_off, &body_len);
+                                    }
+                                }
+                                if (status == 200 && body_len > 1024) {
+                                    covers_save_emu_png("POPS", stem, (unsigned char *)net_buf + body_off, body_len);
+                                    s_dl_got++;
+                                    s_covers_rev++;
+                                    downloaded = 1;
+                                    log_info("covers_dl: [PS1] Capa baixada com sucesso: %s (%d bytes)", stem, body_len);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    if (!downloaded && covers_is_valid_serial(g->game_id) && smb_manager_is_connected()) {
+                        /* Tenta importar capa existente do compartilhamento de rede SMB (ex: pasta ART do OPL) */
+                        char c_opl[32];
+                        covers_serial_to_opl(g->game_id, c_opl, sizeof(c_opl));
+                        const char *smb_serials[] = { dash, c_opl, NULL };
+                        const char *smb_dirs[] = { "ART", "covers", "COVER", NULL };
+                        const char *smb_exts[] = { "jpg", "png", "JPG", "PNG", NULL };
+
                         const char *save_root = get_active_root();
-                        covers_save_png(save_root, dash, (unsigned char *)net_buf + body_off, body_len);
-                        s_dl_got++;
-                        s_covers_rev++;
-                        log_info("covers_dl: Baixada capa default (JPG) com sucesso: %s (%s, %d bytes)", g->title, dash, body_len);
-                    } else if (status == 404) {
-                        covers_failure_cache_add("PS2", dash, "404_NOT_FOUND");
-                        log_info("covers_dl: %s nao encontrada (404), adicionada ao cache de falhas", dash);
-                    } else {
-                        log_warn("covers_dl: Falha de rede para %s (HTTP %d)", dash, status);
+                        char local_dir[256];
+                        snprintf(local_dir, sizeof(local_dir), "%s/COVER", save_root ? save_root : "mass:");
+                        ensure_dir_exists(local_dir);
+
+                        for (int sidx = 0; smb_serials[sidx] && !downloaded; sidx++) {
+                            const char *ser = smb_serials[sidx];
+                            for (int didx = 0; smb_dirs[didx] && !downloaded; didx++) {
+                                for (int eidx = 0; smb_exts[eidx] && !downloaded; eidx++) {
+                                    char smb_test[320];
+                                    char local_dst[512];
+                                    /* 1. Com sufixo _COV (padrão OPL) */
+                                    snprintf(smb_test, sizeof(smb_test), "%s/%s_COV.%s", smb_dirs[didx], ser, smb_exts[eidx]);
+                                    snprintf(local_dst, sizeof(local_dst), "%s/%s.%s", local_dir, dash, smb_exts[eidx]);
+                                    if (smb_manager_download_file(smb_test, local_dst, NULL) == 0) {
+                                        s_dl_got++;
+                                        s_covers_rev++;
+                                        downloaded = 1;
+                                        log_info("covers_dl: Capa importada com sucesso do compartilhamento SMB: %s", smb_test);
+                                        break;
+                                    }
+                                    /* 2. Sem sufixo _COV */
+                                    snprintf(smb_test, sizeof(smb_test), "%s/%s.%s", smb_dirs[didx], ser, smb_exts[eidx]);
+                                    if (smb_manager_download_file(smb_test, local_dst, NULL) == 0) {
+                                        s_dl_got++;
+                                        s_covers_rev++;
+                                        downloaded = 1;
+                                        log_info("covers_dl: Capa importada com sucesso do compartilhamento SMB: %s", smb_test);
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!downloaded && covers_is_valid_serial(g->game_id)) {
+                        char req_path[160];
+                        snprintf(req_path, sizeof(req_path), "/xlenore/ps2-covers/main/covers/default/%s.jpg", dash);
+
+                        log_info("covers_dl: Baixando capa para '%s' (%s)...", g->title, dash);
+                        int body_off = 0, body_len = 0;
+                        int status = https_get(cover_host, req_path, net_buf, max_buf, &body_off, &body_len);
+
+                        if (status == 404) {
+                            /* Fallback para extensao .png no repositorio do xlenore */
+                            snprintf(req_path, sizeof(req_path), "/xlenore/ps2-covers/main/covers/default/%s.png", dash);
+                            status = https_get(cover_host, req_path, net_buf, max_buf, &body_off, &body_len);
+                        }
+
+                        if (status == 200 && body_len > 1024) {
+                            const char *save_root = get_active_root();
+                            int is_sq = (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS) ? 1 : 0;
+                            covers_save_downloaded_as_c16(save_root, dash, (unsigned char *)net_buf + body_off, body_len, is_sq);
+                            s_dl_got++;
+                            s_covers_rev++;
+                            downloaded = 1;
+                            log_info("covers_dl: Capa salva em .c16 para %s (%s, %d bytes)", g->title, dash, body_len);
+                        } else if (status == 404) {
+                            covers_failure_cache_add("PS2", dash, "404_NOT_FOUND");
+                            log_info("covers_dl: %s nao encontrada (404), adicionada ao cache de falhas", dash);
+                        } else {
+                            log_warn("covers_dl: Falha de rede para %s (HTTP %d)", dash, status);
+                        }
+                    }
+
+                    if (downloaded) {
+                        /* Invalida slots de textura correspondentes para atualizar a tela na hora */
+                        if (s_cover_lock >= 0) WaitSema(s_cover_lock);
+                        for (int s = 0; s < COVERS_CACHE_SLOTS; s++) {
+                            if (strstr(s_cover_cache[s].game_id, dash) != NULL ||
+                                strstr(s_cover_cache[s].game_id, g->game_id) != NULL ||
+                                (g->title[0] && strstr(s_cover_cache[s].game_id, g->title) != NULL)) {
+                                if (s_cover_cache[s].pix) {
+                                    covers_free(s_cover_cache[s].pix);
+                                    s_cover_cache[s].pix = NULL;
+                                }
+                                s_cover_cache[s].state = COVER_SLOT_EMPTY;
+                                s_cover_cache[s].rev = 0;
+                            }
+                        }
+                        if (s_cover_lock >= 0) SignalSema(s_cover_lock);
+                        if (s_cover_sema >= 0) SignalSema(s_cover_sema);
                     }
                 }
 
@@ -1973,6 +2314,12 @@ void covers_start_downloader(void)
 {
     const LauncherConfig *cfg = ini_get();
     if (!cfg || !cfg->cover_download) {
+        return;
+    }
+
+    if (s_covers_uptime < 60.0f) {
+        s_covers_dl_scheduled = 1;
+        log_info("covers_dl: HUB inicializado ha %.1fs (< 60s). Download automatico de capas agendado para os 60s.", s_covers_uptime);
         return;
     }
 

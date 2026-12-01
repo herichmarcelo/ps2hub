@@ -24,7 +24,8 @@ typedef enum {
 typedef enum {
     RUNNER_NEUTRINO = 0,
     RUNNER_POPSTARTER = 1,
-    RUNNER_ELF = 2
+    RUNNER_ELF = 2,
+    RUNNER_EMBER = 3
 } GameRunner;
 
 typedef enum {

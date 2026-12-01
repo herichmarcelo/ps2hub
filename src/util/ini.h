@@ -2,6 +2,7 @@
 #define PS2L_INI_H
 
 #include <tamtypes.h>
+#include "games/gsm.h"
 
 typedef enum {
     HDD_MODE_OFF = 0,       /* HDD desativado — nunca carrega drivers de disco */
@@ -70,6 +71,13 @@ typedef struct {
     char pops_vcd_dir[128];     /* Pasta customizada para VCDs (vazio = pasta onde a ROM está) */
     char pops_engine_dir[128];  /* Pasta do motor POPStarter (padrão: "mass:/SYS-LOAD/pops") */
     int  debug_pops;            /* 1=Exibe tela de depuração antes do boot, 0=Boot direto */
+
+    /* GSM Global (padrao: desligado) */
+    GsmSetting gsm_global;
+
+    /* Icones de Save 3D (cache em ICONS/, download sob demanda) */
+    int  save_icons_download;      /* 1=Ligado (padrao), 0=Desligado */
+    char save_icons_url[192];      /* URL base raw.githubusercontent.com */
 } LauncherConfig;
 
 void ini_set_defaults(LauncherConfig *cfg);

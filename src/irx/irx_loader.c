@@ -185,6 +185,12 @@ void init_ps2_hardware_bdm(void)
     t1 = clock();
     log_info("USBMASS-BD carregado: id=%d ret=%d (%u ms)", id, ret, (unsigned)((t1 - t0) * 1000 / CLOCKS_PER_SEC));
 
+    /* 3b. DS34USB Menu Pad Driver */
+    t0 = clock();
+    id = SifExecModuleBuffer(ds34usb_irx, size_ds34usb_irx, 0, NULL, &ret);
+    t1 = clock();
+    log_info("DS34USB carregado: id=%d ret=%d (%u ms)", id, ret, (unsigned)((t1 - t0) * 1000 / CLOCKS_PER_SEC));
+
     /* 4. MX4SIO Driver: desacoplado do boot inicial!
      * Carregado sob demanda via mx4sio_ensure_loaded() quando o usuário acessar
      * o dispositivo MX4SIO (mass1:) no Gerenciador de Arquivos.

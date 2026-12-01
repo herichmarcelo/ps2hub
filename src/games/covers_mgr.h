@@ -11,6 +11,9 @@ void covers_mgr_init(void);
 /* Atualiza o contador de frames do gerenciador de capas (chamado 1x por frame no renderizador) */
 void covers_frame_tick(void);
 
+/* Atualiza temporizadores e executa download agendado de capas apos o delay de boot (chamado a cada frame com dt) */
+void covers_tick(float dt);
+
 /* Converte serial OPL (ex: MALL_026.04) para padrão dash (ex: MALL-02604) */
 void covers_serial_to_dash(const char *in, char *out, int max_len);
 

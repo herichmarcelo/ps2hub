@@ -3,6 +3,9 @@
 #include <string.h>
 #include "gfx.h"
 #include "ui_data.h"
+#include "hub_icons_data.h"
+#include "sly_hub_icons_data.h"
+#include "theme.h"
 #ifndef SELFTEST
 #include <math.h>
 #endif
@@ -166,7 +169,8 @@ static zbuffer_t z;
 static int back = 1;
 static packet_t *pk;
 static qword_t *q, *tag, *qend;
-static unsigned long long cur_tex0, font_tex0, ui_tex0, glow_tex0, orb56_tex0, orb110_tex0;
+static unsigned long long cur_tex0, font_tex0, ui_tex0, glow_tex0, orb56_tex0, orb110_tex0, hub_icons_tex0;
+static int hub_icons_vram_ad = -1, hub_icons_vram_cl = -1, hub_icons_is_custom = 0;
 static int slot = -1, alpha = 0x80, cur_filter, cur_dither, vsync_sema = -1, vsync_handler_id = -1;
 static int mesh_fb = -1, mesh_z = -1; // gfx_mesh: 64x64 CT16 target + 64x64 Z16, one page each (ps2tek:110)
 
@@ -210,6 +214,32 @@ int gfx_tex_upload(gfx_tex *t, const void *pix, int w, int h, int psm, const uns
 	// TCC=1 (texture alpha), MODULATE, CLD=1: the CLUT is reloaded whenever this TEX0 is written
 	t->tex0 = GS_SET_TEX0(ad >> 6, tbw, psm, log2up(w), log2up(h), 1, 0, cl >> 6, GS_PSM_32, 0, 0, ncl ? 1 : 0);
 	return 1;
+}
+
+int gfx_hub_icons_upload(const void *pix, int psm, const unsigned *clut, int is_custom)
+{
+	if (hub_icons_vram_ad < 0 || hub_icons_vram_cl < 0 || !pix) return 0;
+	int ncl = psm == GS_PSM_8 ? 256 : 16;
+	int bpp = psm == GS_PSM_8 ? 8 : 4;
+	int tbw = 4; // 256 / 64 = 4
+
+	upload(pix, 256 * 128 * bpp / 8, 256, 128, psm, hub_icons_vram_ad, tbw * 64);
+	if (clut) {
+		static unsigned c[256] __attribute__((aligned(64)));
+		for (int i = 0; i < ncl; i++) c[ncl == 256 ? (i & ~0x18) | (i & 8) << 1 | (i & 16) >> 1 : i] = clut[i];
+		upload(c, ncl * 4, ncl == 256 ? 16 : 8, ncl == 256 ? 16 : 2, GS_PSM_32, hub_icons_vram_cl, 64);
+	}
+	hub_icons_tex0 = GS_SET_TEX0(hub_icons_vram_ad >> 6, tbw, psm, log2up(256), log2up(128), 1, 0,
+	                             hub_icons_vram_cl >> 6, GS_PSM_32, 0, 0, 1);
+	hub_icons_is_custom = is_custom;
+	return 1;
+}
+
+void gfx_hub_icons_reset(void)
+{
+	static unsigned pal[16] __attribute__((aligned(16)));
+	for (int i = 0; i < 16; i++) pal[i] = (unsigned)(i * 0x80 / 15) << 24 | 0xFFFFFF;
+	gfx_hub_icons_upload(hub_icons_atlas, GS_PSM_4, pal, 0);
 }
 
 // DIMX: 16 entries of 3 bits (signed -4..3) every 4 bits. Matrix from gsKit gsInit.c:472-473; ps2sdk GS_SET_DIMX
@@ -308,14 +338,19 @@ int gfx_init(void)
 	font_tex0 = t.tex0;
 	if (!gfx_tex_upload(&t, ui_atlas, UI_ATLAS_W, UI_ATLAS_H, GS_PSM_4, pal)) return 0;
 	ui_tex0 = t.tex0;
+	hub_icons_vram_ad = vram_alloc((256 / 128) * (128 / 64) * 2048, 0); // 8192 words (suporta GS_PSM_8 e GS_PSM_4)
+	hub_icons_vram_cl = vram_alloc(256, 1);                              // 256 words
+	if (hub_icons_vram_ad < 0 || hub_icons_vram_cl < 0) return 0;
+	gfx_hub_icons_reset();
+	printf("gfx: hub_icons_vram_ad = 0x%x, hub_icons_tex0 = 0x%llx\n", hub_icons_vram_ad, hub_icons_tex0);
+
 	static unsigned ramp[256] __attribute__((aligned(16))); // glow: white, 256 alpha levels (16 showed as rings)
 	for (int i = 0; i < 256; i++) ramp[i] = (unsigned)(i * 0x80 / 255) << 24 | 0xFFFFFF;
 	if (!gfx_tex_upload(&t, ui_glow, UI_GLOW, UI_GLOW, GS_PSM_8, ramp)) return 0;
 	glow_tex0 = t.tex0;
 	if (!gfx_tex_upload(&t, ui_orb56, UI_ORB56, UI_ORB56, GS_PSM_8, ui_orb56_clut)) return 0;
 	orb56_tex0 = t.tex0;
-	if (!gfx_tex_upload(&t, ui_orb110, UI_ORB110, UI_ORB110, GS_PSM_8, ui_orb110_clut)) return 0;
-	orb110_tex0 = t.tex0;
+	orb110_tex0 = orb56_tex0; // Reutiliza textura do orb56 para economizar 4096 words de VRAM
 	mesh_fb = vram_alloc(2048, 0); // optional: without it gfx_mesh draws nothing and the caller keeps its glyph
 	mesh_z = mesh_fb < 0 ? -1 : vram_alloc(2048, 0);
 	printf("gfx: VRAM words left %d, mesh target %d\n", vram_hi - vram_lo, mesh_z >= 0);
@@ -459,6 +494,19 @@ void gfx_vmesh(const short *v, int nv, const unsigned short *tri, int ntri, cons
 	}
 }
 
+void gfx_add(int on)
+{
+	if (!room(1)) return;
+	PACK_GIFTAG(q, GS_SET_ALPHA(0, on ? 2 : 1, 0, 1, 0x80), GS_REG_ALPHA); q++;
+}
+
+void gfx_strip(const float *xy, const unsigned *rgb, int n)
+{
+	if (n < 3 || !room(1 + 2 * n)) return;
+	prim(GS_PRIM_TRIANGLE_STRIP, 1, 0, 1, 0);
+	for (int k = 0; k < n; k++) rgba(rgb[k]), xyz16((int)(xy[2 * k] * 16), (int)(xy[2 * k + 1] * 16));
+}
+
 void gfx_scissor(int x0, int y0, int x1, int y1)
 {
 	if (!room(1)) return;
@@ -498,6 +546,26 @@ void gfx_icon_scaled(int id, int x, int y, int w, int h, unsigned top, unsigned 
 	const unsigned short *r = ui_rect[id];
 	tquad16(ui_tex0, x << 4, y << 4, (x + w) << 4, (y + h) << 4, r[0] << 4, r[1] << 4, (r[0] + r[2]) << 4,
 	        (r[1] + r[3]) << 4, top, bottom, w != r[2] || h != r[3]);
+}
+
+void gfx_hub_icon(int id, int x, int y, int size, unsigned rgb)
+{
+	if (id < 0 || id >= HUB_ICON_COUNT) return;
+	const unsigned short *r = hub_icons_rect[id];
+	unsigned c = rgb;
+	if (hub_icons_is_custom) {
+		c = (rgb == ACID || rgb == 0xFFFFFF) ? 0xFFFFFF : 0x989898;
+	}
+	tquad16(hub_icons_tex0, x << 4, y << 4, (x + size) << 4, (y + size) << 4,
+	        r[0] << 4, r[1] << 4, (r[0] + r[2]) << 4, (r[1] + r[3]) << 4,
+	        c, c, size != r[2] || size != r[3]);
+}
+
+void gfx_sly_logo(int x, int y, int w, int h)
+{
+	tquad16(hub_icons_tex0, x << 4, y << 4, (x + w) << 4, (y + h) << 4,
+	        SLY_LOGO_U << 4, SLY_LOGO_V << 4, (SLY_LOGO_U + SLY_LOGO_W) << 4, (SLY_LOGO_V + SLY_LOGO_H) << 4,
+	        0xFFFFFF, 0xFFFFFF, 1);
 }
 
 void gfx_orb(int x, int y, int size) // baked at 56 (header) and 110 (splash): pixel-exact there, bilinear between

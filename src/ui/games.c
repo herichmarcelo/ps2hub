@@ -11,9 +11,13 @@
 #include "app.h"
 #include "games/scan.h"
 #include "games/config.h"
+#include "games/gsm.h"
 #include "games/neutrino.h"
+#include "games/opl_smb.h"
 #include "games/popstarter.h"
+#include "games/ember.h"
 #include "games/covers_mgr.h"
+#include "games/save_icon.h"
 #include "games/emu_manager.h"
 #include "net/net_manager.h"
 #include "gfx/cover.h"
@@ -21,6 +25,8 @@
 #include "gfx/ui_data.h"
 #include "gfx/splash.h"
 #include "gfx/theme.h"
+#include "gfx/snes_cart_data.h"
+#include "gfx/md_cart_data.h"
 #include "input/pad.h"
 #include "sound/sound.h"
 #include "fs/hdd_manager.h"
@@ -80,9 +86,10 @@ static int s_ltop              = 0; /* Primeira linha visível na Lista */
 #define LCX 880      /* Posição X da capa grande na direita */
 #define LCY 182      /* Posição Y da capa grande na direita */
 
-static int        s_options_open = 0;
-static int        s_opt_row      = 0;
-static GameConfig s_current_cfg;
+static int            s_options_open = 0;
+static int            s_opt_row      = 0;
+static GameConfig     s_current_cfg;
+static GsmGameSetting s_current_gsm;
 static char       s_opt_msg[64]  = {0};
 static int        s_opt_msg_timer = 0;
 
@@ -122,11 +129,25 @@ static int tag(int x, const char *t, int icon, unsigned edge, unsigned ink, int 
 {
     int pad = (icon != -1) ? 8 + 18 + 6 : 12;
     int w   = pad + gfx_text_width(&gfx_font_mono, t) + 12;
+    int is_curved = theme_is_curved();
+
     if (filled) {
-        gfx_rect(x, 86, w, 26, edge);
-        ink = BG;
+        if (is_curved) {
+            gfx_rrect(x, 86, w, 26, 13, edge, edge);
+        } else {
+            gfx_rect(x, 86, w, 26, edge);
+        }
+        ink = INVERSO;
     } else {
-        frame1(x, 86, w, 26, edge);
+        if (is_curved) {
+            gfx_alpha(0x60);
+            gfx_rrect(x, 86, w, 26, 13, PANEL, PANEL);
+            gfx_alpha(0x80);
+            gfx_rrect(x, 86, w, 26, 13, edge, edge);
+            gfx_rrect(x + 1, 87, w - 2, 24, 12, PANEL, PANEL);
+        } else {
+            frame1(x, 86, w, 26, edge);
+        }
     }
     if (icon >= 0)
         gfx_icon(icon, x + 8, 90, ink);
@@ -163,12 +184,21 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
             rx[i] = cx + s_circ_dx[i];
             ry[i] = cy + s_circ_dy[i];
         }
-        gfx_stroke(rx, ry, 34, 1.2f, LABEL);
-        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, ACID);
+        unsigned icon_col = ACID;
+        unsigned ring_col = LABEL;
+        if (theme_is_sly_cooper()) {
+            ring_col = 0x00A2FF;
+            if (key_icon == UI_CROSS_14) icon_col = 0x38BDF8;      /* Blue Cross */
+            else if (key_icon == UI_CIRCLE_14) icon_col = 0xF87171; /* Red Circle */
+            else if (key_icon == UI_TRIANGLE_14) icon_col = 0x4ADE80; /* Green Triangle */
+            else if (key_icon == UI_SQUARE_14) icon_col = 0xC084FC;   /* Purple Square */
+        }
+        gfx_stroke(rx, ry, 34, 1.2f, ring_col);
+        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, icon_col);
         x -= 26;
     } else {
         int kw = gfx_text_width(&gfx_font_mono, key_text) + 16;
-        frame1(x - kw, y + 1, kw, 24, LABEL);
+        frame1(x - kw, y + 1, kw, 24, theme_is_sly_cooper() ? 0x00A2FF : LABEL);
         gfx_text(&gfx_font_mono, x - kw + 8, y + 5, key_text, ACID);
         x -= kw;
     }
@@ -203,6 +233,8 @@ void games_init(void)
 
 static GamePlatform active_filter(void)
 {
+    if (s_filter >= 0 && s_filter <= 3)
+        return (GamePlatform)s_filter;
     return PLATFORM_ALL;
 }
 
@@ -283,6 +315,25 @@ const char *games_get_emulator_console(void)
     return s_emu_console_id;
 }
 
+static inline int is_pops_mode(void)
+{
+    return (s_games_mode == GAMES_MODE_EMU &&
+            (strcasecmp(s_emu_console_id, "POPS") == 0 || strcasecmp(s_emu_console_id, "PS1") == 0));
+}
+
+static inline int is_snes_mode(void)
+{
+    return (s_games_mode == GAMES_MODE_EMU && strcasecmp(s_emu_console_id, "SNES") == 0);
+}
+
+static inline int is_md_mode(void)
+{
+    return (s_games_mode == GAMES_MODE_EMU &&
+            (strcasecmp(s_emu_console_id, "MEGADRIVE") == 0 ||
+             strcasecmp(s_emu_console_id, "GENESIS") == 0 ||
+             strcasecmp(s_emu_console_id, "MD") == 0));
+}
+
 void games_update(float dt)
 {
     (void)dt;
@@ -321,12 +372,16 @@ void games_update(float dt)
 
     /* ── Painel de Opções por Jogo (Menu de Triângulo NULD) ─────────────────── */
     if (s_options_open) {
+        const GameItem *sel_item = current_game_at(s_sel);
+        int is_ps1 = (sel_item && (sel_item->platform == PLATFORM_PS1 || is_pops_mode()));
+        int max_row = is_ps1 ? 2 : 10;
+
         if (pad_pressed(PAD_UP)) {
             if (s_opt_row > 0) { s_opt_row--; sound_play(SFX_MOVE, 70); }
             else { sound_play(SFX_EDGE, 80); }
         }
         if (pad_pressed(PAD_DOWN)) {
-            if (s_opt_row < 10) { s_opt_row++; sound_play(SFX_MOVE, 70); }
+            if (s_opt_row < max_row) { s_opt_row++; sound_play(SFX_MOVE, 70); }
             else { sound_play(SFX_EDGE, 80); }
         }
 
@@ -336,54 +391,96 @@ void games_update(float dt)
 
         if (dir != 0) {
             sound_play(SFX_MOVE, 70);
-            switch (s_opt_row) {
-                case 0: /* Motor de Lançamento (0 = Neutrino, 1 = OPL) */
-                    s_current_cfg.runner = !s_current_cfg.runner;
-                    break;
-                case 1: /* Cheats (Ativo somente com motor OPL) */
-                    if (s_current_cfg.runner == 1) {
-                        s_current_cfg.cheats_enabled = !s_current_cfg.cheats_enabled;
-                    } else {
-                        sound_play(SFX_EDGE, 80);
-                    }
-                    break;
-                case 2: /* Vídeo (0=Predet. 480p, 1=Nativo, 2=480p, 3=1080i) */
-                    s_current_cfg.video_mode = (s_current_cfg.video_mode + dir + 4) % 4;
-                    break;
-                case 3: /* Compatibilidade de vídeo (0=Não, 1=Sim) */
-                    s_current_cfg.video_compat = !s_current_cfg.video_compat;
-                    break;
-                case 4: /* Memory card (0=Predet., 1=Virtual jogo, 2=Física slot 1, 3=Virtual compart.) */
-                    s_current_cfg.mc_mode = (s_current_cfg.mc_mode + dir + 4) % 4;
-                    break;
-                case 5: /* Leitura rápida (0) */
-                    s_current_cfg.gc_fast_read = !s_current_cfg.gc_fast_read;
-                    break;
-                case 6: /* Leitura síncrona (2) */
-                    s_current_cfg.gc_sync_read = !s_current_cfg.gc_sync_read;
-                    break;
-                case 7: /* Sem hooks de syscalls (3) */
-                    s_current_cfg.gc_unhook = !s_current_cfg.gc_unhook;
-                    break;
-                case 8: /* Emular DVD-DL (5) */
-                    s_current_cfg.gc_emul_dl = !s_current_cfg.gc_emul_dl;
-                    break;
-                case 9: /* Corrigir buffer overrun (7) */
-                    s_current_cfg.gc_fix_overrun = !s_current_cfg.gc_fix_overrun;
-                    break;
-                case 10: /* Buscar Capa */
-                    if (pad_pressed(PAD_CROSS)) {
-                        const GameItem *sg = games_get_at(s_filter, s_sel);
-                        if (sg) {
+            if (is_ps1) {
+                switch (s_opt_row) {
+                    case 0: /* Motor de Execução PS1 (0 = POPStarter, 1 = Ember) */
+                        s_current_cfg.runner = !s_current_cfg.runner;
+                        break;
+                    case 1: /* Status do Motor (informativo) */
+                        break;
+                    case 2: /* Buscar Capa */
+                        if (pad_pressed(PAD_CROSS) && sel_item) {
                             char res_msg[64] = "";
-                            covers_manual_search(sg->game_id, sg->platform, res_msg, sizeof(res_msg));
+                            const char *gid = sel_item->game_id[0] ? sel_item->game_id : sel_item->filename;
+                            covers_manual_search(gid, sel_item->platform, res_msg, sizeof(res_msg));
                             strncpy(s_opt_msg, res_msg, sizeof(s_opt_msg) - 1);
                             s_opt_msg[sizeof(s_opt_msg) - 1] = '\0';
                             s_opt_msg_timer = 180;
                             sound_play(SFX_CONFIRM, 85);
                         }
-                    }
-                    break;
+                        break;
+                }
+            } else {
+                switch (s_opt_row) {
+                    case 0: /* Motor de Lançamento (0 = Neutrino, 1 = OPL) */
+                        s_current_cfg.runner = !s_current_cfg.runner;
+                        break;
+                    case 1: /* Cheats (Ativo somente com motor OPL) */
+                        if (s_current_cfg.runner == 1) {
+                            s_current_cfg.cheats_enabled = !s_current_cfg.cheats_enabled;
+                        } else {
+                            sound_play(SFX_EDGE, 80);
+                        }
+                        break;
+                    case 2: /* Vídeo GSM (0=Usar padrao, 1=Desligado, 2..6=fp1..1080ix3) */
+                        if (!neutrino_supports_gsm()) {
+                            sound_play(SFX_EDGE, 80);
+                        } else {
+                            /* Ordem UI: 0=Padrao, 1=Desligado, 2=fp2, 3=fp1, 4=1080ix1, 5=1080ix2, 6=1080ix3 */
+                            static const GsmGameOverride s_ui_order[7] = {
+                                GSM_OVR_DEFAULT, GSM_OVR_OFF, GSM_OVR_FP2, GSM_OVR_FP1,
+                                GSM_OVR_1080IX1, GSM_OVR_1080IX2, GSM_OVR_1080IX3
+                            };
+                            int cur_ui = 0;
+                            for (int u = 0; u < 7; u++) {
+                                if (s_ui_order[u] == s_current_gsm.video) { cur_ui = u; break; }
+                            }
+                            cur_ui = (cur_ui + dir + 7) % 7;
+                            s_current_gsm.video = s_ui_order[cur_ui];
+                        }
+                        break;
+                    case 3: /* Compatibilidade GSM (-1=Padrao, 0..3) */
+                        if (!neutrino_supports_gsm()) {
+                            sound_play(SFX_EDGE, 80);
+                        } else {
+                            int nc = s_current_gsm.compat + dir;
+                            if (nc < -1) nc = 3;
+                            if (nc > 3) nc = -1;
+                            s_current_gsm.compat = nc;
+                        }
+                        break;
+                    case 4: /* Memory card (0=Predet., 1=Virtual jogo, 2=Física slot 1, 3=Virtual compart.) */
+                        s_current_cfg.mc_mode = (s_current_cfg.mc_mode + dir + 4) % 4;
+                        break;
+                    case 5: /* Leitura rápida (0) */
+                        s_current_cfg.gc_fast_read = !s_current_cfg.gc_fast_read;
+                        break;
+                    case 6: /* Leitura síncrona (2) */
+                        s_current_cfg.gc_sync_read = !s_current_cfg.gc_sync_read;
+                        break;
+                    case 7: /* Sem hooks de syscalls (3) */
+                        s_current_cfg.gc_unhook = !s_current_cfg.gc_unhook;
+                        break;
+                    case 8: /* Emular DVD-DL (5) */
+                        s_current_cfg.gc_emul_dl = !s_current_cfg.gc_emul_dl;
+                        break;
+                    case 9: /* Corrigir buffer overrun (7) */
+                        s_current_cfg.gc_fix_overrun = !s_current_cfg.gc_fix_overrun;
+                        break;
+                    case 10: /* Buscar Capa */
+                        if (pad_pressed(PAD_CROSS)) {
+                            const GameItem *sg = games_get_at(s_filter, s_sel);
+                            if (sg) {
+                                char res_msg[64] = "";
+                                covers_manual_search(sg->game_id, sg->platform, res_msg, sizeof(res_msg));
+                                strncpy(s_opt_msg, res_msg, sizeof(s_opt_msg) - 1);
+                                s_opt_msg[sizeof(s_opt_msg) - 1] = '\0';
+                                s_opt_msg_timer = 180;
+                                sound_play(SFX_CONFIRM, 85);
+                            }
+                        }
+                        break;
+                }
             }
         }
 
@@ -391,6 +488,9 @@ void games_update(float dt)
         if (pad_pressed(PAD_CIRCLE) || pad_pressed(PAD_TRIANGLE)) {
             sound_play(SFX_CONFIRM, 85);
             game_config_save(&s_current_cfg);
+            if (!is_ps1) {
+                gsm_game_save(s_current_cfg.game_id, &s_current_gsm);
+            }
             s_options_open = 0;
             return;
         }
@@ -416,6 +516,22 @@ void games_update(float dt)
             }
         }
         return;
+    }
+
+    /* ── Troca de Filtro com L1 / R1 e SELECT (Padrão NULD) ──────────────── */
+    if (s_games_mode == GAMES_MODE_PS2 && !s_options_open && !s_error_modal_open) {
+        if (pad_pressed(PAD_L1)) {
+            s_filter = (s_filter + 4 - 1) % 4;
+            s_sel = 0; s_gtop = 0; s_ltop = 0;
+            s_banner_timer = 50;
+            sound_play(SFX_PANEL, 70);
+        }
+        if (pad_pressed(PAD_R1) || pad_pressed(PAD_SELECT)) {
+            s_filter = (s_filter + 1) % 4;
+            s_sel = 0; s_gtop = 0; s_ltop = 0;
+            s_banner_timer = 50;
+            sound_play(SFX_PANEL, 70);
+        }
     }
 
     /* ── Troca de Vista: [□] Quadrado (Carrossel -> Grade -> Lista) ────────── */
@@ -516,10 +632,24 @@ void games_update(float dt)
                 filer_launch_elf(g->path);
                 return;
             } else if (g->platform == PLATFORM_PS2) {
+                if (g->device == DEV_SMB) {
+                    const char *media = (strstr(g->path, "/CD/") != NULL) ? "CD" : "DVD";
+                    int ret = launch_opl_smb(g->filename, g->game_id, media);
+                    if (ret != 0) {
+                        s_error_modal_open = 1;
+                        sound_play(SFX_EDGE, 80);
+                        snprintf(s_error_title, sizeof(s_error_title), "%s", "Erro OPL SMB");
+                        snprintf(s_error_msg1,  sizeof(s_error_msg1),  "%.79s", opl_smb_last_error());
+                        snprintf(s_error_msg2,  sizeof(s_error_msg2),  "%s", "Esperado: <base_SYS-LOAD>/opl/OPNPS2LD.ELF");
+                        snprintf(s_error_msg3,  sizeof(s_error_msg3),  "%s", "Sem fallback para outros modos.");
+                    }
+                    return;
+                }
+
                 game_config_load(g->game_id, &s_current_cfg);
 
                 int is_zso = (strstr(g->filename, ".zso") != NULL || strstr(g->filename, ".ZSO") != NULL);
-                int use_opl = (s_current_cfg.runner == 1 || g->device == DEV_SMB || is_zso);
+                int use_opl = (s_current_cfg.runner == 1 || is_zso);
 
                 if (use_opl) {
                     char opl_path[256];
@@ -531,14 +661,6 @@ void games_update(float dt)
                             snprintf(s_error_msg1,  sizeof(s_error_msg1),  "Formato ZSO requer motor OPL.");
                             snprintf(s_error_msg2,  sizeof(s_error_msg2),  "%s", "mass:/SYS-LOAD/opl/OPNPS2LD.ELF");
                             snprintf(s_error_msg3,  sizeof(s_error_msg3),  "Copie o OPL para a pasta SYS-LOAD/opl.");
-                            return;
-                        } else if (g->device == DEV_SMB) {
-                            s_error_modal_open = 1;
-                            sound_play(SFX_EDGE, 80);
-                            snprintf(s_error_title, sizeof(s_error_title), "Execucao SMB Requer OPL");
-                            snprintf(s_error_msg1,  sizeof(s_error_msg1),  "Neutrino suporta apenas rede UDPBD.");
-                            snprintf(s_error_msg2,  sizeof(s_error_msg2),  "%s", "mass:/SYS-LOAD/opl/OPNPS2LD.ELF");
-                            snprintf(s_error_msg3,  sizeof(s_error_msg3),  "%s", "Copie o OPL para a pasta SYS-LOAD/opl.");
                             return;
                         } else {
                             log_warn("Motor OPL selecionado mas OPNPS2LD.ELF nao encontrado. Usando Neutrino como fallback...");
@@ -581,6 +703,31 @@ void games_update(float dt)
                     s_error_msg3[0] = '\0';
                 }
             } else if (g->platform == PLATFORM_PS1) {
+                game_config_load(g->game_id[0] ? g->game_id : g->filename, &s_current_cfg);
+
+                if (s_current_cfg.runner == 1) {
+                    /* Motor Ember */
+                    if (!ember_is_available()) {
+                        s_error_modal_open = 1;
+                        sound_play(SFX_EDGE, 80);
+                        snprintf(s_error_title, sizeof(s_error_title), "Ember Requerido");
+                        snprintf(s_error_msg1,  sizeof(s_error_msg1),  "Motor Ember nao encontrado.");
+                        snprintf(s_error_msg2,  sizeof(s_error_msg2),  "%s", "mass:/SYS-LOAD/ember/ember.elf");
+                        snprintf(s_error_msg3,  sizeof(s_error_msg3),  "Copie o Ember para SYS-LOAD/ember.");
+                        return;
+                    }
+                    if (ember_launch(g) != 0) {
+                        s_error_modal_open = 1;
+                        sound_play(SFX_EDGE, 80);
+                        snprintf(s_error_title, sizeof(s_error_title), "%s", "Erro ao Iniciar");
+                        snprintf(s_error_msg1,  sizeof(s_error_msg1),  "%s", "Falha ao executar o Ember.");
+                        s_error_msg2[0] = '\0';
+                        s_error_msg3[0] = '\0';
+                    }
+                    return;
+                }
+
+                /* Motor POPStarter */
                 if (g->device == DEV_SMB) {
                     s_error_modal_open = 1;
                     sound_play(SFX_EDGE, 80);
@@ -612,9 +759,19 @@ void games_update(float dt)
         }
     }
 
-    /* △ → Opções do jogo selecionado (se PS2) ou re-escanear */
+    /* △ → Opções do jogo selecionado (PS2 / PS1) ou re-escanear */
     if (pad_pressed(PAD_TRIANGLE)) {
         if (s_games_mode == GAMES_MODE_EMU) {
+            if (is_pops_mode()) {
+                const GameItem *g = current_game_at(s_sel);
+                if (g) {
+                    sound_play(SFX_PANEL, 70);
+                    game_config_load(g->game_id[0] ? g->game_id : g->filename, &s_current_cfg);
+                    s_options_open = 1;
+                    s_opt_row      = 0;
+                    return;
+                }
+            }
             sound_play(SFX_CONFIRM, 70);
             covers_emu_session_clear(s_emu_console_id);
             emu_scan_console(s_emu_console_id);
@@ -625,9 +782,11 @@ void games_update(float dt)
             return;
         }
         const GameItem *g = current_game_at(s_sel);
-        if (g && g->platform == PLATFORM_PS2) {
+        if (g && (g->platform == PLATFORM_PS2 || g->platform == PLATFORM_PS1)) {
+            const char *gkey = g->game_id[0] ? g->game_id : g->filename;
             sound_play(SFX_PANEL, 70);
-            game_config_load(g->game_id, &s_current_cfg);
+            game_config_load(gkey, &s_current_cfg);
+            gsm_game_load(gkey, &s_current_gsm);
             s_options_open = 1;
             s_opt_row      = 0;
         } else {
@@ -639,33 +798,259 @@ void games_update(float dt)
 
 /* ─── Cache e Carregamento de Capas (.c16) ────────────────────────────────── */
 
-static inline int is_pops_mode(void)
+static void get_game_cover_key(const GameItem *g, char *out_key, size_t max_len)
 {
-    return (s_games_mode == GAMES_MODE_EMU &&
-            (strcasecmp(s_emu_console_id, "POPS") == 0 || strcasecmp(s_emu_console_id, "PS1") == 0));
+    if (!g || !out_key || max_len == 0) return;
+    out_key[0] = '\0';
+
+    char stem[96] = "";
+    if (g->filename[0] != '\0') {
+        strncpy(stem, g->filename, sizeof(stem) - 1);
+        stem[sizeof(stem) - 1] = '\0';
+        char *dot = strrchr(stem, '.');
+        if (dot) *dot = '\0';
+    } else if (g->title[0] != '\0') {
+        strncpy(stem, g->title, sizeof(stem) - 1);
+        stem[sizeof(stem) - 1] = '\0';
+    }
+
+    /* Trim leading and trailing whitespace de stem */
+    char *s = stem;
+    while (*s == ' ' || *s == '\t') s++;
+    if (s != stem) memmove(stem, s, strlen(s) + 1);
+    size_t slen = strlen(stem);
+    while (slen > 0 && (stem[slen - 1] == ' ' || stem[slen - 1] == '\t')) stem[--slen] = '\0';
+
+    /* Se temos game_id (serial ou slug) e stem diferente de game_id, cria chave composta "ID|STEM" */
+    if (g->game_id[0] != '\0' && stem[0] != '\0' && strcasecmp(g->game_id, stem) != 0) {
+        snprintf(out_key, max_len, "%s|%s", g->game_id, stem);
+    } else if (g->game_id[0] != '\0') {
+        strncpy(out_key, g->game_id, max_len - 1);
+        out_key[max_len - 1] = '\0';
+    } else if (stem[0] != '\0') {
+        strncpy(out_key, stem, max_len - 1);
+        out_key[max_len - 1] = '\0';
+    } else if (g->title[0] != '\0') {
+        strncpy(out_key, g->title, max_len - 1);
+        out_key[max_len - 1] = '\0';
+    }
 }
 
 /* ─── Desenho da capa ─────────────────────────────────────────────────────── */
 
 static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int is_sel)
 {
+    int is_snes = is_snes_mode();
+    int is_md   = is_md_mode();
     int is_pops = is_pops_mode();
     int sq = is_pops || (g && (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS));
+    int is_curved = theme_is_curved();
+
+    /* No tema curvado/Aurora, se o card for o focado, desenha o Halo Cyan suave atrás */
+    if (is_sel && is_curved) {
+        int grow = 36 * w / 256;
+        if (grow < 14) grow = 14;
+        theme_halo(x, y, w, h, ACID, grow);
+    }
+
+    /* Caso especial exclusivo: Menu de Super Nintendo (Cartucho Base + Label Adesiva) */
+    if (is_snes) {
+        /* 1. Base plástica do Cartucho SNES (256x166 CT16) */
+        gfx_image(snes_cart_texture, SNES_CART_W, SNES_CART_H, x, y, w, h);
+
+        /* 2. Coordenadas da cavidade reentrante da etiqueta adesiva */
+        int lx = x + (int)(w * SNES_LABEL_X_REL + 0.5f);
+        int ly = y + (int)(h * SNES_LABEL_Y_REL + 0.5f);
+        int lw = (int)(w * SNES_LABEL_W_REL + 0.5f);
+        int lh = (int)(h * SNES_LABEL_H_REL + 0.5f);
+
+        void *pix = NULL;
+        int tex_w = 0, tex_h = 0;
+        if (g && (g->game_id[0] != '\0' || g->filename[0] != '\0')) {
+            char cover_key[64];
+            get_game_cover_key(g, cover_key, sizeof(cover_key));
+            pix = covers_get_texture(cover_key, is_sel, 0, &tex_w, &tex_h);
+        }
+
+        if (pix) {
+            if (is_sel) {
+                theme_cover_update((const unsigned short *)pix, tex_w, tex_h);
+            }
+            /* Renderiza a arte da capa exatamente dentro da etiqueta do cartucho */
+            gfx_image(pix, tex_w, tex_h, lx, ly, lw, lh);
+
+            /* Recorte sutil nos 4 cantos para simular cantos arredondados da etiqueta */
+            int cr = (lw >= 140) ? 4 : 2;
+            if (cr >= 4) {
+                unsigned cut_col = 0x555866;
+                gfx_rect(lx, ly, 3, 1, cut_col);
+                gfx_rect(lx, ly + 1, 2, 1, cut_col);
+                gfx_rect(lx, ly + 2, 1, 2, cut_col);
+
+                gfx_rect(lx + lw - 3, ly, 3, 1, cut_col);
+                gfx_rect(lx + lw - 2, ly + 1, 2, 1, cut_col);
+                gfx_rect(lx + lw - 1, ly + 2, 1, 2, cut_col);
+
+                gfx_rect(lx, ly + lh - 1, 3, 1, cut_col);
+                gfx_rect(lx, ly + lh - 2, 2, 1, cut_col);
+                gfx_rect(lx, ly + lh - 4, 1, 2, cut_col);
+
+                gfx_rect(lx + lw - 3, ly + lh - 1, 3, 1, cut_col);
+                gfx_rect(lx + lw - 2, ly + lh - 2, 2, 1, cut_col);
+                gfx_rect(lx + lw - 1, ly + lh - 4, 1, 2, cut_col);
+            }
+        } else {
+            /* Sem capa em disco: desenha etiqueta padrão Super Nintendo com gradiente e título */
+            int bar_h = (int)(22.0f * (float)lh / 92.0f);
+            if (bar_h < 12) bar_h = 12;
+
+            gfx_grad(lx, ly, lw, lh, 0x181C26, 0x0A0D14, 1);
+            gfx_rect(lx, ly, lw, bar_h, 0x0D111A);
+            gfx_rect(lx, ly + bar_h, lw, 2, 0xE52521);
+
+            if (lw >= 100) {
+                gfx_text(&gfx_font_mono, lx + 6, ly + (bar_h - 10) / 2, "SUPER NINTENDO", 0xCBD2EC);
+            }
+
+            if (g && g->title[0] != '\0') {
+                char t1[36] = {0}, t2[36] = {0};
+                if (lw < 140) {
+                    fit(&gfx_font_ui, g->title, lw - 12, t1, sizeof(t1));
+                } else {
+                    snprintf(t1, sizeof(t1), "%.20s", g->title);
+                    if (strlen(g->title) > 20)
+                        snprintf(t2, sizeof(t2), "%.20s", g->title + 20);
+                }
+                int ty = ly + bar_h + (lh - bar_h) / 2 - (t2[0] ? 16 : 8);
+                gfx_text(&gfx_font_ui, lx + 8, ty, t1, 0xEEF2FF);
+                if (t2[0]) {
+                    gfx_text(&gfx_font_ui, lx + 8, ty + 16, t2, 0xAEB7D6);
+                }
+            } else {
+                gfx_text(&gfx_font_ui, lx + lw / 2 - 28, ly + lh / 2 - 4, "NO CART", 0x7E88A6);
+            }
+        }
+
+        /* Borda de profundidade da cavidade da etiqueta */
+        gfx_rect(lx, ly, lw, 1, 0x222630);
+        gfx_rect(lx, ly + lh - 1, lw, 1, 0x6E7488);
+        gfx_rect(lx, ly, 1, lh, 0x222630);
+        gfx_rect(lx + lw - 1, ly, 1, lh, 0x6E7488);
+
+        /* Se selecionado, desenha borda de foco */
+        if (is_sel) {
+            unsigned hc = is_curved ? 0x7CF5D6 : 0xFFFFFF;
+            gfx_alpha(is_curved ? 0x90 : 0xB0);
+            gfx_rect(x + 8, y, w - 16, 1, hc);
+            gfx_rect(x + 8, y + h - 1, w - 16, 1, hc);
+            gfx_rect(x, y + 8, 1, h - 16, hc);
+            gfx_rect(x + w - 1, y + 8, 1, h - 16, hc);
+            gfx_alpha(0x80);
+        }
+        return;
+    }
+
+    /* Caso especial exclusivo: Menu de Mega Drive / Genesis (Cartucho Base + Label Adesiva) */
+    if (is_md) {
+        /* 1. Base plástica do Cartucho Mega Drive (256x170 CT16) */
+        gfx_image(md_cart_texture, MD_CART_W, MD_CART_H, x, y, w, h);
+
+        /* 2. Coordenadas da cavidade reentrante da etiqueta adesiva */
+        int lx = x + (int)(w * MD_LABEL_X_REL + 0.5f);
+        int ly = y + (int)(h * MD_LABEL_Y_REL + 0.5f);
+        int lw = (int)(w * MD_LABEL_W_REL + 0.5f);
+        int lh = (int)(h * MD_LABEL_H_REL + 0.5f);
+
+        void *pix = NULL;
+        int tex_w = 0, tex_h = 0;
+        if (g && (g->game_id[0] != '\0' || g->filename[0] != '\0')) {
+            char cover_key[64];
+            get_game_cover_key(g, cover_key, sizeof(cover_key));
+            pix = covers_get_texture(cover_key, is_sel, 0, &tex_w, &tex_h);
+        }
+
+        if (pix) {
+            if (is_sel) {
+                theme_cover_update((const unsigned short *)pix, tex_w, tex_h);
+            }
+            /* Renderiza a arte da capa exatamente dentro da etiqueta do cartucho */
+            gfx_image(pix, tex_w, tex_h, lx, ly, lw, lh);
+
+            /* Recorte sutil nos 4 cantos da etiqueta adesiva */
+            int cr = (lw >= 140) ? 4 : 2;
+            if (cr >= 4) {
+                unsigned cut_col = 0x222226;
+                gfx_rect(lx, ly, 3, 1, cut_col);
+                gfx_rect(lx, ly + 1, 2, 1, cut_col);
+                gfx_rect(lx, ly + 2, 1, 2, cut_col);
+
+                gfx_rect(lx + lw - 3, ly, 3, 1, cut_col);
+                gfx_rect(lx + lw - 2, ly + 1, 2, 1, cut_col);
+                gfx_rect(lx + lw - 1, ly + 2, 1, 2, cut_col);
+
+                gfx_rect(lx, ly + lh - 1, 3, 1, cut_col);
+                gfx_rect(lx, ly + lh - 2, 2, 1, cut_col);
+                gfx_rect(lx, ly + lh - 4, 1, 2, cut_col);
+
+                gfx_rect(lx + lw - 3, ly + lh - 1, 3, 1, cut_col);
+                gfx_rect(lx + lw - 2, ly + lh - 2, 2, 1, cut_col);
+                gfx_rect(lx + lw - 1, ly + lh - 4, 1, 2, cut_col);
+            }
+        } else {
+            /* Sem capa em disco: desenha etiqueta clássica SEGA Mega Drive com faixa azul e gradiente */
+            int bar_h = (int)(22.0f * (float)lh / 126.0f);
+            if (bar_h < 12) bar_h = 12;
+
+            gfx_grad(lx, ly, lw, lh, 0x0D1424, 0x060912, 1);
+            gfx_rect(lx, ly, lw, bar_h, 0x001B3A);
+            gfx_rect(lx, ly + bar_h, lw, 2, 0x0080FF);
+
+            if (lw >= 100) {
+                gfx_text(&gfx_font_mono, lx + 6, ly + (bar_h - 10) / 2, "SEGA MEGA DRIVE", 0xCCD4E4);
+            }
+
+            if (g && g->title[0] != '\0') {
+                char t1[36] = {0}, t2[36] = {0};
+                if (lw < 140) {
+                    fit(&gfx_font_ui, g->title, lw - 12, t1, sizeof(t1));
+                } else {
+                    snprintf(t1, sizeof(t1), "%.20s", g->title);
+                    if (strlen(g->title) > 20)
+                        snprintf(t2, sizeof(t2), "%.20s", g->title + 20);
+                }
+                int ty = ly + bar_h + (lh - bar_h) / 2 - (t2[0] ? 16 : 8);
+                gfx_text(&gfx_font_ui, lx + 8, ty, t1, 0xEEF2FF);
+                if (t2[0]) {
+                    gfx_text(&gfx_font_ui, lx + 8, ty + 16, t2, 0xAEB7D6);
+                }
+            } else {
+                gfx_text(&gfx_font_ui, lx + lw / 2 - 28, ly + lh / 2 - 4, "NO CART", 0x7E88A6);
+            }
+        }
+
+        /* Borda de profundidade da cavidade da etiqueta */
+        gfx_rect(lx, ly, lw, 1, 0x111114);
+        gfx_rect(lx, ly + lh - 1, lw, 1, 0x333338);
+        gfx_rect(lx, ly, 1, lh, 0x111114);
+        gfx_rect(lx + lw - 1, ly, 1, lh, 0x333338);
+
+        /* Se selecionado, desenha borda de foco */
+        if (is_sel) {
+            unsigned hc = is_curved ? 0x7CF5D6 : 0xFFFFFF;
+            gfx_alpha(is_curved ? 0x90 : 0xB0);
+            gfx_rect(x + 8, y, w - 16, 1, hc);
+            gfx_rect(x + 8, y + h - 1, w - 16, 1, hc);
+            gfx_rect(x, y + 8, 1, h - 16, hc);
+            gfx_rect(x + w - 1, y + 8, 1, h - 16, hc);
+            gfx_alpha(0x80);
+        }
+        return;
+    }
 
     /* Se tiver jogo, desenha a capa real via covers_get_texture (funciona para card central e laterais) */
     if (g && (g->game_id[0] != '\0' || g->filename[0] != '\0')) {
         char cover_key[64];
-        if (s_games_mode == GAMES_MODE_EMU && g->filename[0] != '\0') {
-            /* Em emulador, a capa se relaciona diretamente com o nome do arquivo da ROM */
-            /* Ex: "Fighting Force.VCD" -> stem "Fighting Force" */
-            strncpy(cover_key, g->filename, sizeof(cover_key) - 1);
-            cover_key[sizeof(cover_key) - 1] = '\0';
-            char *dot = strrchr(cover_key, '.');
-            if (dot) *dot = '\0';
-        } else {
-            strncpy(cover_key, g->game_id, sizeof(cover_key) - 1);
-            cover_key[sizeof(cover_key) - 1] = '\0';
-        }
+        get_game_cover_key(g, cover_key, sizeof(cover_key));
 
         int tex_w = 0, tex_h = 0;
         void *pix = covers_get_texture(cover_key, is_sel, sq, &tex_w, &tex_h);
@@ -675,7 +1060,44 @@ static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int i
                 theme_cover_update((const unsigned short *)pix, tex_w, tex_h);
             }
             gfx_image(pix, tex_w, tex_h, x, y, w, h);
-            frame1(x, y, w, h, is_sel ? 0x3A4150 : 0x232833);
+
+            if (is_curved) {
+                int cr = (w >= 200) ? 8 : (w >= 160) ? 6 : 4;
+                unsigned cut_col = 0x060B1A;
+                if (cr >= 6) {
+                    gfx_rect(x, y, 4, 1, cut_col);
+                    gfx_rect(x, y + 1, 2, 1, cut_col);
+                    gfx_rect(x, y + 2, 1, 2, cut_col);
+                    gfx_rect(x + w - 4, y, 4, 1, cut_col);
+                    gfx_rect(x + w - 2, y + 1, 2, 1, cut_col);
+                    gfx_rect(x + w - 1, y + 2, 1, 2, cut_col);
+                    gfx_rect(x, y + h - 1, 4, 1, cut_col);
+                    gfx_rect(x, y + h - 2, 2, 1, cut_col);
+                    gfx_rect(x, y + h - 4, 1, 2, cut_col);
+                    gfx_rect(x + w - 4, y + h - 1, 4, 1, cut_col);
+                    gfx_rect(x + w - 2, y + h - 2, 2, 1, cut_col);
+                    gfx_rect(x + w - 1, y + h - 4, 1, 2, cut_col);
+                }
+                unsigned fc = is_sel ? 0xFFFFFF : EDGE;
+                if (is_sel) gfx_alpha(0x75);
+                gfx_rect(x + cr, y, w - 2 * cr, 1, fc);
+                gfx_rect(x + cr, y + h - 1, w - 2 * cr, 1, fc);
+                gfx_rect(x, y + cr, 1, h - 2 * cr, fc);
+                gfx_rect(x + w - 1, y + cr, 1, h - 2 * cr, fc);
+                if (cr >= 6) {
+                    gfx_rect(x + 2, y + 1, 2, 1, fc);
+                    gfx_rect(x + 1, y + 2, 1, 2, fc);
+                    gfx_rect(x + w - 4, y + 1, 2, 1, fc);
+                    gfx_rect(x + w - 2, y + 2, 1, 2, fc);
+                    gfx_rect(x + 2, y + h - 2, 2, 1, fc);
+                    gfx_rect(x + 1, y + h - 4, 1, 2, fc);
+                    gfx_rect(x + w - 4, y + h - 2, 2, 1, fc);
+                    gfx_rect(x + w - 2, y + h - 4, 1, 2, fc);
+                }
+                if (is_sel) gfx_alpha(0x80);
+            } else {
+                frame1(x, y, w, h, is_sel ? 0x3A4150 : 0x232833);
+            }
             return;
         }
     }
@@ -693,6 +1115,23 @@ static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int i
 
     int top_bar_h = (int)(32.0f * (float)w / 256.0f);
     gfx_rect(x, y, w, top_bar_h, 0x06070A);
+
+    if (theme_is_sly_cooper()) {
+        int mx = x + w / 2;
+        int my = y + h / 2 - 24;
+        int mr = (int)((float)w * 0.16f);
+        if (mr > 12) {
+            gfx_alpha(0x60);
+            gfx_rect(mx - mr, my - mr / 2, mr * 2, mr, 0x09142A);
+            frame1(mx - mr, my - mr / 2, mr * 2, mr, 0x0077FF);
+            /* Olhos da máscara */
+            gfx_rect(mx - mr / 2, my - 2, mr / 3, mr / 3, 0x00E5FF);
+            gfx_rect(mx + mr / 6, my - 2, mr / 3, mr / 3, 0x00E5FF);
+            gfx_alpha(0x80);
+        }
+        /* Faixa dourada no rodapé do card */
+        gfx_rect(x + 12, y + h - 18, w - 24, 2, 0xFFCC00);
+    }
 
     const char *header_label = "PlayStation.2";
     if (is_pops || (g && g->platform == PLATFORM_PS1)) header_label = "PlayStation";
@@ -734,7 +1173,43 @@ static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int i
         }
     }
 
-    frame1(x, y, w, h, is_sel ? 0x3A4150 : 0x232833);
+    if (is_curved) {
+        int cr = (w >= 200) ? 8 : (w >= 160) ? 6 : 4;
+        unsigned cut_col = 0x060B1A;
+        if (cr >= 6) {
+            gfx_rect(x, y, 4, 1, cut_col);
+            gfx_rect(x, y + 1, 2, 1, cut_col);
+            gfx_rect(x, y + 2, 1, 2, cut_col);
+            gfx_rect(x + w - 4, y, 4, 1, cut_col);
+            gfx_rect(x + w - 2, y + 1, 2, 1, cut_col);
+            gfx_rect(x + w - 1, y + 2, 1, 2, cut_col);
+            gfx_rect(x, y + h - 1, 4, 1, cut_col);
+            gfx_rect(x, y + h - 2, 2, 1, cut_col);
+            gfx_rect(x, y + h - 4, 1, 2, cut_col);
+            gfx_rect(x + w - 4, y + h - 1, 4, 1, cut_col);
+            gfx_rect(x + w - 2, y + h - 2, 2, 1, cut_col);
+            gfx_rect(x + w - 1, y + h - 4, 1, 2, cut_col);
+        }
+        unsigned fc = is_sel ? 0xFFFFFF : EDGE;
+        if (is_sel) gfx_alpha(0x75);
+        gfx_rect(x + cr, y, w - 2 * cr, 1, fc);
+        gfx_rect(x + cr, y + h - 1, w - 2 * cr, 1, fc);
+        gfx_rect(x, y + cr, 1, h - 2 * cr, fc);
+        gfx_rect(x + w - 1, y + cr, 1, h - 2 * cr, fc);
+        if (cr >= 6) {
+            gfx_rect(x + 2, y + 1, 2, 1, fc);
+            gfx_rect(x + 1, y + 2, 1, 2, fc);
+            gfx_rect(x + w - 4, y + 1, 2, 1, fc);
+            gfx_rect(x + w - 2, y + 2, 1, 2, fc);
+            gfx_rect(x + 2, y + h - 2, 2, 1, fc);
+            gfx_rect(x + 1, y + h - 4, 1, 2, fc);
+            gfx_rect(x + w - 4, y + h - 2, 2, 1, fc);
+            gfx_rect(x + w - 2, y + h - 4, 1, 2, fc);
+        }
+        if (is_sel) gfx_alpha(0x80);
+    } else {
+        frame1(x, y, w, h, is_sel ? 0x3A4150 : 0x232833);
+    }
 }
 
 void games_draw(void)
@@ -783,8 +1258,8 @@ void games_draw(void)
         bx = tag(bx, (s_games_mode == GAMES_MODE_EMU) ? "240p/480i" : "480p", UI_CHIP_18, EDGE, TEXT, 0);
         (void)bx;
 
-        const char *mc_title = (s_games_mode == GAMES_MODE_EMU) ? "Save & Retorno" : "Virtual memory card";
-        const char *mc_sub   = (s_games_mode == GAMES_MODE_EMU) ? "L2+R2+START+SELECT -> HUB" : "CREATED ON FIRST PLAY (8 MB)";
+        const char *mc_title = (s_games_mode == GAMES_MODE_EMU) ? i18n("games.emu_save_title") : i18n("games.vmc_title");
+        const char *mc_sub   = (s_games_mode == GAMES_MODE_EMU) ? "L2+R2+START+SELECT -> HUB" : i18n("games.vmc_sub");
         int w_title = gfx_text_width(&gfx_font_ui, mc_title);
         int w_sub   = gfx_text_width(&gfx_font_mono, mc_sub);
         int max_w   = (w_title > w_sub) ? w_title : w_sub;
@@ -792,8 +1267,16 @@ void games_draw(void)
         int cx2     = GFX_W - 64 - cw;
         int sx      = cx2 + 18, sy = 48;
 
-        gfx_rect(cx2, 36, cw, 88, PANEL);
-        frame1(cx2, 36, cw, 88, EDGE);
+        if (theme_is_curved()) {
+            gfx_alpha(0x65);
+            gfx_rrect(cx2, 36, cw, 88, 14, PANEL, PANEL);
+            gfx_alpha(0x80);
+            gfx_rrect(cx2, 36, cw, 88, 14, EDGE, EDGE);
+            gfx_rrect(cx2 + 1, 37, cw - 2, 86, 13, PANEL, PANEL);
+        } else {
+            gfx_rect(cx2, 36, cw, 88, PANEL);
+            frame1(cx2, 36, cw, 88, EDGE);
+        }
         gfx_icon((s_games_mode == GAMES_MODE_EMU) ? UI_CHIP_18 : UI_MEMCARD_48, sx + 8, sy + 4, ACID);
         gfx_text(&gfx_font_ui,   cx2 + 96, 58, mc_title, TEXT);
         gfx_text(&gfx_font_mono, cx2 + 96, 82, mc_sub, LABEL);
@@ -825,17 +1308,30 @@ void games_draw(void)
 
     /* 3. Desenho de acordo com a Vista Ativa (Carrossel, Grade, Lista) */
     int is_pops = is_pops_mode();
+    int is_snes = is_snes_mode();
+    int is_md   = is_md_mode();
     if (total == 0) {
         int ctx = GFX_W / 2;
         int cy  = CAROUSEL_CY;
         int cur_w = COVER_LW;
-        int cur_h = is_pops ? COVER_LW : COVER_LH;
+        int cur_h = is_snes ? (cur_w * SNES_CART_H / SNES_CART_W) :
+                    is_md   ? (cur_w * MD_CART_H / MD_CART_W) :
+                    (is_pops ? COVER_LW : COVER_LH);
         int cx3 = ctx - cur_w / 2;
         int cy_top = cy - cur_h / 2;
         if (!is_pops) {
             draw_cover_card(NULL, cx3, cy_top, cur_w, cur_h, 1);
         }
-        gfx_text(&gfx_font_mono, ctx - 150, cy_top + cur_h + 16, "Pressione /\\ para re-escanear", LABEL);
+        const char *pre_r = "Pressione";
+        const char *post_r = i18n("games.rescan_hint");
+        int pw1 = gfx_text_width(&gfx_font_mono, pre_r);
+        int pw2 = gfx_text_width(&gfx_font_mono, post_r);
+        int tot_rw = pw1 + 8 + 14 + 8 + pw2;
+        int rx0 = ctx - tot_rw / 2;
+        int ry0 = cy_top + cur_h + 16;
+        gfx_text(&gfx_font_mono, rx0, ry0, pre_r, LABEL);
+        gfx_icon(UI_TRIANGLE_14, rx0 + pw1 + 8, ry0 + 2, ACID);
+        gfx_text(&gfx_font_mono, rx0 + pw1 + 8 + 14 + 8, ry0, post_r, LABEL);
     } else if (s_view == VIEW_CAROUSEL) {
         /* ── Vista 1: Carrossel (Cover Flow Horizontal) ─────────────────── */
         int cy  = CAROUSEL_CY;
@@ -843,23 +1339,31 @@ void games_draw(void)
 
         int cur_sq = is_pops || (sel_game && (sel_game->platform == PLATFORM_PS1 || sel_game->platform == PLATFORM_APPS));
         int cur_w  = COVER_LW;
-        int cur_h  = cur_sq ? COVER_LW : COVER_LH;
+        int cur_h  = is_snes ? (cur_w * SNES_CART_H / SNES_CART_W) :
+                     is_md   ? (cur_w * MD_CART_H / MD_CART_W) :
+                     (cur_sq ? COVER_LW : COVER_LH);
         int cy_top = cy - cur_h / 2;
 
         int side_w = COVER_SW;
-        int side_h = is_pops ? COVER_SW : COVER_SH;
+        int side_h = is_snes ? (side_w * SNES_CART_H / SNES_CART_W) :
+                     is_md   ? (side_w * MD_CART_H / MD_CART_W) :
+                     (is_pops ? COVER_SW : COVER_SH);
         int side_y = cy - side_h / 2;
 
         if (s_sel >= 2) {
             const GameItem *g = current_game_at(s_sel - 2);
             int sq = is_pops || (g && (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS));
-            int sh = sq ? COVER_SW : COVER_SH;
+            int sh = is_snes ? (side_w * SNES_CART_H / SNES_CART_W) :
+                     is_md   ? (side_w * MD_CART_H / MD_CART_W) :
+                     (sq ? COVER_SW : COVER_SH);
             draw_cover_card(g, ctx - CAROUSEL_D * 2 - side_w / 2, cy - sh / 2, side_w, sh, 0);
         }
         if (s_sel >= 1) {
             const GameItem *g = current_game_at(s_sel - 1);
             int sq = is_pops || (g && (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS));
-            int sh = sq ? COVER_SW : COVER_SH;
+            int sh = is_snes ? (side_w * SNES_CART_H / SNES_CART_W) :
+                     is_md   ? (side_w * MD_CART_H / MD_CART_W) :
+                     (sq ? COVER_SW : COVER_SH);
             draw_cover_card(g, ctx - CAROUSEL_D - side_w / 2, cy - sh / 2, side_w, sh, 0);
         } else if (!is_pops) {
             draw_cover_card(NULL, ctx - CAROUSEL_D - side_w / 2, side_y, side_w, side_h, 0);
@@ -868,20 +1372,29 @@ void games_draw(void)
         if (s_sel + 1 < total) {
             const GameItem *g = current_game_at(s_sel + 1);
             int sq = is_pops || (g && (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS));
-            int sh = sq ? COVER_SW : COVER_SH;
+            int sh = is_snes ? (side_w * SNES_CART_H / SNES_CART_W) :
+                     is_md   ? (side_w * MD_CART_H / MD_CART_W) :
+                     (sq ? COVER_SW : COVER_SH);
             draw_cover_card(g, ctx + CAROUSEL_D - side_w / 2, cy - sh / 2, side_w, sh, 0);
         }
         if (s_sel + 2 < total) {
             const GameItem *g = current_game_at(s_sel + 2);
             int sq = is_pops || (g && (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS));
-            int sh = sq ? COVER_SW : COVER_SH;
+            int sh = is_snes ? (side_w * SNES_CART_H / SNES_CART_W) :
+                     is_md   ? (side_w * MD_CART_H / MD_CART_W) :
+                     (sq ? COVER_SW : COVER_SH);
             draw_cover_card(g, ctx + CAROUSEL_D * 2 - side_w / 2, cy - sh / 2, side_w, sh, 0);
         }
 
         if (sel_game) {
             int cx3    = ctx - cur_w / 2;
-            splash_hud(cx3 - 12, cy_top - 12, cur_w + 24, cur_h + 24, 30);
+            if (!theme_is_curved() || theme_is_sly_cooper())
+                splash_hud(cx3 - 8, cy_top - 8, cur_w + 16, cur_h + 16, 28);
             draw_cover_card(sel_game, cx3, cy_top, cur_w, cur_h, 1);
+            if (sel_game->platform == PLATFORM_PS2 && sel_game->game_id[0]) {
+                save_icon_request(sel_game->game_id);
+                save_icon_draw(sel_game->game_id, cx3 + cur_w + 16, cy_top + cur_h - 68, (float)s_frame_cnt * 0.03f);
+            }
         }
     } else if (s_view == VIEW_GRID) {
         /* ── Vista 2: Grade / Cuadrícula (7 Colunas, 2 Linhas visíveis) ─── */
@@ -900,7 +1413,9 @@ void games_draw(void)
 
                 int sq = is_pops || (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS);
                 int w  = COVER_HW;
-                int h  = sq ? COVER_HW : COVER_HH;
+                int h  = is_snes ? (w * SNES_CART_H / SNES_CART_W) :
+                         is_md   ? (w * MD_CART_H / MD_CART_W) :
+                         (sq ? COVER_HW : COVER_HH);
                 int x  = GX0 + col * GPX;
                 int y  = GY0 + (r - s_gtop) * GPY + (COVER_HH - h) / 2;
 
@@ -908,14 +1423,16 @@ void games_draw(void)
             }
         }
 
-        /* Passo 2: Desenha o card focado em escala 1.12x com cantos HUD em Acid Neon */
+        /* Passo 2: Desenha o card focado em escala 1.12x */
         if (sel_game) {
             int sel_r = s_sel / GCOLS;
             int sel_c = s_sel % GCOLS;
             if (sel_r >= s_gtop && sel_r < s_gtop + 2) {
                 int sq     = is_pops || (sel_game->platform == PLATFORM_PS1 || sel_game->platform == PLATFORM_APPS);
                 int base_w = COVER_HW;
-                int base_h = sq ? COVER_HW : COVER_HH;
+                int base_h = is_snes ? (base_w * SNES_CART_H / SNES_CART_W) :
+                             is_md   ? (base_w * MD_CART_H / MD_CART_W) :
+                             (sq ? COVER_HW : COVER_HH);
                 int w      = (int)(base_w * 1.12f);
                 int h      = (int)(base_h * 1.12f);
                 int cell_x = GX0 + sel_c * GPX;
@@ -923,7 +1440,8 @@ void games_draw(void)
                 int x      = cell_x + (base_w - w) / 2;
                 int y      = cell_y + (base_h - h) / 2;
 
-                splash_hud(x - 8, y - 8, w + 16, h + 16, 20);
+                if (!theme_is_curved())
+                    splash_hud(x - 8, y - 8, w + 16, h + 16, 20);
                 draw_cover_card(sel_game, x, y, w, h, 1);
             }
         }
@@ -953,9 +1471,14 @@ void games_draw(void)
             int cy_row      = y + (LROW - 6) / 2;
 
             if (is_item_sel) {
-                gfx_rect(LX, y, LWID, LROW - 6, ROW);
-                gfx_rect(LX, y, 4, LROW - 6, ACID);
-                frame1(LX, y, LWID, LROW - 6, EDGE);
+                if (theme_is_curved()) {
+                    gfx_rrect(LX, y, LWID, LROW - 6, 8, ROW, ROW);
+                    gfx_rrect(LX, y, 4, LROW - 6, 2, ACID, ACID);
+                } else {
+                    gfx_rect(LX, y, LWID, LROW - 6, ROW);
+                    gfx_rect(LX, y, 4, LROW - 6, ACID);
+                    frame1(LX, y, LWID, LROW - 6, EDGE);
+                }
             } else {
                 frame1(LX, y, LWID, LROW - 6, 0x161A22);
             }
@@ -983,13 +1506,16 @@ void games_draw(void)
             gfx_rect(LX + LWID + 6, bar_y, 2, bar_h, ACID);
         }
 
-        /* Capa grande do jogo selecionado à direita com cantos HUD */
+        /* Capa grande do jogo selecionado à direita */
         if (sel_game) {
             int sq       = is_pops || (sel_game->platform == PLATFORM_PS1 || sel_game->platform == PLATFORM_APPS);
             int cw       = COVER_LW;
-            int ch       = sq ? COVER_LW : COVER_LH;
+            int ch       = is_snes ? (cw * SNES_CART_H / SNES_CART_W) :
+                           is_md   ? (cw * MD_CART_H / MD_CART_W) :
+                           (sq ? COVER_LW : COVER_LH);
             int cy_cover = LCY + (COVER_LH - ch) / 2;
-            splash_hud(LCX - 12, cy_cover - 12, cw + 24, ch + 24, 30);
+            if (!theme_is_curved())
+                splash_hud(LCX - 12, cy_cover - 12, cw + 24, ch + 24, 30);
             draw_cover_card(sel_game, LCX, cy_cover, cw, ch, 1);
         }
     }
@@ -1014,6 +1540,31 @@ void games_draw(void)
     }
 
     /* 5. Rodapé de Navegação e Filtros */
+    if (theme_has_footer_bar()) {
+        if (theme_is_sly_cooper()) {
+            gfx_alpha(0x75);
+            gfx_rect(0, 636, GFX_W, 84, PANEL);
+            gfx_alpha(0x90);
+            gfx_rect(0, 636, GFX_W, 1, 0x0077FF);
+
+            /* Golden corner wing accents */
+            gfx_rect(48, 636, 120, 2, 0xFFCC00);
+            gfx_rect(GFX_W - 168, 636, 120, 2, 0xFFCC00);
+
+            /* Central Emblem: Golden Sly Mask Badge + "SLY COOPER — MASTER THIEF EDITION" */
+            int tw_sly = gfx_text_width(&gfx_font_mono, "SLY COOPER — MASTER THIEF EDITION");
+            int bx = (GFX_W - tw_sly) / 2;
+            gfx_rect(bx - 18, 660, 10, 2, 0xFFCC00);
+            gfx_rect(bx + tw_sly + 8, 660, 10, 2, 0xFFCC00);
+            gfx_text(&gfx_font_mono, bx, 656, "SLY COOPER — MASTER THIEF EDITION", 0xFFCC00);
+        } else {
+            gfx_alpha(0x60);
+            gfx_rect(0, 636, GFX_W, 84, PANEL);
+            gfx_alpha(0x80);
+            gfx_rect(0, 636, GFX_W, 1, EDGE);
+        }
+    }
+
     char counter_str[32];
     snprintf(counter_str, sizeof(counter_str), "%02d / %02d", (total > 0) ? (s_sel + 1) : 0, total);
     gfx_text(&gfx_font_mono, 64, 658, counter_str, LABEL);
@@ -1023,19 +1574,57 @@ void games_draw(void)
     if (s_games_mode == GAMES_MODE_EMU) {
         const char *cname = emu_get_console_name(s_emu_console_id);
         int pw = gfx_text_width(&gfx_font_mono, cname) + 24;
-        gfx_rect(tx, 655, pw, 22, ACID);
-        gfx_text(&gfx_font_mono, tx + 12, 658, cname, BG);
+        if (theme_is_curved()) {
+            gfx_rrect(tx, 655, pw, 22, 11, ACID, ACID);
+        } else {
+            gfx_rect(tx, 655, pw, 22, ACID);
+        }
+        gfx_text(&gfx_font_mono, tx + 12, 658, cname, INVERSO);
     } else {
-        int pw = gfx_text_width(&gfx_font_mono, "PS2") + 18;
-        gfx_rect(tx, 655, pw, 22, ACID);
-        gfx_text(&gfx_font_mono, tx + 9, 658, "PS2", BG);
+        const char *flt_names[4] = { "ALL", "PS2", "PS1", "APPS" };
+
+        int l1_w = gfx_text_width(&gfx_font_mono, "L1") + 12;
+        if (theme_is_curved()) {
+            gfx_rrect(tx, 655, l1_w, 22, 6, EDGE, EDGE);
+            gfx_rrect(tx + 1, 656, l1_w - 2, 20, 5, PANEL, PANEL);
+        } else {
+            frame1(tx, 655, l1_w, 22, LABEL);
+        }
+        gfx_text(&gfx_font_mono, tx + 6, 658, "L1", LABEL);
+        tx += l1_w + 6;
+
+        for (int f = 0; f < 4; f++) {
+            int on = (f == s_filter);
+            int pw = gfx_text_width(&gfx_font_mono, flt_names[f]) + 18;
+            if (on) {
+                if (theme_is_curved()) {
+                    gfx_rrect(tx, 655, pw, 22, 11, ACID, ACID);
+                } else {
+                    gfx_rect(tx, 655, pw, 22, ACID);
+                }
+                gfx_text(&gfx_font_mono, tx + 9, 658, flt_names[f], INVERSO);
+            } else {
+                gfx_text(&gfx_font_mono, tx + 9, 658, flt_names[f], TEXT2);
+            }
+            tx += pw + 6;
+        }
+
+        int r1_w = gfx_text_width(&gfx_font_mono, "R1") + 12;
+        if (theme_is_curved()) {
+            gfx_rrect(tx, 655, r1_w, 22, 6, EDGE, EDGE);
+            gfx_rrect(tx + 1, 656, r1_w - 2, 20, 5, PANEL, PANEL);
+        } else {
+            frame1(tx, 655, r1_w, 22, LABEL);
+        }
+        gfx_text(&gfx_font_mono, tx + 6, 658, "R1", LABEL);
     }
 
     if (s_options_open) {
+        int is_ps1 = (sel_game && (sel_game->platform == PLATFORM_PS1 || is_pops_mode()));
         int rx = GFX_W - 64;
         rx = hint(rx, UI_CIRCLE_14, NULL, i18n("hint.save"));
         rx = hint(rx, UI_TRIANGLE_14, NULL, i18n("hint.save"));
-        if (s_opt_row == 10) {
+        if ((!is_ps1 && s_opt_row == 10) || (is_ps1 && s_opt_row == 2)) {
             rx = hint(rx, UI_CROSS_14, NULL, "Buscar Capa");
         } else {
             rx = hint(rx, -1, "<-/->", i18n("hint.change"));
@@ -1090,7 +1679,9 @@ void games_draw(void)
 
     /* 7. Painel Modal de Opções do Jogo (Menu de Triângulo NULD) */
     if (s_options_open && sel_game) {
-        int pw = 740, ph = 540;
+        int is_ps1 = (sel_game->platform == PLATFORM_PS1 || is_pops_mode());
+        int pw = 740;
+        int ph = is_ps1 ? 270 : 540;
         int px = (GFX_W - pw) / 2;
         int py = (GFX_H - ph) / 2;
 
@@ -1100,8 +1691,16 @@ void games_draw(void)
         gfx_alpha(0x80);
 
         /* Caixa principal do modal */
-        gfx_rect(px, py, pw, ph, PANEL);
-        frame2(px, py, pw, ph, ACID);
+        if (theme_is_curved()) {
+            gfx_rrect(px, py, pw, ph, 12, PANEL, PANEL);
+            gfx_alpha(0x90);
+            gfx_rrect(px, py, pw, ph, 12, ACID, ACID);
+            gfx_rrect(px + 1, py + 1, pw - 2, ph - 2, 11, PANEL, PANEL);
+            gfx_alpha(0x80);
+        } else {
+            gfx_rect(px, py, pw, ph, PANEL);
+            frame2(px, py, pw, ph, ACID);
+        }
 
         /* Barra de topo */
         gfx_rect(px, py, pw, 42, BG);
@@ -1112,129 +1711,261 @@ void games_draw(void)
         fit(&gfx_font_ui, sel_game->title, pw - 240, title_buf, sizeof(title_buf));
         gfx_text(&gfx_font_ui, px + 48, py + 10, title_buf, TEXT);
 
-        int sw = gfx_text_width(&gfx_font_mono, sel_game->game_id);
-        gfx_text(&gfx_font_mono, px + pw - 24 - sw, py + 12, sel_game->game_id, 0x4ADE80);
+        const char *tag_id = sel_game->game_id[0] ? sel_game->game_id : (is_ps1 ? "PS1" : "PS2");
+        int sw = gfx_text_width(&gfx_font_mono, tag_id);
+        gfx_text(&gfx_font_mono, px + pw - 24 - sw, py + 12, tag_id, 0x4ADE80);
 
-        /* Rótulos das opções */
-        const char *opt_labels[11] = {
-            i18n("game_opt.runner"),
-            i18n("game_opt.cheats"),
-            i18n("game_opt.video"),
-            i18n("game_opt.video_compat"),
-            i18n("game_opt.mc"),
-            i18n("game_opt.gc_fast_read"),
-            i18n("game_opt.gc_sync_read"),
-            i18n("game_opt.gc_unhook"),
-            i18n("game_opt.gc_emul_dl"),
-            i18n("game_opt.gc_fix_overrun"),
-            i18n("game_opt.search_cover")
-        };
+        if (is_ps1) {
+            /* ─── Modal Compacto de Opções para PS1 (POPStarter / Ember) ─── */
+            const char *ps1_labels[3] = {
+                i18n("game_opt.ps1_runner"),
+                i18n("game_opt.ps1_status"),
+                i18n("game_opt.search_cover")
+            };
 
-        const char *vid_names[4] = {
-            i18n("game_opt.vid_default"),
-            i18n("game_opt.vid_native"),
-            i18n("game_opt.vid_480p"),
-            i18n("game_opt.vid_1080i")
-        };
+            for (int r = 0; r < 3; r++) {
+                int ry = py + 56 + r * 54;
+                int is_r_sel = (r == s_opt_row);
 
-        const char *mc_names[4] = {
-            i18n("game_opt.mc_default"),
-            i18n("game_opt.mc_game"),
-            i18n("game_opt.mc_phys1"),
-            i18n("game_opt.mc_shared")
-        };
-
-        for (int r = 0; r < 11; r++) {
-            int ry = py + 48 + r * 38;
-            if (r >= 5) {
-                ry += 18;
-            }
-
-            if (r == 5) {
-                int div_y = py + 48 + 5 * 38 - 6;
-                gfx_rect(px + 20, div_y, pw - 40, 1, EDGE);
-                gfx_text(&gfx_font_mono, px + 24, div_y + 4, i18n("game_opt.gc_title"), LABEL);
-            }
-
-            int is_r_sel = (r == s_opt_row);
-            if (is_r_sel) {
-                gfx_rect(px + 16, ry - 3, pw - 32, 34, ROW);
-                gfx_rect(px + 16, ry - 3, 4, 34, ACID);
-            }
-
-            gfx_text(&gfx_font_ui, px + 30, ry + 6, opt_labels[r],
-                     is_r_sel ? (unsigned)TEXT : (unsigned)TEXT2);
-
-            /* Obtém texto do valor */
-            char val_buf[64];
-            if (r == 0) {
-                snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.runner == 1 ? "OPL" : "Neutrino");
-            } else if (r == 1) {
-                if (s_current_cfg.runner == 0) {
-                    snprintf(val_buf, sizeof(val_buf), "%s", i18n("game_opt.cheats_na"));
-                } else {
-                    snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.cheats_enabled ? i18n("common.yes") : i18n("common.no"));
-                }
-            } else if (r == 2) {
-                snprintf(val_buf, sizeof(val_buf), "%s", vid_names[s_current_cfg.video_mode % 4]);
-            } else if (r == 3) {
-                snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.video_compat ? i18n("common.yes") : i18n("common.no"));
-            } else if (r == 4) {
-                snprintf(val_buf, sizeof(val_buf), "%s", mc_names[s_current_cfg.mc_mode % 4]);
-            } else if (r == 5) {
-                snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_fast_read ? i18n("common.yes") : i18n("common.no"));
-            } else if (r == 6) {
-                snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_sync_read ? i18n("common.yes") : i18n("common.no"));
-            } else if (r == 7) {
-                snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_unhook ? i18n("common.yes") : i18n("common.no"));
-            } else if (r == 8) {
-                snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_emul_dl ? i18n("common.yes") : i18n("common.no"));
-            } else if (r == 9) {
-                snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_fix_overrun ? i18n("common.yes") : i18n("common.no"));
-            } else if (r == 10) {
-                if (s_opt_msg_timer > 0) {
-                    snprintf(val_buf, sizeof(val_buf), "%s", s_opt_msg);
-                } else {
-                    val_buf[0] = '\0';
-                }
-            }
-
-            int vw = gfx_text_width(&gfx_font_mono, val_buf);
-            int vx = px + pw - 36 - vw;
-
-            if (r == 10) {
-                if (s_opt_msg_timer > 0) {
-                    gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, 0x4ADE80);
-                } else {
-                    /* Botão de Ação no padrão NULD */
-                    int bw = 96, bh = 24;
-                    int bx = px + pw - 36 - bw;
-                    int by = ry + 4;
-                    gfx_rect(bx, by, bw, bh, is_r_sel ? ROW : PANEL);
-                    frame1(bx, by, bw, bh, is_r_sel ? ACID : EDGE);
-
-                    float rx_pts[34], ry_pts[34];
-                    float cx = (float)(bx + 14);
-                    float cy = (float)(by + 12);
-                    for (int i = 0; i < 34; i++) {
-                        rx_pts[i] = cx + s_circ_dx[i] * 0.75f;
-                        ry_pts[i] = cy + s_circ_dy[i] * 0.75f;
+                if (is_r_sel) {
+                    if (theme_is_curved()) {
+                        gfx_rrect(px + 16, ry - 3, pw - 32, 42, 8, ROW, ROW);
+                        gfx_rrect(px + 16, ry - 3, 4, 42, 2, ACID, ACID);
+                    } else {
+                        gfx_rect(px + 16, ry - 3, pw - 32, 42, ROW);
+                        gfx_rect(px + 16, ry - 3, 4, 42, ACID);
                     }
-                    gfx_stroke(rx_pts, ry_pts, 34, 1.0f, is_r_sel ? ACID : LABEL);
-                    gfx_icon(UI_CROSS_14, (int)cx - 7, (int)cy - 7, is_r_sel ? ACID : TEXT2);
-                    gfx_text(&gfx_font_mono, bx + 28, by + 5, "BUSCAR", is_r_sel ? ACID : TEXT2);
                 }
-            } else if (r == 1 && s_current_cfg.runner == 0) {
-                gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, TEXT2);
-            } else if (is_r_sel) {
-                gfx_text(&gfx_font_mono, vx - 18, ry + 7, "<", ACID);
-                gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, ACID);
-                gfx_text(&gfx_font_mono, vx + vw + 8, ry + 7, ">", ACID);
-            } else {
-                gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, TEXT2);
+
+                gfx_text(&gfx_font_ui, px + 30, ry + 10, ps1_labels[r],
+                         is_r_sel ? (unsigned)TEXT : (unsigned)TEXT2);
+
+                char val_buf[64] = "";
+                unsigned val_color = ACID;
+
+                if (r == 0) {
+                    /* Motor Selecionado */
+                    snprintf(val_buf, sizeof(val_buf), "%s", (s_current_cfg.runner == 1) ? "Ember" : "POPStarter");
+                } else if (r == 1) {
+                    /* Status do Motor Selecionado */
+                    if (s_current_cfg.runner == 1) {
+                        if (ember_is_available()) {
+                            snprintf(val_buf, sizeof(val_buf), "Pronto (SYS-LOAD/ember)");
+                            val_color = 0x4ADE80;
+                        } else {
+                            snprintf(val_buf, sizeof(val_buf), "Nao Encontrado (SYS-LOAD/ember)");
+                            val_color = 0xFF5252;
+                        }
+                    } else {
+                        FILE *pf = fopen("mass:/POPS/POPSTARTER.ELF", "rb");
+                        if (!pf) pf = fopen("mass:/SYS-LOAD/pops/POPSTARTER.ELF", "rb");
+                        if (pf) {
+                            fclose(pf);
+                            snprintf(val_buf, sizeof(val_buf), "Pronto (POPStarter)");
+                            val_color = 0x4ADE80;
+                        } else {
+                            snprintf(val_buf, sizeof(val_buf), "Verificar POPS/POPSTARTER.ELF");
+                            val_color = 0xFBBF24;
+                        }
+                    }
+                } else if (r == 2) {
+                    if (s_opt_msg_timer > 0) {
+                        snprintf(val_buf, sizeof(val_buf), "%s", s_opt_msg);
+                    }
+                }
+
+                int vw = gfx_text_width(&gfx_font_mono, val_buf);
+                int vx = px + pw - 36 - vw;
+
+                if (r == 2) {
+                    if (s_opt_msg_timer > 0) {
+                        gfx_text(&gfx_font_mono, vx, ry + 11, val_buf, 0x4ADE80);
+                    } else {
+                        int bw = 100, bh = 28;
+                        int bx = px + pw - 36 - bw;
+                        int by = ry + 6;
+                        if (theme_is_curved()) {
+                            gfx_rrect(bx, by, bw, bh, 6, is_r_sel ? ROW : PANEL, is_r_sel ? ROW : PANEL);
+                            gfx_rrect(bx, by, bw, bh, 6, is_r_sel ? ACID : EDGE, is_r_sel ? ACID : EDGE);
+                            gfx_rrect(bx + 1, by + 1, bw - 2, bh - 2, 5, is_r_sel ? ROW : PANEL, is_r_sel ? ROW : PANEL);
+                        } else {
+                            gfx_rect(bx, by, bw, bh, is_r_sel ? ROW : PANEL);
+                            frame1(bx, by, bw, bh, is_r_sel ? ACID : EDGE);
+                        }
+                        gfx_icon(UI_CROSS_14, bx + 10, by + 7, is_r_sel ? ACID : TEXT2);
+                        gfx_text(&gfx_font_mono, bx + 30, by + 7, "BUSCAR", is_r_sel ? ACID : TEXT2);
+                    }
+                } else if (r == 1) {
+                    gfx_text(&gfx_font_mono, vx, ry + 11, val_buf, val_color);
+                } else if (is_r_sel) {
+                    gfx_text(&gfx_font_mono, vx - 18, ry + 11, "<", ACID);
+                    gfx_text(&gfx_font_mono, vx, ry + 11, val_buf, ACID);
+                    gfx_text(&gfx_font_mono, vx + vw + 8, ry + 11, ">", ACID);
+                } else {
+                    gfx_text(&gfx_font_mono, vx, ry + 11, val_buf, TEXT2);
+                }
+            }
+        } else {
+            /* Rótulos das opções PS2 */
+            const char *opt_labels[11] = {
+                i18n("game_opt.runner"),
+                i18n("game_opt.cheats"),
+                i18n("game_opt.video"),
+                i18n("game_opt.video_compat"),
+                i18n("game_opt.mc"),
+                i18n("game_opt.gc_fast_read"),
+                i18n("game_opt.gc_sync_read"),
+                i18n("game_opt.gc_unhook"),
+                i18n("game_opt.gc_emul_dl"),
+                i18n("game_opt.gc_fix_overrun"),
+                i18n("game_opt.search_cover")
+            };
+
+            const char *mc_names[4] = {
+                i18n("game_opt.mc_default"),
+                i18n("game_opt.mc_game"),
+                i18n("game_opt.mc_phys1"),
+                i18n("game_opt.mc_shared")
+            };
+
+            for (int r = 0; r < 11; r++) {
+                int ry = py + 48 + r * 38;
+                if (r >= 5) {
+                    ry += 18;
+                }
+
+                if (r == 5) {
+                    int div_y = py + 48 + 5 * 38 - 6;
+                    gfx_rect(px + 20, div_y, pw - 40, 1, EDGE);
+                    gfx_text(&gfx_font_mono, px + 24, div_y + 4, i18n("game_opt.gc_title"), LABEL);
+                }
+
+                int is_r_sel = (r == s_opt_row);
+                if (is_r_sel) {
+                    if (theme_is_curved()) {
+                        gfx_rrect(px + 16, ry - 3, pw - 32, 34, 8, ROW, ROW);
+                        gfx_rrect(px + 16, ry - 3, 4, 34, 2, ACID, ACID);
+                    } else {
+                        gfx_rect(px + 16, ry - 3, pw - 32, 34, ROW);
+                        gfx_rect(px + 16, ry - 3, 4, 34, ACID);
+                    }
+                }
+
+                gfx_text(&gfx_font_ui, px + 30, ry + 6, opt_labels[r],
+                         is_r_sel ? (unsigned)TEXT : (unsigned)TEXT2);
+
+                /* Obtém texto do valor */
+                char val_buf[64];
+                if (r == 0) {
+                    snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.runner == 1 ? "OPL" : "Neutrino");
+                } else if (r == 1) {
+                    if (s_current_cfg.runner == 0) {
+                        snprintf(val_buf, sizeof(val_buf), "%s", i18n("game_opt.cheats_na"));
+                    } else {
+                        snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.cheats_enabled ? i18n("common.yes") : i18n("common.no"));
+                    }
+                } else if (r == 2) {
+                    if (!neutrino_supports_gsm()) {
+                        snprintf(val_buf, sizeof(val_buf), "%s", i18n("gsm.unavailable"));
+                    } else {
+                        const char *g_lbl = i18n("gsm.use_default");
+                        if (s_current_gsm.video == GSM_OVR_OFF)          g_lbl = i18n("gsm.off");
+                        else if (s_current_gsm.video == GSM_OVR_FP2)     g_lbl = i18n("gsm.fp2");
+                        else if (s_current_gsm.video == GSM_OVR_FP1)     g_lbl = i18n("gsm.fp1");
+                        else if (s_current_gsm.video == GSM_OVR_1080IX1) g_lbl = i18n("gsm.1080x1");
+                        else if (s_current_gsm.video == GSM_OVR_1080IX2) g_lbl = i18n("gsm.1080x2");
+                        else if (s_current_gsm.video == GSM_OVR_1080IX3) g_lbl = i18n("gsm.1080x3");
+                        snprintf(val_buf, sizeof(val_buf), "%s", g_lbl);
+                    }
+                } else if (r == 3) {
+                    if (!neutrino_supports_gsm()) {
+                        snprintf(val_buf, sizeof(val_buf), "%s", i18n("gsm.unavailable"));
+                    } else {
+                        const char *c_lbl = i18n("gsm.use_default");
+                        if (s_current_gsm.compat == 0)      c_lbl = i18n("gsm.compat_none");
+                        else if (s_current_gsm.compat == 1) c_lbl = i18n("gsm.compat_1");
+                        else if (s_current_gsm.compat == 2) c_lbl = i18n("gsm.compat_2");
+                        else if (s_current_gsm.compat == 3) c_lbl = i18n("gsm.compat_3");
+                        snprintf(val_buf, sizeof(val_buf), "%s", c_lbl);
+                    }
+                } else if (r == 4) {
+                    snprintf(val_buf, sizeof(val_buf), "%s", mc_names[s_current_cfg.mc_mode % 4]);
+                } else if (r == 5) {
+                    snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_fast_read ? i18n("common.yes") : i18n("common.no"));
+                } else if (r == 6) {
+                    snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_sync_read ? i18n("common.yes") : i18n("common.no"));
+                } else if (r == 7) {
+                    snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_unhook ? i18n("common.yes") : i18n("common.no"));
+                } else if (r == 8) {
+                    snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_emul_dl ? i18n("common.yes") : i18n("common.no"));
+                } else if (r == 9) {
+                    snprintf(val_buf, sizeof(val_buf), "%s", s_current_cfg.gc_fix_overrun ? i18n("common.yes") : i18n("common.no"));
+                } else if (r == 10) {
+                    if (s_opt_msg_timer > 0) {
+                        snprintf(val_buf, sizeof(val_buf), "%s", s_opt_msg);
+                    } else {
+                        val_buf[0] = '\0';
+                    }
+                }
+
+                int vw = gfx_text_width(&gfx_font_mono, val_buf);
+                int vx = px + pw - 36 - vw;
+
+                if (r == 10) {
+                    if (s_opt_msg_timer > 0) {
+                        gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, 0x4ADE80);
+                    } else {
+                        /* Botão de Ação no padrão NULD */
+                        int bw = 96, bh = 24;
+                        int bx = px + pw - 36 - bw;
+                        int by = ry + 4;
+                        if (theme_is_curved()) {
+                            gfx_rrect(bx, by, bw, bh, 6, is_r_sel ? ROW : PANEL, is_r_sel ? ROW : PANEL);
+                            gfx_rrect(bx, by, bw, bh, 6, is_r_sel ? ACID : EDGE, is_r_sel ? ACID : EDGE);
+                            gfx_rrect(bx + 1, by + 1, bw - 2, bh - 2, 5, is_r_sel ? ROW : PANEL, is_r_sel ? ROW : PANEL);
+                        } else {
+                            gfx_rect(bx, by, bw, bh, is_r_sel ? ROW : PANEL);
+                            frame1(bx, by, bw, bh, is_r_sel ? ACID : EDGE);
+                        }
+
+                        float rx_pts[34], ry_pts[34];
+                        float cx = (float)(bx + 14);
+                        float cy = (float)(by + 12);
+                        for (int i = 0; i < 34; i++) {
+                            rx_pts[i] = cx + s_circ_dx[i] * 0.75f;
+                            ry_pts[i] = cy + s_circ_dy[i] * 0.75f;
+                        }
+                        gfx_stroke(rx_pts, ry_pts, 34, 1.0f, is_r_sel ? ACID : LABEL);
+                        gfx_icon(UI_CROSS_14, (int)cx - 7, (int)cy - 7, is_r_sel ? ACID : TEXT2);
+                        gfx_text(&gfx_font_mono, bx + 28, by + 5, "BUSCAR", is_r_sel ? ACID : TEXT2);
+                    }
+                } else if (r == 1 && s_current_cfg.runner == 0) {
+                    gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, TEXT2);
+                } else if (is_r_sel) {
+                    gfx_text(&gfx_font_mono, vx - 18, ry + 7, "<", ACID);
+                    gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, ACID);
+                    gfx_text(&gfx_font_mono, vx + vw + 8, ry + 7, ">", ACID);
+                } else {
+                    gfx_text(&gfx_font_mono, vx, ry + 7, val_buf, TEXT2);
+                }
+            }
+
+            if (s_opt_row == 2 || s_opt_row == 3) {
+                const char *gw = i18n("gsm.warn_short");
+                int gww = gfx_text_width(&gfx_font_mono, gw);
+                if (gww > pw) {
+                    char gl1[88] = {0}, gl2[88] = {0};
+                    snprintf(gl1, sizeof(gl1), "%.80s", gw);
+                    if (strlen(gw) > 80) snprintf(gl2, sizeof(gl2), "%.80s", gw + 80);
+                    gfx_rect(px, py + ph + 6, pw, gl2[0] ? 40 : 24, BG);
+                    gfx_text(&gfx_font_mono, px + 14, py + ph + 9, gl1, 0xFFCA28);
+                    if (gl2[0]) gfx_text(&gfx_font_mono, px + 14, py + ph + 26, gl2, 0xFFCA28);
+                } else {
+                    gfx_rect(px, py + ph + 6, pw, 24, BG);
+                    gfx_text(&gfx_font_mono, px + (pw - gww) / 2, py + ph + 9, gw, 0xFFCA28);
+                }
             }
         }
-
     }
 
     /* 7. Modal de Alerta: Neutrino / Plugin Não Encontrado em SYS-LOAD */

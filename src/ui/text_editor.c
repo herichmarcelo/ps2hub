@@ -802,15 +802,21 @@ static void draw_header(void)
     snprintf(disp_trunc, sizeof(disp_trunc), "%.36s", s_display_name);
     gfx_text(&gfx_font_ui, badge_x + badge_w + 14, 24, disp_trunc, TEXT);
 
-    /* Indicador de Status (SALVO / MODIFICADO) */
+    /* Indicador de Status (SALVO / MODIFICADO) centralizado na caixa */
+    int st_x = GFX_W - 200;
+    int st_w = 136;
     if (s_modified) {
-        gfx_rect(GFX_W - 200, 23, 136, 22, 0x451A03);
-        frame1(GFX_W - 200, 23, 136, 22, COLOR_MODIFIED);
-        gfx_text(&gfx_font_mono, GFX_W - 192, 26, "* MODIFICADO", COLOR_MODIFIED);
+        const char *st_lbl = "* MODIFICADO";
+        int st_tw = gfx_text_width(&gfx_font_mono, st_lbl);
+        gfx_rect(st_x, 23, st_w, 22, 0x451A03);
+        frame1(st_x, 23, st_w, 22, COLOR_MODIFIED);
+        gfx_text(&gfx_font_mono, st_x + (st_w - st_tw) / 2, 26, st_lbl, COLOR_MODIFIED);
     } else {
-        gfx_rect(GFX_W - 200, 23, 136, 22, 0x064E3B);
-        frame1(GFX_W - 200, 23, 136, 22, COLOR_SAVED);
-        gfx_text(&gfx_font_mono, GFX_W - 176, 26, "SALVO", COLOR_SAVED);
+        const char *st_lbl = "SALVO";
+        int st_tw = gfx_text_width(&gfx_font_mono, st_lbl);
+        gfx_rect(st_x, 23, st_w, 22, 0x064E3B);
+        frame1(st_x, 23, st_w, 22, COLOR_SAVED);
+        gfx_text(&gfx_font_mono, st_x + (st_w - st_tw) / 2, 26, st_lbl, COLOR_SAVED);
     }
 
     /* Linha Divisora Horizontal Padrão NULD (y = 56) */

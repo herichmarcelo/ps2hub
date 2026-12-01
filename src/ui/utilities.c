@@ -26,6 +26,7 @@
 #include "util/log.h"
 #include "fs/hdd_manager.h"
 #include "fs/vmc_manager.h"
+#include "ui/usb_pad_wizard.h"
 
 #include <libpad.h>
 #include <libmc.h>
@@ -95,6 +96,32 @@ static UtilItem s_hub_tools[] = {
         },
         0, 1,
         { "[ Abrir Gerenciador ]" }
+    },
+    {
+        "Mapeador de Controles USB (USB Pad Setup)",
+        "Calibracao e Mapeamento de Controles USB HID",
+        "Assistente interativo de calibracao e mapeamento de controles USB genericos no padrao .pad (estilo RIPPS2). Detecta comandos e eixos em tempo real, gera perfis em PADS/ e ativa suporte instantaneo para navegacao no PS2 Hub e nos jogos via PADEMU.",
+        {
+            "Deteccao e Calibracao Automatica de Ruido e Deadzone",
+            "Mapeamento Visual Guiado Passo-a-Passo dos 20 Botoes/Eixos",
+            "Pre-configuracao Automatica para Controles XInput/Xbox",
+            "Teste Interativo em Tempo Real e Gravacao em PADS/*.pad"
+        },
+        0, 1,
+        { "[ Iniciar Mapeamento ]" }
+    },
+    {
+        "HMS - Hub Media System",
+        "Player Nativo de Musica (MP3/OGG/WAV) e Video (MPEG)",
+        "Reprodutor multimidia nativo integrado ao ecossistema do PS2 HUB. Permite navegar por USB, Memory Card, HDD e rede, reproduzir musicas MP3/OGG/WAV com leitura de tags ID3 e espectro de audio em tempo real, playlists M3U e videos MPEG-1/2 com aceleracao por hardware via IPU.",
+        {
+            "Audio MP3, OGG Vorbis, WAV e Playlists M3U com ID3",
+            "Analisador de Espectro 16 Bandas em Tempo Real",
+            "Video MPEG-1 / MPEG-2 (.mpg / .vob) via IPU Hardware",
+            "Modo Tela Cheia (START) e Controles DualShock Nativos"
+        },
+        0, 1,
+        { "[ Abrir HMS Media Player ]" }
     }
 };
 #define HUB_TOOLS_COUNT ((int)(sizeof(s_hub_tools) / sizeof(s_hub_tools[0])))
@@ -1473,6 +1500,14 @@ static void draw_toasts_and_footer_hdd(void)
         gfx_rect(tx2, ty2, tw2, 34, BG);
         frame2(tx2, ty2, tw2, 34, ACID);
         gfx_text(&gfx_font_ui, tx2 + 20, ty2 + 6, s_toast, ACID);
+    }
+
+    /* Barra Dock Inferior Aurora */
+    if (theme_has_footer_bar()) {
+        gfx_alpha(0x70);
+        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_alpha(0x80);
+        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
     }
 
     /* Rodape de Dicas */
@@ -3449,6 +3484,14 @@ static void draw_toasts_and_footer_vmc(void)
         gfx_text(&gfx_font_ui, tx2 + 20, ty2 + 6, s_toast, ACID);
     }
 
+    /* Barra Dock Inferior Aurora */
+    if (theme_has_footer_bar()) {
+        gfx_alpha(0x70);
+        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_alpha(0x80);
+        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+    }
+
     /* Rodape com dicas de comandos e icones oficiais do sistema */
     if (s_vmc_modal == VMC_MODAL_ACTIONS || s_vmc_modal == VMC_MODAL_IMPORT || s_vmc_modal == VMC_MODAL_TRANSFER_SAVE || s_vmc_modal == VMC_MODAL_TRANSFER_ALL) {
         int rx = GFX_W - 64;
@@ -3497,6 +3540,11 @@ static void draw_toasts_and_footer_vmc(void)
 
 void utilities_update(float dt)
 {
+    if (usb_pad_wizard_is_open()) {
+        usb_pad_wizard_update(dt);
+        return;
+    }
+
     (void)dt;
     s_time_sec += 0.025f;
 
@@ -3646,6 +3694,10 @@ void utilities_update(float dt)
                     vmc_manager_scan();
                     s_vmc_scanned = 1;
                 }
+            } else if (s_sel_row == 3) {
+                usb_pad_wizard_open();
+            } else if (s_sel_row == 4) {
+                app_goto(SCREEN_MEDIA);
             }
         } else if (s_active_tab == 1) {
             /* Aba 1: Ações do Memory Card */
@@ -3694,6 +3746,11 @@ void utilities_update(float dt)
 
 void utilities_draw(void)
 {
+    if (usb_pad_wizard_is_open()) {
+        usb_pad_wizard_draw();
+        return;
+    }
+
     /* 1. FUNDO NULD: OLED profundo (BG) com perspective floor 3D animado */
     splash_floor(s_time_sec / 3.0f, TEXT, 0x12);
     splash_mark(92.0f, 73.0f, 24.0f);
@@ -3705,7 +3762,12 @@ void utilities_draw(void)
     /* Abas de categorias navegáveis com L1 / R1 */
     int tab_x = 140;
     int l1_w = gfx_text_width(&gfx_font_mono, "L1") + 12;
-    frame1(tab_x, 86, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
+    if (theme_is_curved()) {
+        gfx_rrect(tab_x, 86, l1_w, 26, 6, (s_active_tab > 0) ? LABEL : EDGE, (s_active_tab > 0) ? LABEL : EDGE);
+        gfx_rrect(tab_x + 1, 87, l1_w - 2, 24, 5, PANEL, PANEL);
+    } else {
+        frame1(tab_x, 86, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
+    }
     gfx_text(&gfx_font_mono, tab_x + 6, 91, "L1", (s_active_tab > 0) ? ACID : DIM);
     tab_x += l1_w + 8;
 
@@ -3715,18 +3777,34 @@ void utilities_draw(void)
         int is_act_tab = (t == s_active_tab);
 
         if (is_act_tab) {
-            gfx_rect(tab_x, 86, tw, 26, ACID);
+            if (theme_is_curved()) {
+                gfx_rrect(tab_x, 86, tw, 26, 13, ACID, ACID);
+            } else {
+                gfx_rect(tab_x, 86, tw, 26, ACID);
+            }
             gfx_text(&gfx_font_ui, tab_x + 10, 90, tname, theme_accent_contrast_text());
         } else {
-            gfx_rect(tab_x, 86, tw, 26, PANEL);
-            frame1(tab_x, 86, tw, 26, EDGE);
+            if (theme_is_curved()) {
+                gfx_rrect(tab_x, 86, tw, 26, 13, PANEL, PANEL);
+                gfx_alpha(0x80);
+                gfx_rrect(tab_x, 86, tw, 26, 13, EDGE, EDGE);
+                gfx_rrect(tab_x + 1, 87, tw - 2, 24, 12, PANEL, PANEL);
+            } else {
+                gfx_rect(tab_x, 86, tw, 26, PANEL);
+                frame1(tab_x, 86, tw, 26, EDGE);
+            }
             gfx_text(&gfx_font_ui, tab_x + 10, 90, tname, TEXT2);
         }
         tab_x += tw + 8;
     }
 
     int r1_w = gfx_text_width(&gfx_font_mono, "R1") + 12;
-    frame1(tab_x, 86, r1_w, 26, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
+    if (theme_is_curved()) {
+        gfx_rrect(tab_x, 86, r1_w, 26, 6, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
+        gfx_rrect(tab_x + 1, 87, r1_w - 2, 24, 5, PANEL, PANEL);
+    } else {
+        frame1(tab_x, 86, r1_w, 26, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
+    }
     gfx_text(&gfx_font_mono, tab_x + 6, 91, "R1", (s_active_tab < UTILS_TAB_COUNT - 1) ? ACID : DIM);
 
     /* Linha divisora horizontal padrão NULD (y = 138) */
@@ -3764,23 +3842,39 @@ void utilities_draw(void)
         int iy = list_y + v * (row_h + 10);
         int is_sel = (i == s_sel_row);
 
-        /* Fundo do card em painel NULD */
-        gfx_rect(list_x, iy, list_w, row_h, is_sel ? ROW : PANEL);
-
-        /* Trama diagonal suave interna NULD */
-        gfx_scissor(list_x, iy, list_x + list_w - 1, iy + row_h - 1);
-        int stripe_col = is_sel ? ACID : TEXT;
-        int stripe_a   = is_sel ? 0x0C : 0x05;
-        for (int d = -row_h; d < list_w; d += 16) {
-            gfx_line(list_x + d, iy + row_h, list_x + d + row_h, iy, stripe_col, stripe_a, stripe_a);
-        }
-        gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
-
-        if (is_sel) {
-            frame2(list_x, iy, list_w, row_h, ACID);
-            gfx_rect(list_x, iy, 4, row_h, ACID);
+        /* Fundo do card em painel NULD ou Estética Curva Aurora */
+        if (theme_is_curved()) {
+            if (is_sel) {
+                theme_halo(list_x, iy, list_w, row_h, ACID, 4);
+                gfx_rrect(list_x, iy, list_w, row_h, 12, ROW, ROW);
+                gfx_alpha(0x80);
+                gfx_rrect(list_x, iy, list_w, row_h, 12, ACID, ACID);
+                gfx_rrect(list_x + 1, iy + 1, list_w - 2, row_h - 2, 11, ROW, ROW);
+            } else {
+                gfx_alpha(0x55);
+                gfx_rrect(list_x, iy, list_w, row_h, 12, PANEL, PANEL);
+                gfx_alpha(0x80);
+                gfx_rrect(list_x, iy, list_w, row_h, 12, EDGE, EDGE);
+                gfx_rrect(list_x + 1, iy + 1, list_w - 2, row_h - 2, 11, PANEL, PANEL);
+            }
         } else {
-            frame1(list_x, iy, list_w, row_h, EDGE);
+            gfx_rect(list_x, iy, list_w, row_h, is_sel ? ROW : PANEL);
+
+            /* Trama diagonal suave interna NULD */
+            gfx_scissor(list_x, iy, list_x + list_w - 1, iy + row_h - 1);
+            int stripe_col = is_sel ? ACID : TEXT;
+            int stripe_a   = is_sel ? 0x0C : 0x05;
+            for (int d = -row_h; d < list_w; d += 16) {
+                gfx_line(list_x + d, iy + row_h, list_x + d + row_h, iy, stripe_col, stripe_a, stripe_a);
+            }
+            gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+
+            if (is_sel) {
+                frame2(list_x, iy, list_w, row_h, ACID);
+                gfx_rect(list_x, iy, 4, row_h, ACID);
+            } else {
+                frame1(list_x, iy, list_w, row_h, EDGE);
+            }
         }
 
         /* Rótulo e subrótulo */
@@ -3813,14 +3907,21 @@ void utilities_draw(void)
     int det_y = list_y;
     int det_w = GFX_W - 64 - det_x;
     int det_h = 480;
-
-    gfx_rect(det_x, det_y, det_w, det_h, PANEL);
-    frame1(det_x, det_y, det_w, det_h, EDGE);
-
-    /* Barra de topo do painel direito */
     int det_top_h = 36;
-    gfx_rect(det_x, det_y, det_w, det_top_h, BG);
-    gfx_rect(det_x, det_y + det_top_h, det_w, 1, EDGE);
+
+    if (theme_is_curved()) {
+        gfx_rrect(det_x, det_y, det_w, det_h, 14, PANEL, PANEL);
+        gfx_alpha(0x80);
+        gfx_rrect(det_x, det_y, det_w, det_h, 14, EDGE, EDGE);
+        gfx_rrect(det_x + 1, det_y + 1, det_w - 2, det_h - 2, 13, PANEL, PANEL);
+        gfx_rrect(det_x + 1, det_y + 1, det_w - 2, det_top_h, 13, 0x060B1A, 0x060B1A);
+        gfx_rect(det_x, det_y + det_top_h, det_w, 1, EDGE);
+    } else {
+        gfx_rect(det_x, det_y, det_w, det_h, PANEL);
+        frame1(det_x, det_y, det_w, det_h, EDGE);
+        gfx_rect(det_x, det_y, det_w, det_top_h, BG);
+        gfx_rect(det_x, det_y + det_top_h, det_w, 1, EDGE);
+    }
 
     UtilItem *sel_item = get_current_item(s_sel_row);
 
@@ -3833,8 +3934,14 @@ void utilities_draw(void)
 
         /* Box de Resumo de Hardware */
         int box_h = 176;
-        gfx_rect(det_x + 14, dy, det_w - 28, box_h, BG);
-        frame1(det_x + 14, dy, det_w - 28, box_h, EDGE);
+        if (theme_is_curved()) {
+            gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, BG, BG);
+            gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, EDGE, EDGE);
+            gfx_rrect(det_x + 15, dy + 1, det_w - 30, box_h - 2, 9, BG, BG);
+        } else {
+            gfx_rect(det_x + 14, dy, det_w - 28, box_h, BG);
+            frame1(det_x + 14, dy, det_w - 28, box_h, EDGE);
+        }
 
         int sy = dy + 12;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "HARDWARE DETECTADO:", LABEL);
@@ -3892,8 +3999,14 @@ void utilities_draw(void)
 
         /* Box de Estado do Slot */
         int box_h = 160;
-        gfx_rect(det_x + 14, dy, det_w - 28, box_h, BG);
-        frame1(det_x + 14, dy, det_w - 28, box_h, EDGE);
+        if (theme_is_curved()) {
+            gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, BG, BG);
+            gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, EDGE, EDGE);
+            gfx_rrect(det_x + 15, dy + 1, det_w - 30, box_h - 2, 9, BG, BG);
+        } else {
+            gfx_rect(det_x + 14, dy, det_w - 28, box_h, BG);
+            frame1(det_x + 14, dy, det_w - 28, box_h, EDGE);
+        }
 
         int sy = dy + 12;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "TIPO DE CARTAO:", LABEL);
@@ -3987,7 +4100,15 @@ void utilities_draw(void)
         gfx_text(&gfx_font_ui, tx2 + 20, ty2 + 6, s_toast, ACID);
     }
 
-    /* 7. RODAPÉ DE HINTS */
+    /* 7. BARRA DOCK INFERIOR AURORA */
+    if (theme_has_footer_bar()) {
+        gfx_alpha(0x70);
+        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_alpha(0x80);
+        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+    }
+
+    /* 8. RODAPÉ DE HINTS */
     int rx = GFX_W - 64;
     rx = hint(rx, -1, "L1/R1", "Abas");
     rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");

@@ -42,7 +42,9 @@ static const char *s_candidates[] = {
     "mass0:/PS2HUB/launcher.elf",
     "hdd0:+HUB/launcher.elf",
     "hdd0:+OPL/launcher.elf",
-    "host:compilado/launcher.elf",
+#ifdef DEBUG_BUILD
+    "host:debug/launcher.elf",
+#endif
     "host:launcher.elf",
     NULL
 };

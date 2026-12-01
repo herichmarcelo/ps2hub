@@ -161,29 +161,34 @@ static int copy_single_file(const char *src_file, const char *dst_file, FilerPro
     filer_translate_path(src_file, real_src, sizeof(real_src), "pfs2:");
     filer_translate_path(dst_file, real_dst, sizeof(real_dst), "pfs3:");
 
+    int in_is_fio = 1;
     int in_fd = fileXioOpen(real_src, O_RDONLY, 0666);
     if (in_fd < 0) {
         in_fd = open(real_src, O_RDONLY);
+        in_is_fio = 0;
     }
     if (in_fd < 0) {
         log_error("FilerOps: erro ao abrir origem para leitura: %s", real_src);
         return -1;
     }
 
-    s64 total_size = fileXioLseek64(in_fd, 0, SEEK_END);
-    fileXioLseek64(in_fd, 0, SEEK_SET);
+    s64 total_size = in_is_fio ? fileXioLseek64(in_fd, 0, SEEK_END) : (s64)lseek(in_fd, 0, SEEK_END);
+    if (in_is_fio) fileXioLseek64(in_fd, 0, SEEK_SET);
+    else lseek(in_fd, 0, SEEK_SET);
     if (total_size <= 0) {
         struct stat st;
         if (stat(real_src, &st) == 0) total_size = st.st_size;
     }
 
+    int out_is_fio = 1;
     int out_fd = fileXioOpen(real_dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (out_fd < 0) {
         out_fd = open(real_dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        out_is_fio = 0;
     }
     if (out_fd < 0) {
         log_error("FilerOps: erro ao abrir destino para escrita: %s", real_dst);
-        fileXioClose(in_fd);
+        if (in_is_fio) fileXioClose(in_fd); else close(in_fd);
         return -1;
     }
 
@@ -191,8 +196,8 @@ static int copy_single_file(const char *src_file, const char *dst_file, FilerPro
     char *buffer = (char *)malloc(CHUNK_BUFFER_SIZE);
     if (!buffer) {
         log_error("FilerOps: sem memoria para buffer de copia");
-        fileXioClose(in_fd);
-        fileXioClose(out_fd);
+        if (in_is_fio) fileXioClose(in_fd); else close(in_fd);
+        if (out_is_fio) fileXioClose(out_fd); else close(out_fd);
         return -1;
     }
 
@@ -210,12 +215,12 @@ static int copy_single_file(const char *src_file, const char *dst_file, FilerPro
             to_read = (int)((u64)total_size - bytes_done);
         }
 
-        int r = fileXioRead(in_fd, buffer, to_read);
+        int r = in_is_fio ? fileXioRead(in_fd, buffer, to_read) : (int)read(in_fd, buffer, to_read);
         if (r <= 0) {
             break; /* Fim do arquivo ou erro */
         }
 
-        int w = fileXioWrite(out_fd, buffer, r);
+        int w = out_is_fio ? fileXioWrite(out_fd, buffer, r) : (int)write(out_fd, buffer, r);
         if (w != r) {
             log_error("FilerOps: erro ao gravar dados no destino!");
             error = 1;
@@ -236,11 +241,12 @@ static int copy_single_file(const char *src_file, const char *dst_file, FilerPro
     }
 
     free(buffer);
-    fileXioClose(in_fd);
-    fileXioClose(out_fd);
+    if (in_is_fio) fileXioClose(in_fd); else close(in_fd);
+    if (out_is_fio) fileXioClose(out_fd); else close(out_fd);
 
     if (error) {
-        fileXioRemove(real_dst);
+        if (out_is_fio) fileXioRemove(real_dst);
+        else remove(real_dst);
         return -1;
     }
 

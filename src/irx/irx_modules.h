@@ -19,6 +19,10 @@ extern unsigned int  size_usbd_irx;
 extern unsigned char usbmass_bd_irx[];
 extern unsigned int  size_usbmass_bd_irx;
 
+/* DS34USB Menu Pad Driver (ds34usb.irx) */
+extern unsigned char ds34usb_irx[];
+extern unsigned int  size_ds34usb_irx;
+
 /* BDM MX4SIO Driver (mx4sio_bd.irx) */
 extern unsigned char mx4sio_bd_irx[];
 extern unsigned int  size_mx4sio_bd_irx;

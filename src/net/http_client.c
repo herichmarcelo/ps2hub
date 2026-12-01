@@ -142,8 +142,8 @@ static WOLFSSL_CTX *get_wolfssl_ctx(void)
 static int tls_recv(WOLFSSL *ssl, char *b, int sz, void *ctx)
 {
     (void)ssl;
-    /* Timeout de leitura TLS: 10 segundos */
-    for (int ms = 0; ms < 10000; ms += 20) {
+    /* Timeout estrito de silencio TLS: 8 segundos */
+    for (int ms = 0; ms < 8000; ms += 20) {
         int r = recv(*(int *)ctx, b, sz, 0x08); /* lwIP MSG_DONTWAIT */
         if (r > 0) return r;
         if (r == 0) return WOLFSSL_CBIO_ERR_CONN_CLOSE;
@@ -194,12 +194,40 @@ static int connect_with_timeout(int s, const struct sockaddr *addr, socklen_t ad
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 
+    int old_flags = fcntl(s, F_GETFL, 0);
+    if (old_flags >= 0) {
+        fcntl(s, F_SETFL, old_flags | O_NONBLOCK);
+    }
+
     int r = connect(s, addr, addrlen);
     if (r < 0) {
-        if (errno == ETIMEDOUT) {
-            return HTTP_ERR_TIMEOUT;
+        if (errno == EINPROGRESS || errno == EWOULDBLOCK) {
+            fd_set wfds;
+            FD_ZERO(&wfds);
+            FD_SET(s, &wfds);
+            struct timeval sel_tv;
+            sel_tv.tv_sec = timeout_sec;
+            sel_tv.tv_usec = 0;
+            int sel = select(s + 1, NULL, &wfds, NULL, &sel_tv);
+            if (sel <= 0) {
+                if (old_flags >= 0) fcntl(s, F_SETFL, old_flags);
+                return HTTP_ERR_TIMEOUT;
+            }
+            int so_err = 0;
+            socklen_t elen = sizeof(so_err);
+            getsockopt(s, SOL_SOCKET, SO_ERROR, &so_err, &elen);
+            if (so_err != 0) {
+                if (old_flags >= 0) fcntl(s, F_SETFL, old_flags);
+                return HTTP_ERR_CONNECT;
+            }
+        } else {
+            if (old_flags >= 0) fcntl(s, F_SETFL, old_flags);
+            if (errno == ETIMEDOUT) return HTTP_ERR_TIMEOUT;
+            return HTTP_ERR_CONNECT;
         }
-        return HTTP_ERR_CONNECT;
+    }
+    if (old_flags >= 0) {
+        fcntl(s, F_SETFL, old_flags);
     }
     return 0;
 }
@@ -662,8 +690,8 @@ int http_request(const char *host, int port, int is_https, const char *path, cha
         if (sent >= req_len) {
             int total_read = 0;
             int timed_out = 0;
-            /* Timeout de leitura de 10 segundos */
-            for (int ms = 0; ms < 10000 && total_read < max_buf - 1; ms += 20) {
+            /* Timeout estrito de leitura HTTP: 8 segundos */
+            for (int ms = 0; ms < 8000 && total_read < max_buf - 1; ms += 20) {
                 int n = recv(s, buf + total_read, max_buf - 1 - total_read, 0x08); /* lwIP MSG_DONTWAIT */
                 if (n > 0) {
                     total_read += n;
@@ -673,7 +701,7 @@ int http_request(const char *host, int port, int is_https, const char *path, cha
                 } else {
                     usleep(20000);
                 }
-                if (ms >= 9980) timed_out = 1;
+                if (ms >= 7980) timed_out = 1;
             }
 
             if (timed_out && total_read == 0) {

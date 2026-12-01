@@ -1675,12 +1675,30 @@ void store_draw(void)
                     frame1(thumb_x, thumb_y, thumb_w, thumb_h, EDGE);
                 }
 
-                /* Informações do Card */
+                /* Informações do Card (quebra por palavra + segurança UTF-8) */
                 int info_x = tx + 118;
                 char t1[24] = {0}, t2[24] = {0};
-                snprintf(t1, sizeof(t1), "%.14s", item->title);
-                if (strlen(item->title) > 14)
-                    snprintf(t2, sizeof(t2), "%.14s", item->title + 14);
+                const char *src_t = item->title;
+                int tlen = (int)strlen(src_t);
+                if (tlen <= 14) {
+                    snprintf(t1, sizeof(t1), "%s", src_t);
+                } else {
+                    int split = 14;
+                    /* Evita cortar no meio de sequência UTF-8 */
+                    while (split > 0 && ((unsigned char)src_t[split] & 0xC0) == 0x80) split--;
+                    /* Tenta recuar para último espaço */
+                    int sp = split;
+                    while (sp > 4 && src_t[sp] != ' ') sp--;
+                    if (src_t[sp] == ' ') split = sp;
+                    if (split <= 0) split = 14;
+                    snprintf(t1, sizeof(t1), "%.*s", split, src_t);
+                    const char *rest = src_t + split;
+                    while (*rest == ' ') rest++;
+                    int rlen = (int)strlen(rest);
+                    int rlim = (rlen > 14) ? 14 : rlen;
+                    while (rlim > 0 && ((unsigned char)rest[rlim] & 0xC0) == 0x80) rlim--;
+                    snprintf(t2, sizeof(t2), "%.*s", rlim, rest);
+                }
 
                 gfx_text(&gfx_font_ui, info_x, ty + 16, t1, is_tile_sel ? TEXT : TEXT2);
                 if (t2[0])

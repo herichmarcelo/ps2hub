@@ -88,6 +88,12 @@ void ini_set_defaults(LauncherConfig *cfg)
     cfg->pops_vcd_dir[0] = '\0';
     strncpy(cfg->pops_engine_dir, "mass:/SYS-LOAD/pops", sizeof(cfg->pops_engine_dir) - 1);
     cfg->debug_pops = 0;
+    cfg->gsm_global.video = GSM_VIDEO_OFF;
+    cfg->gsm_global.compat = 0;
+    cfg->save_icons_download = 1;
+    strncpy(cfg->save_icons_url,
+            "https://raw.githubusercontent.com/SEU_USUARIO/ps2-save-icons/main",
+            sizeof(cfg->save_icons_url) - 1);
 }
 
 LauncherConfig *ini_get(void)
@@ -252,6 +258,16 @@ int ini_load(LauncherConfig *cfg)
         else if (strcmp(key, "debug_pops") == 0) {
             cfg->debug_pops = atoi(val);
         }
+        else if (strcasecmp(key, "gsm") == 0) {
+            gsm_parse_setting(val, &cfg->gsm_global);
+        }
+        else if (strcmp(key, "save_icons_download") == 0) {
+            cfg->save_icons_download = atoi(val);
+        }
+        else if (strcmp(key, "save_icons_url") == 0) {
+            strncpy(cfg->save_icons_url, val, sizeof(cfg->save_icons_url) - 1);
+            cfg->save_icons_url[sizeof(cfg->save_icons_url) - 1] = '\0';
+        }
     }
 
     fclose(f);
@@ -343,7 +359,15 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "ps1_boxart_url=%s\n", cfg->ps1_boxart_url);
     fprintf(f, "pops_vcd_dir=%s\n", cfg->pops_vcd_dir);
     fprintf(f, "pops_engine_dir=%s\n", cfg->pops_engine_dir);
-    fprintf(f, "debug_pops=%d\n", cfg->debug_pops);
+    fprintf(f, "debug_pops=%d\n\n", cfg->debug_pops);
+
+    char gsm_val[24] = {0};
+    gsm_format_value(&cfg->gsm_global, gsm_val, sizeof(gsm_val));
+    fprintf(f, "[video]\n");
+    fprintf(f, "gsm=%s\n\n", gsm_val);
+    fprintf(f, "[SaveIcons]\n");
+    fprintf(f, "save_icons_download=%d\n", cfg->save_icons_download);
+    fprintf(f, "save_icons_url=%s\n", cfg->save_icons_url);
 
     fclose(f);
     log_info("launcher.ini salvo com sucesso");

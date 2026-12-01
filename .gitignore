@@ -8,8 +8,16 @@ obj/
 *.pyc
 __pycache__/
 
-# Binários gerados na raiz (o release oficial fica em compilado/ e nas GitHub Releases)
+# Binários gerados na raiz
 /*.elf
+boot.elf
+launcher.elf
+
+# Saídas de compilação
+debug/
+debug-opl/
+Release/
+sysload-opl-launcher/
 
 # Imagens de disco, ROMs e arquivos compactados de teste (>100MB não permitidos no GitHub)
 *.iso
@@ -28,11 +36,11 @@ __pycache__/
 *.img
 
 # Diretórios de mídias pesadas de teste e referências
-compilado/DVD/
-compilado/CD/
-compilado/POPS/
-compilado/EMULADORES/
-compilado/VMC/
+debug/DVD/
+debug/CD/
+debug/POPS/
+debug/EMULADORES/
+debug/VMC/
 ref_*/
 
 # Sistema operacional

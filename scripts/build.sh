@@ -1,5 +1,6 @@
 #!/bin/sh
-# Compila launcher.elf dentro da imagem oficial ps2dev/ps2dev.
 set -e
 cd "$(dirname "$0")/.."
-docker run --rm -v "$PWD:/src" -w /src ps2dev/ps2dev:latest make "$@"
+TARGET="${1:-debug}"
+shift 2>/dev/null || true
+docker run --rm -v "$PWD:/src" -w /src ps2hub-builder make "$TARGET" "$@"

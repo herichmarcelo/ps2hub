@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""
+Gera o atlas de texturas 256x128 T8 (GS_PSM_8 com CLUT de 256 cores) para os
+novos ícones temáticos HD e o Emblema Oficial da Máscara do Sly Cooper no PS2 HUB.
+Entrada:
+  icons/sly theme2/*.png
+  icons/sly theme2/sly_logo.png
+Saída:
+  src/gfx/sly_hub_icons_data.h
+  src/gfx/sly_hub_icons_data.c
+  scripts/sly_hub_icons_atlas.png
+  debug/THEMES/slycooper/hub_icons.bin
+"""
+
+import os
+from pathlib import Path
+import struct
+import numpy as np
+from PIL import Image
+from scipy.cluster.vq import kmeans2, vq
+
+OUT_H = Path("src/gfx/sly_hub_icons_data.h")
+OUT_C = Path("src/gfx/sly_hub_icons_data.c")
+OUT_PNG = Path("scripts/sly_hub_icons_atlas.png")
+
+# Ordem canônica dos 6 ícones do carrossel do Hub
+ICONS = [
+    (["meus_jogos.png", "01_meus_jogos.png", "games.png"], 0, "games"),
+    (["emuladores.png", "02_emuladores.png", "emulators.png"], 1, "emulators"),
+    (["arquivos.png", "03_arquivos.png", "archive.png", "files.png"], 2, "archive"),
+    (["utilidades.png", "04_utilidades.png", "utilities.png"], 3, "utilities"),
+    (["loja.png", "05_loja.png", "store.png"], 4, "store"),
+    (["configuracoes.png", "06_configuracoes.png", "config.png", "settings.png"], 5, "config"),
+]
+
+LOGO_NAMES = ["sly_logo.png", "logo.png"]
+
+ATLAS_W = 256
+ATLAS_H = 128
+CELL_SZ = 64
+ICON_MAX_SZ = 62  # 1px margem para evitar sangramento bilinear entre células
+
+LOGO_U = 142
+LOGO_V = 65
+LOGO_W = 100
+LOGO_H = 62
+
+def find_file(names):
+    search_dirs = [
+        Path("icons/sly theme2"),
+        Path("icons/sly theme"),
+        Path("debug/THEMES/slycooper")
+    ]
+    for d in search_dirs:
+        for n in names:
+            p = d / n
+            if p.exists():
+                return p
+    raise FileNotFoundError(f"File not found in search paths: {names}")
+
+def main():
+    atlas_img = Image.new("RGBA", (ATLAS_W, ATLAS_H), (0, 0, 0, 0))
+
+    rects = []
+    for names, idx, label in ICONS:
+        p = find_file(names)
+        im = Image.open(p).convert("RGBA")
+        
+        # Redimensiona com Lanczos de alta fidelidade cabendo em 62x62
+        im.thumbnail((ICON_MAX_SZ, ICON_MAX_SZ), Image.Resampling.LANCZOS)
+        
+        col = idx % 4
+        row = idx // 4
+        cx = col * CELL_SZ
+        cy = row * CELL_SZ
+        
+        # Centraliza o ícone dentro da célula 64x64
+        px = cx + (CELL_SZ - im.width) // 2
+        py = cy + (CELL_SZ - im.height) // 2
+        
+        atlas_img.paste(im, (px, py), im)
+        rects.append((cx, cy, CELL_SZ, CELL_SZ))
+        print(f"[{idx}] {label} ({p.name}): pos ({px},{py}), size ({im.width}x{im.height})")
+
+    # Adiciona o Logo Oficial da Máscara Sly Cooper no espaço vago (128..256, 64..128)
+    logo_p = find_file(LOGO_NAMES)
+    logo_im = Image.open(logo_p).convert("RGBA")
+    logo_im.thumbnail((LOGO_W, LOGO_H), Image.Resampling.LANCZOS)
+    
+    # Centraliza na área reservada
+    lpx = LOGO_U + (LOGO_W - logo_im.width) // 2
+    lpy = LOGO_V + (LOGO_H - logo_im.height) // 2
+    actual_logo_w = logo_im.width
+    actual_logo_h = logo_im.height
+    atlas_img.paste(logo_im, (lpx, lpy), logo_im)
+    print(f"[LOGO] Sly mask ({logo_p.name}): pos ({lpx},{lpy}), size ({actual_logo_w}x{actual_logo_h})")
+
+    atlas_img.save(OUT_PNG)
+    print(f"Atlas preview salvo em {OUT_PNG}")
+
+    # Quantização para 256 cores (GS_PSM_8)
+    arr = np.array(atlas_img, dtype=np.float32)
+    h, w, _ = arr.shape
+    pixels = arr.reshape(-1, 4)
+
+    # Separa pixels transparentes (alpha <= 10)
+    is_transparent = pixels[:, 3] <= 10
+    is_visible = ~is_transparent
+    vis_pixels = pixels[is_visible]
+
+    # Pesos dos canais para clustering (R, G, B, A)
+    weights = np.array([1.0, 1.0, 1.0, 1.25], dtype=np.float32)
+    weighted_vis = vis_pixels * weights
+
+    # Agrupa em 255 cores
+    centroids, _ = kmeans2(weighted_vis, 255, minit="points", iter=35)
+    centroids = centroids / weights
+    centroids = np.clip(np.round(centroids), 0, 255).astype(np.uint8)
+
+    # Tabela de cores (256 entradas RGBA)
+    # Entrada 0: transparente (0, 0, 0, 0)
+    clut_rgba = np.zeros((256, 4), dtype=np.uint8)
+    clut_rgba[1:] = centroids
+
+    # Mapeia pixels visíveis aos centróides
+    mapped_vis, _ = vq(weighted_vis, centroids * weights)
+    indices = np.zeros(len(pixels), dtype=np.uint8)
+    indices[is_visible] = (mapped_vis + 1).astype(np.uint8)
+
+    # Formata a CLUT para o formato PS2 GS GS_PSM_32:
+    # (A_ps2 << 24) | (B << 16) | (G << 8) | R
+    clut_u32 = []
+    for i in range(256):
+        r = int(clut_rgba[i, 0])
+        g = int(clut_rgba[i, 1])
+        b = int(clut_rgba[i, 2])
+        a_png = int(clut_rgba[i, 3])
+        if i == 0 or a_png <= 10:
+            val = 0
+        else:
+            a_ps2 = int(round(a_png * 128.0 / 255.0))
+            if a_ps2 > 128:
+                a_ps2 = 128
+            if a_ps2 < 1:
+                a_ps2 = 1
+            val = (a_ps2 << 24) | (b << 16) | (g << 8) | r
+        clut_u32.append(val)
+
+    # Geração dos arquivos C/H
+    header_str = f"""/* Generated by scripts/generate_sly_hub_icons.py. Do not edit directly. */
+#ifndef PS2L_SLY_HUB_ICONS_DATA_H
+#define PS2L_SLY_HUB_ICONS_DATA_H
+
+#define SLY_HUB_ICONS_ATLAS_W {ATLAS_W}
+#define SLY_HUB_ICONS_ATLAS_H {ATLAS_H}
+#define SLY_HUB_ICON_SZ {CELL_SZ}
+
+#define SLY_LOGO_U {lpx}
+#define SLY_LOGO_V {lpy}
+#define SLY_LOGO_W {actual_logo_w}
+#define SLY_LOGO_H {actual_logo_h}
+
+extern const unsigned char sly_hub_icons_atlas[{ATLAS_W * ATLAS_H}] __attribute__((aligned(64)));
+extern const unsigned sly_hub_icons_clut[256] __attribute__((aligned(64)));
+extern const unsigned short sly_hub_icons_rect[6][4];
+
+#endif /* PS2L_SLY_HUB_ICONS_DATA_H */
+"""
+    OUT_H.write_text(header_str, encoding="utf-8")
+
+    c_lines = [
+        '/* Generated by scripts/generate_sly_hub_icons.py. Do not edit directly. */',
+        '#include "sly_hub_icons_data.h"',
+        '',
+        'const unsigned sly_hub_icons_clut[256] __attribute__((aligned(64))) = {'
+    ]
+    for i in range(0, 256, 8):
+        chunk = clut_u32[i:i+8]
+        line = "    " + ", ".join(f"0x{v:08X}" for v in chunk) + ","
+        c_lines.append(line)
+    c_lines.append("};")
+    c_lines.append("")
+
+    c_lines.append(f"const unsigned char sly_hub_icons_atlas[{ATLAS_W * ATLAS_H}] __attribute__((aligned(64))) = {{")
+    flat_indices = indices.tolist()
+    for i in range(0, len(flat_indices), 32):
+        chunk = flat_indices[i:i+32]
+        line = "    " + ",".join(str(v) for v in chunk) + ","
+        c_lines.append(line)
+    c_lines.append("};")
+    c_lines.append("")
+
+    c_lines.append("const unsigned short sly_hub_icons_rect[6][4] = {")
+    for idx, (names, _, name) in enumerate(ICONS):
+        rx, ry, rw, rh = rects[idx]
+        c_lines.append(f"    {{{rx}, {ry}, {rw}, {rh}}}, /* {idx}: {name} */")
+    c_lines.append("};")
+    c_lines.append("")
+
+    OUT_C.write_text("\n".join(c_lines), encoding="utf-8")
+    print(f"Arquivos C/H gerados: {OUT_H} e {OUT_C} ({len(flat_indices)} bytes)")
+
+    # Gera também o arquivo binário direto hub_icons.bin (32KB textura + 1KB clut)
+    bin_data = indices.tobytes() + b"".join(struct.pack("<I", v) for v in clut_u32)
+    for bp in [
+        Path("scripts/hub_icons.bin"),
+        Path("debug/THEMES/slycooper/hub_icons.bin"),
+        Path("Release/1.0.18/THEMES/slycooper/hub_icons.bin"),
+        Path("slycooper/hub_icons.bin"),
+        Path("icons/sly theme/hub_icons.bin"),
+        Path("icons/sly theme2/hub_icons.bin")
+    ]:
+        bp.parent.mkdir(parents=True, exist_ok=True)
+        bp.write_bytes(bin_data)
+        print(f"Binário gravado em: {bp} ({len(bin_data)} bytes)")
+
+if __name__ == "__main__":
+    main()

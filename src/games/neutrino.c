@@ -1,9 +1,12 @@
 #include "games/neutrino.h"
+#include "games/gsm.h"
+#include "games/save_icon.h"
 #include "loader.h"
 #include "util/log.h"
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "input/pad.h"
+#include "input/usb_pad_mgr.h"
 #include "sound/sound.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
@@ -64,8 +67,10 @@ static const char *s_neutrino_search_paths[] = {
     "host:SYS-LOAD/neutrino/NEUTRINO.ELF",
     "host:SYS-LOAD/neutrino.elf",
     "host:SYS-LOAD/NEUTRINO.ELF",
-    "host:compilado/SYS-LOAD/neutrino/neutrino.elf",
-    "host:compilado/SYS-LOAD/neutrino.elf",
+#ifdef DEBUG_BUILD
+    "host:debug/SYS-LOAD/neutrino/neutrino.elf",
+    "host:debug/SYS-LOAD/neutrino.elf",
+#endif
 
     "SYS-LOAD/neutrino/neutrino.elf",
     "SYS-LOAD/neutrino/NEUTRINO.ELF",
@@ -158,6 +163,50 @@ int neutrino_find_elf(char *out_path, int max_len)
     return -1;
 }
 
+int neutrino_supports_gsm(void)
+{
+    static int s_cached = -1;
+    if (s_cached >= 0) return s_cached;
+
+    char elf_path[256];
+    if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
+        return 0;
+    }
+
+    FILE *f = fopen(elf_path, "rb");
+    if (!f) {
+        s_cached = 0;
+        return 0;
+    }
+
+    /* Procura a assinatura "-gsm=" no binario ELF do neutrino */
+    const char *needle = "-gsm=";
+    size_t nlen = 5;
+    size_t match = 0;
+    unsigned char buf[1024];
+    size_t rd;
+    int found = 0;
+
+    while ((rd = fread(buf, 1, sizeof(buf), f)) > 0) {
+        for (size_t i = 0; i < rd; i++) {
+            if (buf[i] == (unsigned char)needle[match]) {
+                match++;
+                if (match == nlen) {
+                    found = 1;
+                    break;
+                }
+            } else {
+                match = (buf[i] == (unsigned char)needle[0]) ? 1 : 0;
+            }
+        }
+        if (found) break;
+    }
+    fclose(f);
+    s_cached = found ? 1 : 0;
+    log_info("Neutrino: suporte a -gsm= %s em '%s'", s_cached ? "CONFIRMADO" : "AUSENTE", elf_path);
+    return s_cached;
+}
+
 static const char *s_opl_search_paths[] = {
     /* Prioridade 1: Estrutura oficial SYS-LOAD (pasta SYS-LOAD/opl/) */
     "mass:/SYS-LOAD/opl/OPNPS2LD.ELF",
@@ -176,8 +225,8 @@ static const char *s_opl_search_paths[] = {
     "pfs1:SYS-LOAD/opl/opnps2ld.elf",
     "host:SYS-LOAD/opl/OPNPS2LD.ELF",
     "host:SYS-LOAD/opl/opnps2ld.elf",
-    "host:compilado/SYS-LOAD/opl/OPNPS2LD.ELF",
-    "host:compilado/SYS-LOAD/opl/opnps2ld.elf",
+    "host:debug/SYS-LOAD/opl/OPNPS2LD.ELF",
+    "host:debug/SYS-LOAD/opl/opnps2ld.elf",
     "SYS-LOAD/opl/OPNPS2LD.ELF",
     "SYS-LOAD/opl/opnps2ld.elf",
     "./SYS-LOAD/opl/OPNPS2LD.ELF",
@@ -192,9 +241,7 @@ static const char *s_opl_search_paths[] = {
     "mass0:/OPNPS2LD.ELF",
     "mc0:/APPS/OPNPS2LD.ELF",
     "mc0:/APPS/opnps2ld.elf",
-    "mc0:/BOOT/BOOT.ELF",
     "mc1:/APPS/OPNPS2LD.ELF",
-    "mc1:/BOOT/BOOT.ELF",
     "hdd0:+OPL/APPS/OPNPS2LD.ELF",
     "hdd0:+OPL/OPNPS2LD.ELF",
     "pfs1:APPS/OPNPS2LD.ELF",
@@ -256,12 +303,13 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     if (!game)
         return -1;
 
+    save_icon_set_paused(1);
+
     if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
         log_error("Impossivel iniciar: neutrino.elf nao encontrado!");
         return -1;
     }
 
-    /* Garante que o atalho leve mc0:/BOOT/BOOT.ELF (~280KB) esteja instalado no Memory Card */
     if (!boot_installer_is_installed(0)) {
         log_info("Neutrino: BOOT.ELF nao detectado no mc0:. Gravando atalho no Memory Card...");
         boot_installer_install(0, 1, 1, NULL, 0);
@@ -349,23 +397,16 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         argc++;
     }
 
-    /* Deriva argumentos de GC e GSM */
-    char eff_gsm[32] = {0};
+    /* Deriva argumentos de GC */
     char eff_gc[16] = {0};
     if (cfg) {
-        game_config_build_args(cfg, eff_gsm, sizeof(eff_gsm), eff_gc, sizeof(eff_gc));
+        char dummy_gsm[32];
+        game_config_build_args(cfg, dummy_gsm, sizeof(dummy_gsm), eff_gc, sizeof(eff_gc));
     }
 
     /* -gc=<modos de compatibilidade> */
     if (eff_gc[0] != '\0') {
         snprintf(args_storage[argc], MAX_ARG_LEN, "-gc=%s", eff_gc);
-        argv[argc] = args_storage[argc];
-        argc++;
-    }
-
-    /* -gsm=<modo de video> */
-    if (eff_gsm[0] != '\0') {
-        snprintf(args_storage[argc], MAX_ARG_LEN, "-gsm=%s", eff_gsm);
         argv[argc] = args_storage[argc];
         argc++;
     }
@@ -404,21 +445,49 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     argv[argc] = args_storage[argc];
     argc++;
 
-    argv[argc] = NULL;
-
-    /* Verifica o limite de ~255 caracteres do nhddl para a linha de argumentos */
+    /* Calcula tamanho atual antes de decidir adicionar -gsm= */
     for (i = 1; i < argc; i++) {
-        total_len += strlen(argv[i]) + 1;
+        total_len += (int)strlen(argv[i]) + 1;
     }
 
+    /* -gsm=<v>[:<c>] somente para jogos PS2, se suportado pelo neutrino.elf e dentro do limite de 255 chars */
+    if (game->platform == PLATFORM_PS2 && neutrino_supports_gsm()) {
+        const char *gkey = (game->game_id[0]) ? game->game_id : game->filename;
+        GsmGameSetting game_gsm;
+        gsm_game_load(gkey, &game_gsm);
+
+        GsmSetting eff_gsm_set;
+        gsm_resolve(sys_cfg ? &sys_cfg->gsm_global : NULL, &game_gsm, &eff_gsm_set);
+
+        char gsm_arg[24] = {0};
+        if (gsm_format_arg(&eff_gsm_set, gsm_arg, sizeof(gsm_arg))) {
+            int gsm_len = (int)strlen(gsm_arg) + 1;
+            if (total_len + gsm_len <= MAX_TOTAL_ARGS_LEN && argc < MAX_ARGS) {
+                snprintf(args_storage[argc], MAX_ARG_LEN, "%s", gsm_arg);
+                argv[argc] = args_storage[argc];
+                argc++;
+                total_len += gsm_len;
+            } else {
+                log_warn("Neutrino: linha de comando excederia %d chars (%d + %d). Lancando SEM %s!",
+                         MAX_TOTAL_ARGS_LEN, total_len, gsm_len, gsm_arg);
+            }
+        }
+    }
+
+    argv[argc] = NULL;
+
     if (total_len > MAX_TOTAL_ARGS_LEN) {
-        log_warn("Argumentos do Neutrino excedem %d caracteres (%d). Truncando!",
+        log_warn("Argumentos do Neutrino excedem %d caracteres (%d).",
                  MAX_TOTAL_ARGS_LEN, total_len);
     }
 
     log_info("Iniciando Neutrino com %d argumentos:", argc);
     for (i = 0; i < argc; i++) {
         log_info("  argv[%d] = %s", i, argv[i]);
+    }
+
+    if (usb_pad_mgr_get_profile_count() > 0) {
+        log_info("PADEMU: Aviso - Neutrino nao suporta PADEMU diretamente. Para jogar com controle USB, selecione o runner OPL nas opcoes do jogo.");
     }
 
     /* Feedback visual de boot antes de desligar os subsistemas */
@@ -477,6 +546,8 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
 
     if (!game)
         return -1;
+
+    save_icon_set_paused(1);
 
     if (opl_find_elf(elf_path, sizeof(elf_path)) != 0) {
         log_error("Impossivel iniciar: OPNPS2LD.ELF (OPL) nao encontrado!");
@@ -549,6 +620,24 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         }
     }
 
+    /* PADEMU: se houver perfis USB .pad, prepara bloco e ativa PADEMU no OPL */
+    int pademu_en = 0;
+    if (usb_pad_mgr_get_profile_count() > 0) {
+        unsigned char pad_block[180];
+        if (usb_pad_mgr_get_block(game->game_id, pad_block) == 0) {
+            pademu_en = 1;
+            log_info("PADEMU: Perfis USB ativos e bloco de 180 bytes gerado para %s", game->game_id);
+
+            /* Garante pastas PADS e PADS/GAMES no dispositivo de boot do jogo */
+            char pads_dir[64];
+            snprintf(pads_dir, sizeof(pads_dir), "%s/PADS", dev_prefix);
+            mkdir(pads_dir, 0777);
+            char pads_games_dir[80];
+            snprintf(pads_games_dir, sizeof(pads_games_dir), "%s/PADS/GAMES", dev_prefix);
+            mkdir(pads_games_dir, 0777);
+        }
+    }
+
     /* Reescreve CFG/<ID>.cfg preservando chaves não gerenciadas */
     FILE *out_cfg = fopen(cfg_path, "w");
     if (out_cfg) {
@@ -558,7 +647,10 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
                 while (*line == ' ' || *line == '\t') line++;
                 if (strncasecmp(line, "$EnableCheat", 12) != 0 &&
                     strncasecmp(line, "$CheatMode", 10) != 0 &&
-                    strncasecmp(line, "$VMC_0", 6) != 0) {
+                    strncasecmp(line, "$VMC_0", 6) != 0 &&
+                    strncasecmp(line, "$EnablePadEmu", 13) != 0 &&
+                    strncasecmp(line, "$PADEMUSource", 13) != 0 &&
+                    strncasecmp(line, "$PadEmuSettings", 15) != 0) {
                     fputs(line, out_cfg);
                     fputc('\n', out_cfg);
                 }
@@ -573,8 +665,14 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         if (use_vmc && vmc_name[0]) {
             fprintf(out_cfg, "$VMC_0=%s\n", vmc_name);
         }
+        if (pademu_en) {
+            fprintf(out_cfg, "$EnablePadEmu=1\n");
+            fprintf(out_cfg, "$PADEMUSource=1\n");
+            fprintf(out_cfg, "$PadEmuSettings=1\n");
+            log_info("OPL: PADEMU ativado na configuracao do jogo ($EnablePadEmu=1, $PADEMUSource=1)");
+        }
         fclose(out_cfg);
-        log_info("OPL: Config gravada em %s (Cheats=%d, VMC=%s)", cfg_path, cheat_en, vmc_name);
+        log_info("OPL: Config gravada em %s (Cheats=%d, VMC=%s, PADEMU=%d)", cfg_path, cheat_en, vmc_name, pademu_en);
     } else {
         if (old_cfg_data) free(old_cfg_data);
     }

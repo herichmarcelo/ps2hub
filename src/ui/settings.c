@@ -10,6 +10,7 @@
  */
 
 #include "ui/screens.h"
+#include "ui/credits_icons_data.h"
 #include "app.h"
 #include "gfx/gfx.h"
 #include "gfx/ui_data.h"
@@ -22,8 +23,11 @@
 #include "util/log.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
+#include "games/opl_smb.h"
 #include "fs/hdd_manager.h"
 #include "fs/boot_installer.h"
+#include "games/gsm.h"
+#include "games/neutrino.h"
 
 #include <libpad.h>
 #include <stdio.h>
@@ -71,6 +75,19 @@ static const CreditEntry s_credits[6] = {
     { "xlenore", "[Cheats DB & Widescreen]", "https://github.com/xlenore",
       "Base de dados unificada de Cheats (.cht) e patches widescreen." }
 };
+
+static gfx_tex s_credits_tex;
+static int s_credits_tex_tried = 0;
+
+static void ensure_credits_tex(void)
+{
+    if (!s_credits_tex_tried) {
+        s_credits_tex_tried = 1;
+        gfx_tex_upload(&s_credits_tex, credits_icons_atlas,
+                       CREDITS_ATLAS_W, CREDITS_ATLAS_H,
+                       GS_PSM_8, credits_icons_clut);
+    }
+}
 
 /* Itens da Aba 0: Geral & Idioma */
 static ConfigItem s_tab0_items[] = {
@@ -301,6 +318,18 @@ static ConfigItem s_tab3_items[] = {
         "Reexecuta o assistente inicial de configuracao de idioma, video e boot do console.",
         0, 1,
         { "Pressione X para Iniciar" }
+    },
+    {
+        "GSM (Saida de Video)",
+        "Forca o modo de saida de video nos jogos PS2 via Neutrino (-gsm). Padrao: Desligado.",
+        0, 6,
+        { "Desligado", "480p/576p (fp2)", "240p/288p (fp1)", "1080i x1", "1080i x2", "1080i x3" }
+    },
+    {
+        "GSM Compatibilidade",
+        "Ajuste de field flipping do GSM (1/2/3). Use apenas se a imagem tremer ou cortar.",
+        0, 4,
+        { "Nenhuma", "1 (GSM/OPL)", "2", "3" }
     }
 };
 #define TAB3_COUNT ((int)(sizeof(s_tab3_items) / sizeof(s_tab3_items[0])))
@@ -572,6 +601,7 @@ static void osk_confirm(void)
     ini_save(cfg);
     if (s_osk_target == TARGET_SMB_HOST || s_osk_target == TARGET_SMB_USER ||
         s_osk_target == TARGET_SMB_PASS || s_osk_target == TARGET_SMB_SHARE) {
+        opl_smb_sync_network_cfg(NULL);
         smb_manager_disconnect();
         smb_manager_connect();
     }
@@ -626,12 +656,21 @@ static int hint_btn_at(int x, int y, int key_icon, const char *key_text, const c
             rx[i]     = cx + s_circ_dx[i];
             ry_arr[i] = cy + s_circ_dy[i];
         }
-        gfx_stroke(rx, ry_arr, 34, 1.2f, LABEL);
-        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, ACID);
+        unsigned icon_col = ACID;
+        unsigned ring_col = LABEL;
+        if (theme_is_sly_cooper()) {
+            ring_col = 0x00A2FF;
+            if (key_icon == UI_CROSS_14) icon_col = 0x38BDF8;      /* Blue Cross */
+            else if (key_icon == UI_CIRCLE_14) icon_col = 0xF87171; /* Red Circle */
+            else if (key_icon == UI_TRIANGLE_14) icon_col = 0x4ADE80; /* Green Triangle */
+            else if (key_icon == UI_SQUARE_14) icon_col = 0xC084FC;   /* Purple Square */
+        }
+        gfx_stroke(rx, ry_arr, 34, 1.2f, ring_col);
+        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, icon_col);
         x -= 26;
     } else {
         int kw = gfx_text_width(&gfx_font_mono, key_text) + 16;
-        frame1(x - kw, y + 1, kw, 24, LABEL);
+        frame1(x - kw, y + 1, kw, 24, theme_is_sly_cooper() ? 0x00A2FF : LABEL);
         gfx_text(&gfx_font_mono, x - kw + 8, y + 5, key_text, ACID);
         x -= kw;
     }
@@ -804,6 +843,41 @@ void settings_init(void)
         s_tab3_items[2].val_idx = cfg->quick_boot ? 1 : 0;
         s_tab3_items[3].val_idx = cfg->vmc_mode % 3;
         s_tab3_items[4].val_idx = cfg->hdd_mode % 3;
+
+        /* GSM Global */
+        s_tab3_items[7].label = i18n("gsm.title");
+        s_tab3_items[8].label = i18n("gsm.compat_title");
+        if (!neutrino_supports_gsm()) {
+            s_tab3_items[7].val_count = 1;
+            s_tab3_items[7].val_idx   = 0;
+            snprintf(s_tab3_items[7].options[0], 48, "%s", i18n("gsm.unavailable"));
+            s_tab3_items[8].val_count = 1;
+            s_tab3_items[8].val_idx   = 0;
+            snprintf(s_tab3_items[8].options[0], 48, "%s", i18n("gsm.unavailable"));
+        } else {
+            s_tab3_items[7].val_count = 6;
+            /* Mapeamento UI: 0=OFF, 1=FP2, 2=FP1, 3=1080X1, 4=1080X2, 5=1080X3 */
+            int ui_vid = 0;
+            if (cfg->gsm_global.video == GSM_VIDEO_FP2) ui_vid = 1;
+            else if (cfg->gsm_global.video == GSM_VIDEO_FP1) ui_vid = 2;
+            else if (cfg->gsm_global.video == GSM_VIDEO_1080IX1) ui_vid = 3;
+            else if (cfg->gsm_global.video == GSM_VIDEO_1080IX2) ui_vid = 4;
+            else if (cfg->gsm_global.video == GSM_VIDEO_1080IX3) ui_vid = 5;
+            s_tab3_items[7].val_idx = ui_vid;
+            snprintf(s_tab3_items[7].options[0], 48, "%s", i18n("gsm.off"));
+            snprintf(s_tab3_items[7].options[1], 48, "%s", i18n("gsm.fp2"));
+            snprintf(s_tab3_items[7].options[2], 48, "%s", i18n("gsm.fp1"));
+            snprintf(s_tab3_items[7].options[3], 48, "%s", i18n("gsm.1080x1"));
+            snprintf(s_tab3_items[7].options[4], 48, "%s", i18n("gsm.1080x2"));
+            snprintf(s_tab3_items[7].options[5], 48, "%s", i18n("gsm.1080x3"));
+
+            s_tab3_items[8].val_count = 4;
+            s_tab3_items[8].val_idx = (cfg->gsm_global.compat >= 0 && cfg->gsm_global.compat <= 3) ? cfg->gsm_global.compat : 0;
+            snprintf(s_tab3_items[8].options[0], 48, "%s", i18n("gsm.compat_none"));
+            snprintf(s_tab3_items[8].options[1], 48, "%s", i18n("gsm.compat_1"));
+            snprintf(s_tab3_items[8].options[2], 48, "%s", i18n("gsm.compat_2"));
+            snprintf(s_tab3_items[8].options[3], 48, "%s", i18n("gsm.compat_3"));
+        }
 
         i18n_set((LangId)cfg->lang);
     }
@@ -1061,6 +1135,9 @@ void settings_update(float dt)
                 ini_save(cfg);
                 if (s_ip_edit_target <= 6) {
                     net_manager_reconfigure(cfg->net_mode == 0, cfg->ip_addr, cfg->netmask, cfg->gateway, cfg->dns);
+                }
+                if (s_ip_edit_target <= 6 || s_ip_edit_target == 8) {
+                    opl_smb_sync_network_cfg(NULL);
                 }
             }
 
@@ -1332,6 +1409,17 @@ void settings_update(float dt)
             cfg->hdd_mode         = s_tab3_items[4].val_idx;
             cfg->hdd_enabled      = (cfg->hdd_mode != HDD_MODE_OFF) ? 1 : 0;
 
+            if (neutrino_supports_gsm()) {
+                static const GsmVideoMode s_ui_to_gsm[6] = {
+                    GSM_VIDEO_OFF, GSM_VIDEO_FP2, GSM_VIDEO_FP1,
+                    GSM_VIDEO_1080IX1, GSM_VIDEO_1080IX2, GSM_VIDEO_1080IX3
+                };
+                int uv = s_tab3_items[7].val_idx;
+                if (uv < 0 || uv >= 6) uv = 0;
+                cfg->gsm_global.video  = s_ui_to_gsm[uv];
+                cfg->gsm_global.compat = s_tab3_items[8].val_idx % 4;
+            }
+
             const ThemeDef *cur_th = theme_get_current();
             if (cur_th) {
                 strncpy(cfg->theme, cur_th->key, sizeof(cfg->theme) - 1);
@@ -1343,6 +1431,7 @@ void settings_update(float dt)
             /* Se alterou configurações na aba de rede, aplica imediatamente na pilha ps2ip */
             if (s_active_tab == 1) {
                 net_manager_reconfigure(cfg->net_mode == 0, cfg->ip_addr, cfg->netmask, cfg->gateway, cfg->dns);
+                opl_smb_sync_network_cfg(NULL);
             }
 
             snprintf(s_save_toast, sizeof(s_save_toast), "Configuracao salva no INI");
@@ -1364,12 +1453,23 @@ void settings_draw(void)
 
     /* 2. Header NULD */
     gfx_alpha(0x80);
-    gfx_text(&gfx_font_title, 140, 34, "Configuracoes do Sistema", TEXT);
+#ifndef APP_VERSION
+#define APP_VERSION "1.0.0"
+#endif
+    char title_buf[64];
+    snprintf(title_buf, sizeof(title_buf), "Configuracoes do Sistema  v%s", APP_VERSION);
+    gfx_text(&gfx_font_title, 140, 34, title_buf, TEXT);
 
     /* Abas de categorias navegáveis com L1 / R1 */
+    int is_curved = theme_is_curved();
     int tab_x = 140;
     int l1_w = gfx_text_width(&gfx_font_mono, "L1") + 12;
-    frame1(tab_x, 86, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
+    if (is_curved) {
+        gfx_rrect(tab_x, 86, l1_w, 26, 6, (s_active_tab > 0) ? LABEL : EDGE, (s_active_tab > 0) ? LABEL : EDGE);
+        gfx_rrect(tab_x + 1, 87, l1_w - 2, 24, 5, PANEL, PANEL);
+    } else {
+        frame1(tab_x, 86, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
+    }
     gfx_text(&gfx_font_mono, tab_x + 6, 91, "L1", (s_active_tab > 0) ? ACID : DIM);
     tab_x += l1_w + 8;
 
@@ -1379,18 +1479,36 @@ void settings_draw(void)
         int is_act_tab = (t == s_active_tab);
 
         if (is_act_tab) {
-            gfx_rect(tab_x, 86, tw, 26, ACID);
+            if (is_curved) {
+                theme_halo(tab_x, 86, tw, 26, ACID, 13);
+                gfx_rrect(tab_x, 86, tw, 26, 13, ACID, ACID);
+            } else {
+                gfx_rect(tab_x, 86, tw, 26, ACID);
+            }
             gfx_text(&gfx_font_ui, tab_x + 10, 90, tname, theme_accent_contrast_text());
         } else {
-            gfx_rect(tab_x, 86, tw, 26, PANEL);
-            frame1(tab_x, 86, tw, 26, EDGE);
+            if (is_curved) {
+                gfx_alpha(0x50);
+                gfx_rrect(tab_x, 86, tw, 26, 13, PANEL, PANEL);
+                gfx_alpha(0x80);
+                gfx_rrect(tab_x, 86, tw, 26, 13, EDGE, EDGE);
+                gfx_rrect(tab_x + 1, 87, tw - 2, 24, 12, PANEL, PANEL);
+            } else {
+                gfx_rect(tab_x, 86, tw, 26, PANEL);
+                frame1(tab_x, 86, tw, 26, EDGE);
+            }
             gfx_text(&gfx_font_ui, tab_x + 10, 90, tname, TEXT2);
         }
         tab_x += tw + 8;
     }
 
     int r1_w = gfx_text_width(&gfx_font_mono, "R1") + 12;
-    frame1(tab_x, 86, r1_w, 26, (s_active_tab < TAB_COUNT - 1) ? LABEL : EDGE);
+    if (is_curved) {
+        gfx_rrect(tab_x, 86, r1_w, 26, 6, (s_active_tab < TAB_COUNT - 1) ? LABEL : EDGE, (s_active_tab < TAB_COUNT - 1) ? LABEL : EDGE);
+        gfx_rrect(tab_x + 1, 87, r1_w - 2, 24, 5, PANEL, PANEL);
+    } else {
+        frame1(tab_x, 86, r1_w, 26, (s_active_tab < TAB_COUNT - 1) ? LABEL : EDGE);
+    }
     gfx_text(&gfx_font_mono, tab_x + 6, 91, "R1", (s_active_tab < TAB_COUNT - 1) ? ACID : DIM);
 
     /* Linha divisora horizontal padrão NULD */
@@ -1404,64 +1522,123 @@ void settings_draw(void)
 
     if (s_active_tab == 4) {
         /* ABA 4: CREDITOS E AGRADECIMENTOS */
+        ensure_credits_tex();
+
         int box_w = GFX_W - 128;
         int box_h = 480;
-        gfx_rect(list_x, list_y, box_w, box_h, PANEL);
-        frame1(list_x, list_y, box_w, box_h, EDGE);
+        int top_h = 40;
 
-        /* Barra de topo */
-        int top_h = 38;
-        gfx_rect(list_x, list_y, box_w, top_h, BG);
-        gfx_rect(list_x, list_y + top_h, box_w, 1, EDGE);
+        if (is_curved) {
+            gfx_alpha(0x68);
+            gfx_rrect(list_x, list_y, box_w, box_h, 14, PANEL, BG);
+            gfx_alpha(0x80);
+            gfx_rrect(list_x, list_y, box_w, box_h, 14, EDGE, EDGE);
+            gfx_rrect(list_x + 1, list_y + 1, box_w - 2, box_h - 2, 13, PANEL, BG);
+            gfx_rrect(list_x + 1, list_y + 1, box_w - 2, top_h, 13, ROW, PANEL);
+            gfx_rect(list_x, list_y + top_h, box_w, 1, EDGE);
+        } else {
+            gfx_rect(list_x, list_y, box_w, box_h, PANEL);
+            frame1(list_x, list_y, box_w, box_h, EDGE);
+            gfx_rect(list_x, list_y, box_w, top_h, BG);
+            gfx_rect(list_x, list_y + top_h, box_w, 1, EDGE);
+        }
 
-        gfx_icon(UI_TROPHY_18, list_x + 20, list_y + 10, ACID);
-        gfx_text(&gfx_font_ui, list_x + 48, list_y + 9, "Creditos & Reconhecimento da Comunidade PS2", TEXT);
+        gfx_icon(UI_TROPHY_18, list_x + 20, list_y + 11, 0xFFD54F);
+        gfx_text(&gfx_font_ui, list_x + 48, list_y + 10, "Creditos & Reconhecimento da Comunidade PS2", TEXT);
+
+        char ver_badge[48];
+        snprintf(ver_badge, sizeof(ver_badge), "PS2 HUB v%s", APP_VERSION);
+        int vbw = gfx_text_width(&gfx_font_ui, ver_badge);
+        int vbx = list_x + box_w - vbw - 26;
+        if (is_curved) {
+            gfx_rrect(vbx - 10, list_y + 7, vbw + 20, 26, 13, BG, BG);
+        }
+        gfx_text(&gfx_font_ui, vbx, list_y + 10, ver_badge, 0xFFD54F);
 
         /* Subtitulo */
-        gfx_text(&gfx_font_ui, list_x + 24, list_y + 48, "O PS2 HUB e desenvolvido gracas aos projetos e pesquisas extraordinarias destes desenvolvedores:", TEXT2);
+        gfx_icon(UI_SPARKLE_12, list_x + 22, list_y + 52, ACID);
+        gfx_text(&gfx_font_ui, list_x + 40, list_y + 49, "O PS2 HUB e desenvolvido gracas aos projetos e pesquisas extraordinarias destes desenvolvedores:", TEXT2);
 
         /* 6 Cards em Grade (2 Colunas x 3 Linhas) usando s_credits estatico */
-        int card_gap_x = 24;
+        int card_gap_x = 16;
         int card_gap_y = 10;
-        int card_w = (box_w - 48 - card_gap_x) / 2;
+        int card_w = (box_w - 40 - card_gap_x) / 2;
         int card_h = 78;
-        int grid_start_y = list_y + 74;
+        int grid_start_y = list_y + 75;
 
         for (int i = 0; i < 6; i++) {
             int col = i % 2;
             int row = i / 2;
-            int cx = list_x + 24 + col * (card_w + card_gap_x);
+            int cx = list_x + 20 + col * (card_w + card_gap_x);
             int row_y = grid_start_y + row * (card_h + card_gap_y);
 
-            /* Fundo e moldura do card */
-            gfx_rect(cx, row_y, card_w, card_h, 0x080B10);
-            frame1(cx, row_y, card_w, card_h, EDGE);
-            gfx_rect(cx, row_y, 3, card_h, ACID);
+            /* Fundo e moldura do card com degradê moderno */
+            if (is_curved) {
+                gfx_rrect(cx, row_y, card_w, card_h, 10, EDGE, EDGE);
+                gfx_rrect(cx + 1, row_y + 1, card_w - 2, card_h - 2, 9, ROW, PANEL);
+                gfx_rrect(cx, row_y, 4, card_h, 2, ACID, ACID);
+            } else {
+                gfx_rect(cx, row_y, card_w, card_h, PANEL);
+                frame1(cx, row_y, card_w, card_h, EDGE);
+                gfx_rect(cx, row_y, 3, card_h, ACID);
+            }
+
+            /* Emblema / Avatar 48x48 à esquerda */
+            int badge_x = cx + 14;
+            int badge_y = row_y + (card_h - 48) / 2;
+            if (is_curved) {
+                gfx_rrect(badge_x, badge_y, 48, 48, 10, BG, PANEL);
+            } else {
+                gfx_rect(badge_x, badge_y, 48, 48, BG);
+                frame1(badge_x, badge_y, 48, 48, EDGE);
+            }
+            if (s_credits_tex.tex0) {
+                gfx_sprite(&s_credits_tex, badge_x + 3, badge_y + 3,
+                           CREDITS_ICON_SIZE, CREDITS_ICON_SIZE,
+                           i * CREDITS_ICON_SIZE, 0,
+                           CREDITS_ICON_SIZE, CREDITS_ICON_SIZE, 0xFFFFFF);
+            } else {
+                gfx_icon(UI_CHIP_18, badge_x + 15, badge_y + 15, ACID);
+            }
+
+            int tx = cx + 74;
+            gfx_scissor(tx, row_y, cx + card_w - 10, row_y + card_h);
 
             /* Linha 1: Nome + Funcao/Badge */
-            gfx_text(&gfx_font_ui, cx + 16, row_y + 6, s_credits[i].name, TEXT);
+            gfx_text(&gfx_font_ui, tx, row_y + 7, s_credits[i].name, TEXT);
             int nw = gfx_text_width(&gfx_font_ui, s_credits[i].name);
-            gfx_text(&gfx_font_mono, cx + 16 + nw + 10, row_y + 8, s_credits[i].role, ACID);
+            gfx_text(&gfx_font_mono, tx + nw + 10, row_y + 9, s_credits[i].role, 0xFFD54F);
 
             /* Linha 2: URL com icone de rede */
-            gfx_icon(UI_NET_18, cx + 16, row_y + 30, 0x26C6DA);
-            gfx_text(&gfx_font_mono, cx + 38, row_y + 30, s_credits[i].url, 0x26C6DA);
+            gfx_icon(UI_NET_18, tx, row_y + 30, 0x26C6DA);
+            gfx_text(&gfx_font_mono, tx + 22, row_y + 31, s_credits[i].url, 0x26C6DA);
 
             /* Linha 3: Descricao */
-            gfx_text(&gfx_font_ui, cx + 16, row_y + 52, s_credits[i].desc, TEXT2);
+            gfx_text(&gfx_font_ui, tx, row_y + 52, s_credits[i].desc, TEXT2);
+
+            gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
         }
 
         /* Banner de Tributo no Rodape da Caixa */
         int bot_y = list_y + 346;
         int bot_h = 118;
-        gfx_rect(list_x + 24, bot_y, box_w - 48, bot_h, 0x0A101C);
-        frame1(list_x + 24, bot_y, box_w - 48, bot_h, 0x1A283E);
-        gfx_rect(list_x + 24, bot_y, 4, bot_h, 0xFFD54F);
+        if (is_curved) {
+            gfx_rrect(list_x + 20, bot_y, box_w - 40, bot_h, 10, EDGE, EDGE);
+            gfx_rrect(list_x + 21, bot_y + 1, box_w - 42, bot_h - 2, 9, ROW, BG);
+            gfx_alpha(0x38);
+            gfx_glow(list_x + 16, bot_y + 10, 96, 96, 0xFFD54F, ACID);
+            gfx_alpha(0x80);
+            gfx_rrect(list_x + 20, bot_y, 4, bot_h, 2, 0xFFD54F, 0xFFD54F);
+        } else {
+            gfx_rect(list_x + 20, bot_y, box_w - 40, bot_h, BG);
+            frame1(list_x + 20, bot_y, box_w - 40, bot_h, EDGE);
+            gfx_rect(list_x + 20, bot_y, 4, bot_h, 0xFFD54F);
+        }
 
-        gfx_icon(UI_SPARKLE_24, list_x + 40, bot_y + 22, 0xFFD54F);
-        gfx_text(&gfx_font_ui, list_x + 72, bot_y + 18, "Reconhecimento a toda a comunidade homebrew e modding do PlayStation 2", 0xFFD54F);
-        gfx_text(&gfx_font_ui, list_x + 72, bot_y + 46, "Obrigado a cada desenvolvedor, pesquisador e entusiasta que mantem este console lendario ativo!", TEXT);
-        gfx_text(&gfx_font_mono, list_x + 72, bot_y + 74, "PS2 HUB - Open-source project - Viva a comunidade PlayStation 2!", LABEL);
+        gfx_icon_scaled(UI_SPARKLE_24, list_x + 36, bot_y + 20, 32, 32, 0xFFD54F, ACID);
+        gfx_text(&gfx_font_ui, list_x + 80, bot_y + 18, "Reconhecimento a toda a comunidade homebrew e modding do PlayStation 2", 0xFFD54F);
+        gfx_text(&gfx_font_ui, list_x + 80, bot_y + 46, "Obrigado a cada desenvolvedor, pesquisador e entusiasta que mantem este console lendario ativo!", TEXT);
+        gfx_text(&gfx_font_mono, list_x + 80, bot_y + 76, "PS2 HUB - Open-source project - Viva a comunidade PlayStation 2!", LABEL);
     } else {
         /* ABAS 0, 1, 2, 3: LISTA DE CONFIGURAÇÕES COM ROLAGEM SUAVE + CARD À DIREITA */
         int count = get_active_item_count();
@@ -1480,38 +1657,59 @@ void settings_draw(void)
             int is_sel = (i == s_sel_row);
 
             /* Fundo do card em painel NULD */
-            gfx_rect(list_x, iy, list_w, row_h, is_sel ? ROW : PANEL);
-
-            /* Trama diagonal característica NULD */
-            gfx_scissor(list_x, iy, list_x + list_w - 1, iy + row_h - 1);
-            int stripe_col = is_sel ? ACID : TEXT;
-            int stripe_a   = is_sel ? 0x0C : 0x05;
-            for (int d = -row_h; d < list_w; d += 16) {
-                gfx_line(list_x + d, iy + row_h, list_x + d + row_h, iy, stripe_col, stripe_a, stripe_a);
-            }
-            gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
-
-            if (is_sel) {
-                /* Borda dupla em ACID Neon */
-                frame2(list_x, iy, list_w, row_h, ACID);
-                /* Indicador de foco à esquerda em ACID */
-                gfx_rect(list_x, iy, 4, row_h, ACID);
+            if (is_curved) {
+                if (is_sel) {
+                    theme_halo(list_x, iy, list_w, row_h, ACID, 12);
+                    gfx_alpha(0x75);
+                    gfx_rrect(list_x, iy, list_w, row_h, 12, ROW, ROW);
+                    gfx_alpha(0x80);
+                    gfx_rrect(list_x, iy, list_w, row_h, 12, ACID, ACID);
+                    gfx_rrect(list_x + 1, iy + 1, list_w - 2, row_h - 2, 11, ROW, ROW);
+                } else {
+                    gfx_alpha(0x55);
+                    gfx_rrect(list_x, iy, list_w, row_h, 12, PANEL, PANEL);
+                    gfx_alpha(0x80);
+                    gfx_rrect(list_x, iy, list_w, row_h, 12, EDGE, EDGE);
+                    gfx_rrect(list_x + 1, iy + 1, list_w - 2, row_h - 2, 11, PANEL, PANEL);
+                }
             } else {
-                frame1(list_x, iy, list_w, row_h, EDGE);
+                gfx_rect(list_x, iy, list_w, row_h, is_sel ? ROW : PANEL);
+
+                /* Trama diagonal característica NULD */
+                gfx_scissor(list_x, iy, list_x + list_w - 1, iy + row_h - 1);
+                int stripe_col = is_sel ? ACID : TEXT;
+                int stripe_a   = is_sel ? 0x0C : 0x05;
+                for (int d = -row_h; d < list_w; d += 16) {
+                    gfx_line(list_x + d, iy + row_h, list_x + d + row_h, iy, stripe_col, stripe_a, stripe_a);
+                }
+                gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+
+                if (is_sel) {
+                    /* Borda dupla em ACID Neon */
+                    frame2(list_x, iy, list_w, row_h, ACID);
+                    /* Indicador de foco à esquerda em ACID */
+                    gfx_rect(list_x, iy, 4, row_h, ACID);
+                } else {
+                    frame1(list_x, iy, list_w, row_h, EDGE);
+                }
             }
 
-            /* Rótulo da opção */
+            /* Valor ativo (calculado antes para evitar sobreposição com rótulo/descrição) */
+            const char *val_str = r->options[r->val_idx];
+            int val_w = gfx_text_width(&gfx_font_mono, val_str);
+            int val_x = list_x + list_w - val_w - 44;
+
+            /* Rótulo da opção com recorte seguro */
+            int max_text_x = val_x - 28;
+            if (max_text_x < list_x + 120) max_text_x = list_x + 120;
+            gfx_scissor(list_x + 18, iy, max_text_x, iy + row_h);
             gfx_text(&gfx_font_ui, list_x + 22, iy + 14, r->label, is_sel ? TEXT : TEXT2);
 
             /* Descrição resumida */
             char d_short[64];
             snprintf(d_short, sizeof(d_short), "%.54s", r->desc);
             gfx_text(&gfx_font_mono, list_x + 22, iy + 46, d_short, LABEL);
-
-            /* Valor ativo */
-            const char *val_str = r->options[r->val_idx];
-            int val_w = gfx_text_width(&gfx_font_mono, val_str);
-            int val_x = list_x + list_w - val_w - 44;
+            gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
 
             if (is_sel) {
                 if ((s_active_tab == 1 || s_active_tab == 2) && r->val_count == 1) {
@@ -1535,13 +1733,26 @@ void settings_draw(void)
         int det_w = GFX_W - 64 - det_x;
         int det_h = 480;
 
-        gfx_rect(det_x, det_y, det_w, det_h, PANEL);
-        frame1(det_x, det_y, det_w, det_h, EDGE);
+        if (is_curved) {
+            gfx_alpha(0x60);
+            gfx_rrect(det_x, det_y, det_w, det_h, 14, PANEL, PANEL);
+            gfx_alpha(0x80);
+            gfx_rrect(det_x, det_y, det_w, det_h, 14, EDGE, EDGE);
+            gfx_rrect(det_x + 1, det_y + 1, det_w - 2, det_h - 2, 13, PANEL, PANEL);
 
-        /* Barra de topo do painel direito */
-        int det_top_h = 36;
-        gfx_rect(det_x, det_y, det_w, det_top_h, BG);
-        gfx_rect(det_x, det_y + det_top_h, det_w, 1, EDGE);
+            /* Barra de topo do painel direito */
+            int det_top_h = 36;
+            gfx_rrect(det_x + 1, det_y + 1, det_w - 2, det_top_h, 13, 0x060B1A, 0x060B1A);
+            gfx_rect(det_x, det_y + det_top_h, det_w, 1, EDGE);
+        } else {
+            gfx_rect(det_x, det_y, det_w, det_h, PANEL);
+            frame1(det_x, det_y, det_w, det_h, EDGE);
+
+            /* Barra de topo do painel direito */
+            int det_top_h = 36;
+            gfx_rect(det_x, det_y, det_w, det_top_h, BG);
+            gfx_rect(det_x, det_y + det_top_h, det_w, 1, EDGE);
+        }
 
         if (s_active_tab == 1) {
             /* ABA 1: STATUS DE REDE */
@@ -1661,6 +1872,38 @@ void settings_draw(void)
                 gfx_text(&gfx_font_ui, det_x + 16, dy, l1, TEXT);
                 if (l2[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 24, l2, TEXT);
                 if (l3[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 48, l3, TEXT);
+
+                if (s_active_tab == 3 && (s_sel_row == 7 || s_sel_row == 8)) {
+                    const char *warn = i18n("gsm.warn_short");
+                    int wlen = (int)strlen(warn);
+                    int wy = dy + 82;
+                    char w1[45] = {0}, w2[45] = {0}, w3[45] = {0}, w4[45] = {0};
+                    snprintf(w1, sizeof(w1), "%.40s", warn);
+                    if (wlen > 40)  snprintf(w2, sizeof(w2), "%.40s", warn + 40);
+                    if (wlen > 80)  snprintf(w3, sizeof(w3), "%.40s", warn + 80);
+                    if (wlen > 120) snprintf(w4, sizeof(w4), "%.40s", warn + 120);
+                    gfx_text(&gfx_font_mono, det_x + 16, wy,      w1, 0xFFCA28);
+                    if (w2[0]) gfx_text(&gfx_font_mono, det_x + 16, wy + 18, w2, 0xFFCA28);
+                    if (w3[0]) gfx_text(&gfx_font_mono, det_x + 16, wy + 36, w3, 0xFFCA28);
+                    if (w4[0]) gfx_text(&gfx_font_mono, det_x + 16, wy + 54, w4, 0xFFCA28);
+                }
+
+                if (theme_is_sly_cooper()) {
+                    int mx = det_x + det_w / 2;
+                    int my = det_y + 350;
+                    /* Máscara Sly Cooper estilizada em alta precisão */
+                    gfx_alpha(0x60);
+                    gfx_rect(mx - 48, my - 24, 96, 48, 0x08152E);
+                    gfx_alpha(0x90);
+                    frame1(mx - 48, my - 24, 96, 48, 0x0077FF);
+                    /* Orelhas / Chanfros */
+                    gfx_rect(mx - 42, my - 34, 18, 12, 0x0077FF);
+                    gfx_rect(mx + 24, my - 34, 18, 12, 0x0077FF);
+                    /* Olhos clássicos Sly (cyan neon) */
+                    gfx_rect(mx - 32, my - 4, 18, 8, 0x00E5FF);
+                    gfx_rect(mx + 14, my - 4, 18, 8, 0x00E5FF);
+                    gfx_alpha(0x80);
+                }
             }
         }
     }
@@ -1891,6 +2134,31 @@ void settings_draw(void)
     }
 
     /* 7. Rodapé */
+    if (theme_has_footer_bar() && !s_osk_open && !s_ip_editor_open) {
+        if (theme_is_sly_cooper()) {
+            gfx_alpha(0x75);
+            gfx_rect(0, 636, GFX_W, 84, PANEL);
+            gfx_alpha(0x90);
+            gfx_rect(0, 636, GFX_W, 1, 0x0077FF);
+
+            /* Golden corner wing accents */
+            gfx_rect(48, 636, 120, 2, 0xFFCC00);
+            gfx_rect(GFX_W - 168, 636, 120, 2, 0xFFCC00);
+
+            /* Central Emblem: Golden Sly Mask Badge + "SLY COOPER — MASTER THIEF EDITION" */
+            int tw_sly = gfx_text_width(&gfx_font_mono, "SLY COOPER — MASTER THIEF EDITION");
+            int bx = (GFX_W - tw_sly) / 2;
+            gfx_rect(bx - 18, 660, 10, 2, 0xFFCC00);
+            gfx_rect(bx + tw_sly + 8, 660, 10, 2, 0xFFCC00);
+            gfx_text(&gfx_font_mono, bx, 656, "SLY COOPER — MASTER THIEF EDITION", 0xFFCC00);
+        } else {
+            gfx_alpha(0x60);
+            gfx_rect(0, 636, GFX_W, 84, PANEL);
+            gfx_alpha(0x80);
+            gfx_rect(0, 636, GFX_W, 1, EDGE);
+        }
+    }
+
     if (s_osk_open) {
         int rx = GFX_W - 64;
         rx = hint_btn(rx, UI_CIRCLE_14, NULL, i18n("hint.cancel"));

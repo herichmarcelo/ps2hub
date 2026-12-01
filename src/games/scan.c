@@ -9,7 +9,10 @@
 #include <string.h>
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#define NEWLIB_PORT_AWARE
+#include <fileXio_rpc.h>
 
 extern char g_boot_path[256];
 
@@ -79,9 +82,11 @@ static void add_game(const char *title, const char *game_id, const char *path,
     }
 
     /* Calcula tamanho real do arquivo via stat se possível */
-    struct stat st;
-    if (stat(path, &st) == 0 && st.st_size > 0) {
-        size_mb = (u32)(st.st_size / (1024 * 1024));
+    if (dev != DEV_SMB) {
+        struct stat st;
+        if (stat(path, &st) == 0 && st.st_size > 0) {
+            size_mb = (u32)(st.st_size / (1024 * 1024));
+        }
     }
 
     GameItem *g = &s_games[s_total_games++];
@@ -153,8 +158,22 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
                     }
                 }
 
+                unsigned int mb = 0;
+                struct stat iso_st;
+                if (stat(full_path, &iso_st) == 0 && iso_st.st_size > 0) {
+                    mb = (unsigned int)((u64)iso_st.st_size / (1024ULL * 1024ULL));
+                } else {
+                    int fd_sz = fileXioOpen(full_path, O_RDONLY, 0666);
+                    if (fd_sz >= 0) {
+                        s64 sz64 = fileXioLseek64(fd_sz, 0, SEEK_END);
+                        fileXioClose(fd_sz);
+                        if (sz64 > 0) mb = (unsigned int)((u64)sz64 / (1024ULL * 1024ULL));
+                    }
+                }
+                if (mb == 0) mb = 1;
+
                 add_game(title, id, full_path, ent->d_name,
-                         PLATFORM_PS2, FORMAT_ISO, RUNNER_NEUTRINO, dev, 2048);
+                         PLATFORM_PS2, FORMAT_ISO, RUNNER_NEUTRINO, dev, mb);
             }
             continue;
         }
@@ -246,17 +265,19 @@ int games_scan_quick(void)
         { "mass1:/CD",           DEV_MX4SIO },
 
         /* PCSX2 HostFS e caminhos locais */
-        { "compilado/DVD",       DEV_HOST },
-        { "./compilado/DVD",     DEV_HOST },
+#ifdef DEBUG_BUILD
+        { "debug/DVD",           DEV_HOST },
+        { "./debug/DVD",         DEV_HOST },
+        { "host:debug/DVD",      DEV_HOST },
+        { "host:/debug/DVD",     DEV_HOST },
+        { "debug/CD",            DEV_HOST },
+        { "./debug/CD",          DEV_HOST },
+#endif
         { "DVD",                 DEV_HOST },
         { "./DVD",               DEV_HOST },
         { "host:DVD",            DEV_HOST },
         { "host:/DVD",           DEV_HOST },
         { "host:DVD/",           DEV_HOST },
-        { "host:compilado/DVD",  DEV_HOST },
-        { "host:/compilado/DVD", DEV_HOST },
-        { "compilado/CD",        DEV_HOST },
-        { "./compilado/CD",      DEV_HOST },
         { "CD",                  DEV_HOST },
         { "./CD",                DEV_HOST },
         { "host:CD",             DEV_HOST },
@@ -338,8 +359,17 @@ static void smb_scan_cb(const char *name, uint64_t size_bytes, int is_dir, void 
         return;
 
     for (int k = 0; k < s_total_games; k++) {
-        if (strcmp(s_games[k].filename, name) == 0)
+        if (strcmp(s_games[k].filename, name) == 0) {
+            if (s_games[k].game_id[0] == '\0') {
+                char smb_rel[320];
+                snprintf(smb_rel, sizeof(smb_rel), "%s/%s", p->folder, name);
+                if (smb_manager_extract_iso_id(smb_rel, s_games[k].game_id, sizeof(s_games[k].game_id))) {
+                    log_info("SMB: Atualizado serial pendente de '%s' para %s", name, s_games[k].game_id);
+                    covers_start_downloader();
+                }
+            }
             return;
+        }
     }
 
     char title[GAME_TITLE_LEN];
@@ -348,6 +378,12 @@ static void smb_scan_cb(const char *name, uint64_t size_bytes, int is_dir, void 
     char id[GAME_ID_LEN] = {0};
     if (!iso9660_name_serial(name, id, sizeof(id))) {
         id[0] = '\0';
+    }
+
+    if (id[0] == '\0') {
+        char smb_rel[320];
+        snprintf(smb_rel, sizeof(smb_rel), "%s/%s", p->folder, name);
+        smb_manager_extract_iso_id(smb_rel, id, sizeof(id));
     }
 
     char full_path[GAME_PATH_LEN];
@@ -380,6 +416,9 @@ int games_scan_smb_only(void)
 
     int added = s_total_games - prev_count;
     log_info("Varredura SMB concluida: %d novo(s) jogo(s) adicionado(s) (total=%d)", added, s_total_games);
+    if (added > 0) {
+        covers_start_downloader();
+    }
     return added;
 }
 

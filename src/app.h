@@ -14,7 +14,8 @@ typedef enum {
     SCREEN_FILEMANAGER,
     SCREEN_UTILITIES,
     SCREEN_TEXT_EDITOR,
-    SCREEN_WIZARD
+    SCREEN_WIZARD,
+    SCREEN_MEDIA
 } ScreenId;
 
 typedef struct {

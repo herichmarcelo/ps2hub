@@ -46,4 +46,8 @@ void wizard_init(void);
 void wizard_update(float dt);
 void wizard_draw(void);
 
+void hms_init(void);
+void hms_update(float dt);
+void hms_draw(void);
+
 #endif

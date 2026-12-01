@@ -32,8 +32,12 @@ static unsigned le32(const unsigned char *p)
 static int fx_read(void *ctx, unsigned lba, void *buf, unsigned n)
 {
     int fd = *(int *)ctx;
-    return (fileXioLseek64(fd, (s64)lba * ISO_SECTOR, FIO_SEEK_SET) >= 0) &&
-           (fileXioRead(fd, buf, n) == (int)n);
+    s64 off = (s64)lba * ISO_SECTOR;
+    if (fileXioLseek64(fd, off, FIO_SEEK_SET) < 0) {
+        if (off > 0x7FFFFFFF || fileXioLseek(fd, (int)off, SEEK_SET) < 0)
+            return 0;
+    }
+    return (fileXioRead(fd, buf, n) == (int)n);
 }
 
 static int vcd_read(void *ctx, unsigned lba, void *buf, unsigned n)
@@ -41,8 +45,12 @@ static int vcd_read(void *ctx, unsigned lba, void *buf, unsigned n)
     int fd = *(int *)ctx;
     for (unsigned k = 0; k * ISO_SECTOR < n; k++) {
         unsigned part = (n - k * ISO_SECTOR < ISO_SECTOR) ? (n - k * ISO_SECTOR) : ISO_SECTOR;
-        if (fileXioLseek64(fd, 0x100000 + (s64)(lba + k) * 2352 + 24, FIO_SEEK_SET) < 0 ||
-            fileXioRead(fd, (u8 *)buf + k * ISO_SECTOR, part) != (int)part) {
+        s64 off = 0x100000 + (s64)(lba + k) * 2352 + 24;
+        if (fileXioLseek64(fd, off, FIO_SEEK_SET) < 0) {
+            if (off > 0x7FFFFFFF || fileXioLseek(fd, (int)off, SEEK_SET) < 0)
+                return 0;
+        }
+        if (fileXioRead(fd, (u8 *)buf + k * ISO_SECTOR, part) != (int)part) {
             return 0;
         }
     }
@@ -130,51 +138,82 @@ static int iso_cnf(iso_read_fn read_at, void *ctx, char *out, unsigned max_len)
 
 static int cnf_boot(const char *cnf, int ps1, char *out_file, int max_len)
 {
-    const char *b = cnf;
-    for (;; b += 4) {
-        if (!(b = strstr(b, "BOOT"))) return 0;
-        if ((b == cnf || b[-1] == '\n' || b[-1] == '\r') && (ps1 ? b[4] != '2' : b[4] == '2'))
+    if (!cnf || !out_file || max_len < 4) return 0;
+    out_file[0] = '\0';
+
+    const char *target = ps1 ? "BOOT" : "BOOT2";
+    int tlen = strlen(target);
+    const char *p = cnf;
+
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!*p) break;
+
+        if (strncasecmp(p, target, tlen) == 0) {
+            const char *q = p + tlen;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q == '=') {
+                q++;
+                while (*q == ' ' || *q == '\t') q++;
+
+                int n = strcspn(q, "\r\n");
+                while (n > 0 && isspace((unsigned char)q[n - 1])) n--;
+
+                const char *f = q;
+                for (int i = 0; i < n; i++) {
+                    if (q[i] == '\\' || q[i] == ':' || q[i] == '/')
+                        f = q + i + 1;
+                }
+
+                int m = 0;
+                while (f + m < q + n && f[m] != ';' && m < max_len - 1 && m < 15)
+                    m++;
+
+                if (m > 0) {
+                    memcpy(out_file, f, m);
+                    out_file[m] = '\0';
+                    return 1;
+                }
+            }
+        }
+
+        const char *nl = strchr(p, '\n');
+        if (nl) {
+            p = nl + 1;
+        } else {
             break;
+        }
     }
-
-    if (!(b = strchr(b, '='))) return 0;
-    for (b++; *b == ' ' || *b == '\t'; b++) {}
-
-    int n = strcspn(b, "\r\n");
-    while (n && isspace((unsigned char)b[n - 1])) n--;
-
-    const char *f = b;
-    for (int i = 0; i < n; i++) {
-        if (b[i] == '\\' || b[i] == ':' || b[i] == '/')
-            f = b + i + 1;
-    }
-
-    int m = 0;
-    while (f + m < b + n && f[m] != ';' && m < max_len - 1 && m < 15)
-        m++;
-
-    if (m <= 0) return 0;
-    memcpy(out_file, f, m);
-    out_file[m] = '\0';
-    return 1;
+    return 0;
 }
 
 /* ─── Funções Públicas ────────────────────────────────────────────────────── */
+
+int iso9660_extract_from_reader(iso_read_fn read_at, void *ctx, int ps1, char *out_id, int max_len)
+{
+    if (!read_at || !out_id || max_len < 4) return -1;
+    out_id[0] = '\0';
+
+    static char cnf[ISO_SECTOR * 2];
+    if (iso_cnf(read_at, ctx, cnf, sizeof(cnf))) {
+        if (cnf_boot(cnf, ps1, out_id, max_len)) {
+            return 0;
+        }
+    }
+    return -1;
+}
 
 int iso9660_extract_id(const char *iso_path, char *out_id, int max_len)
 {
     if (!iso_path || !out_id || max_len < 4) return -1;
     out_id[0] = '\0';
 
-    static char cnf[ISO_SECTOR * 2];
     int ok = 0;
 
     /* 1. Tenta via driver de hardware fileXio (64-bit lseek) */
     int fd = fileXioOpen(iso_path, FIO_O_RDONLY);
     if (fd >= 0) {
-        if (iso_cnf(fx_read, &fd, cnf, sizeof(cnf))) {
-            ok = cnf_boot(cnf, 0, out_id, max_len);
-        }
+        ok = (iso9660_extract_from_reader(fx_read, &fd, 0, out_id, max_len) == 0);
         fileXioClose(fd);
     }
 
@@ -182,9 +221,7 @@ int iso9660_extract_id(const char *iso_path, char *out_id, int max_len)
     if (!ok) {
         FILE *fp = fopen(iso_path, "rb");
         if (fp) {
-            if (iso_cnf(stdio_read, fp, cnf, sizeof(cnf))) {
-                ok = cnf_boot(cnf, 0, out_id, max_len);
-            }
+            ok = (iso9660_extract_from_reader(stdio_read, fp, 0, out_id, max_len) == 0);
             fclose(fp);
         }
     }
@@ -202,23 +239,18 @@ int iso9660_extract_vcd_id(const char *vcd_path, char *out_id, int max_len)
     if (!vcd_path || !out_id || max_len < 4) return -1;
     out_id[0] = '\0';
 
-    static char cnf[ISO_SECTOR * 2];
     int ok = 0;
 
     int fd = fileXioOpen(vcd_path, FIO_O_RDONLY);
     if (fd >= 0) {
-        if (iso_cnf(vcd_read, &fd, cnf, sizeof(cnf))) {
-            ok = cnf_boot(cnf, 1, out_id, max_len);
-        }
+        ok = (iso9660_extract_from_reader(vcd_read, &fd, 1, out_id, max_len) == 0);
         fileXioClose(fd);
     }
 
     if (!ok) {
         FILE *fp = fopen(vcd_path, "rb");
         if (fp) {
-            if (iso_cnf(stdio_vcd_read, fp, cnf, sizeof(cnf))) {
-                ok = cnf_boot(cnf, 1, out_id, max_len);
-            }
+            ok = (iso9660_extract_from_reader(stdio_vcd_read, fp, 1, out_id, max_len) == 0);
             fclose(fp);
         }
     }

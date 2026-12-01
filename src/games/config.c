@@ -36,20 +36,16 @@ void game_config_build_args(const GameConfig *cfg, char *out_gsm, int gsm_len, c
     if (!cfg)
         return;
 
-    /* 1. GSM / Vídeo */
+    /* 1. GSM / Vídeo (legado: só gera se explicitamente definido; 0 = usa gsm.ini / global) */
     if (out_gsm && gsm_len > 0) {
-        if (cfg->video_mode == 1) { /* Nativo */
-            if (cfg->video_compat) snprintf(out_gsm, gsm_len, ":1");
-            else out_gsm[0] = '\0';
-        } else if (cfg->video_mode == 2) { /* 480p */
+        if (cfg->video_mode == 2) { /* 480p */
             if (cfg->video_compat) snprintf(out_gsm, gsm_len, "fp2:1");
             else snprintf(out_gsm, gsm_len, "fp2");
         } else if (cfg->video_mode == 3) { /* 1080i */
             if (cfg->video_compat) snprintf(out_gsm, gsm_len, "1080ix2:1");
             else snprintf(out_gsm, gsm_len, "1080ix2");
-        } else { /* 0 = Predet. (480p) */
-            if (cfg->video_compat) snprintf(out_gsm, gsm_len, "fp2:1");
-            else snprintf(out_gsm, gsm_len, "fp2");
+        } else {
+            out_gsm[0] = '\0';
         }
     }
 
@@ -145,7 +141,7 @@ void game_config_load(const char *game_id, GameConfig *cfg)
             while (vend >= val && (*vend == ' ' || *vend == '\t' || *vend == '\r' || *vend == '\n')) *vend-- = '\0';
 
             if (strcasecmp(key, "motor") == 0 || strcasecmp(key, "runner") == 0) {
-                if (strcasecmp(val, "opl") == 0 || atoi(val) == 1) cfg->runner = 1;
+                if (strcasecmp(val, "opl") == 0 || strcasecmp(val, "ember") == 0 || atoi(val) == 1) cfg->runner = 1;
                 else cfg->runner = 0;
             } else if (strcasecmp(key, "cheats") == 0 || strcasecmp(key, "trapacas") == 0 || strcasecmp(key, "$EnableCheat") == 0) {
                 cfg->cheats_enabled = (atoi(val) > 0 || strcasecmp(val, "si") == 0 || strcasecmp(val, "yes") == 0 || strcasecmp(val, "sim") == 0 || strcasecmp(val, "on") == 0);
@@ -191,7 +187,7 @@ void game_config_load(const char *game_id, GameConfig *cfg)
                 char *nl = strchr(val, '\r'); if (nl) *nl = '\0';
                 nl = strchr(val, '\n'); if (nl) *nl = '\0';
                 if (strcasecmp(line, "motor") == 0 || strcasecmp(line, "runner") == 0) {
-                    cfg->runner = (strcasecmp(val, "opl") == 0 || atoi(val) == 1);
+                    cfg->runner = (strcasecmp(val, "opl") == 0 || strcasecmp(val, "ember") == 0 || atoi(val) == 1);
                 } else if (strcasecmp(line, "$EnableCheat") == 0 || strcasecmp(line, "cheats") == 0) {
                     cfg->cheats_enabled = atoi(val);
                 } else if (strcmp(line, "gc") == 0) {
@@ -272,6 +268,16 @@ int game_config_save(const GameConfig *cfg)
     game_config_build_args(cfg, NULL, 0, gc_str, sizeof(gc_str));
 
     const char *runner_str = (cfg->runner == 1) ? "opl" : "neutrino";
+    /* Se for jogo de PS1 (runner 1 = ember, runner 0 = popstarter) */
+    if (strncmp(cfg->game_id, "SLES", 4) == 0 || strncmp(cfg->game_id, "SLUS", 4) == 0 ||
+        strncmp(cfg->game_id, "SCES", 4) == 0 || strncmp(cfg->game_id, "SCUS", 4) == 0 ||
+        strncmp(cfg->game_id, "SLPS", 4) == 0 || strncmp(cfg->game_id, "SLPM", 4) == 0 ||
+        strstr(cfg->game_id, "POPS") != NULL || strstr(cfg->game_id, "PS1") != NULL ||
+        strstr(cfg->game_id, ".vcd") != NULL || strstr(cfg->game_id, ".VCD") != NULL ||
+        strstr(cfg->game_id, ".cue") != NULL || strstr(cfg->game_id, ".CUE") != NULL ||
+        strstr(cfg->game_id, ".bin") != NULL || strstr(cfg->game_id, ".BIN") != NULL) {
+        runner_str = (cfg->runner == 1) ? "ember" : "popstarter";
+    }
 
     char new_sec[512];
     snprintf(new_sec, sizeof(new_sec),

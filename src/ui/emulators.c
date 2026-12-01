@@ -201,8 +201,13 @@ void emulators_draw(void)
     char st_tag[48];
     snprintf(st_tag, sizeof(st_tag), "%d CONSOLES", total);
     int tag_w = gfx_text_width(&gfx_font_mono, st_tag) + 20;
-    gfx_rect(1000, 52, tag_w, 24, PANEL);
-    frame1(1000, 52, tag_w, 24, EDGE);
+    if (theme_is_curved()) {
+        gfx_rrect(1000, 52, tag_w, 24, 12, ACID, ACID);
+        gfx_rrect(1001, 53, tag_w - 2, 22, 11, PANEL, PANEL);
+    } else {
+        gfx_rect(1000, 52, tag_w, 24, PANEL);
+        frame1(1000, 52, tag_w, 24, EDGE);
+    }
     gfx_text(&gfx_font_mono, 1010, 56, st_tag, ACID);
 
     /* Linha divisória de topo */
@@ -225,12 +230,29 @@ void emulators_draw(void)
             int y = ly + i * (item_h + 12);
             int is_sel = (i == s_sel);
 
-            gfx_rect(lx, y, lw, item_h, is_sel ? ROW : PANEL);
-            if (is_sel) {
-                frame2(lx, y, lw, item_h, ACID);
-                splash_hud(lx - 4, y - 4, lw + 8, item_h + 8, 16);
+            if (theme_is_curved()) {
+                if (is_sel) {
+                    theme_halo(lx, y, lw, item_h, ACID, 12);
+                    gfx_alpha(0x75);
+                    gfx_rrect(lx, y, lw, item_h, 12, ROW, ROW);
+                    gfx_alpha(0x80);
+                    gfx_rrect(lx, y, lw, item_h, 12, ACID, ACID);
+                    gfx_rrect(lx + 1, y + 1, lw - 2, item_h - 2, 11, ROW, ROW);
+                } else {
+                    gfx_alpha(0x55);
+                    gfx_rrect(lx, y, lw, item_h, 12, PANEL, PANEL);
+                    gfx_alpha(0x80);
+                    gfx_rrect(lx, y, lw, item_h, 12, EDGE, EDGE);
+                    gfx_rrect(lx + 1, y + 1, lw - 2, item_h - 2, 11, PANEL, PANEL);
+                }
             } else {
-                frame1(lx, y, lw, item_h, EDGE);
+                gfx_rect(lx, y, lw, item_h, is_sel ? ROW : PANEL);
+                if (is_sel) {
+                    frame2(lx, y, lw, item_h, ACID);
+                    splash_hud(lx - 4, y - 4, lw + 8, item_h + 8, 16);
+                } else {
+                    frame1(lx, y, lw, item_h, EDGE);
+                }
             }
 
             /* Ícone de troféu/console */
@@ -251,21 +273,39 @@ void emulators_draw(void)
             int bw = gfx_text_width(&gfx_font_mono, badge) + 16;
             int bx = lx + lw - bw - 16;
             int by = y + (item_h - 22) / 2;
-            frame1(bx, by, bw, 22, is_sel ? bcolor : EDGE);
+            if (theme_is_curved()) {
+                gfx_rrect(bx, by, bw, 22, 11, is_sel ? bcolor : EDGE, is_sel ? bcolor : EDGE);
+                gfx_rrect(bx + 1, by + 1, bw - 2, 20, 10, PANEL, PANEL);
+            } else {
+                frame1(bx, by, bw, 22, is_sel ? bcolor : EDGE);
+            }
             gfx_text(&gfx_font_mono, bx + 8, by + 4, badge, bcolor);
         }
     }
 
     /* 3. Coluna Direita: Painel Técnico Detalhado */
     const int rx = 656, ry = 136, rw = 560, rh = 470;
-    gfx_rect(rx, ry, rw, rh, PANEL);
-    frame1(rx, ry, rw, rh, EDGE);
+    if (theme_is_curved()) {
+        gfx_alpha(0x60);
+        gfx_rrect(rx, ry, rw, rh, 14, PANEL, PANEL);
+        gfx_alpha(0x80);
+        gfx_rrect(rx, ry, rw, rh, 14, EDGE, EDGE);
+        gfx_rrect(rx + 1, ry + 1, rw - 2, rh - 2, 13, PANEL, PANEL);
+    } else {
+        gfx_rect(rx, ry, rw, rh, PANEL);
+        frame1(rx, ry, rw, rh, EDGE);
+    }
 
     const EmuConsole *cur = emu_get_console(s_sel);
     if (cur) {
         /* Cabeçalho do Card da Direita */
-        gfx_rect(rx, ry, rw, 36, BG);
-        gfx_rect(rx, ry + 35, rw, 1, EDGE);
+        if (theme_is_curved()) {
+            gfx_rrect(rx + 1, ry + 1, rw - 2, 35, 13, 0x060B1A, 0x060B1A);
+            gfx_rect(rx, ry + 35, rw, 1, EDGE);
+        } else {
+            gfx_rect(rx, ry, rw, 36, BG);
+            gfx_rect(rx, ry + 35, rw, 1, EDGE);
+        }
         gfx_icon(UI_CHIP_18, rx + 16, ry + 9, ACID);
         gfx_text(&gfx_font_mono, rx + 44, ry + 10, "DETALHES DO SISTEMA", ACID);
 
@@ -373,7 +413,14 @@ void emulators_draw(void)
     }
 
     /* 4. Rodapé de Navegação */
-    gfx_rect(64, 638, 1152, 1, EDGE);
+    if (theme_has_footer_bar()) {
+        gfx_alpha(0x60);
+        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_alpha(0x80);
+        gfx_rect(0, 636, GFX_W, 1, EDGE);
+    } else {
+        gfx_rect(64, 638, 1152, 1, EDGE);
+    }
     int hx = 1216;
     hx = hint(hx, UI_CIRCLE_14, NULL, i18n("hint.back"));
     hx = hint(hx, UI_CROSS_14,  NULL, "Abrir Console");
