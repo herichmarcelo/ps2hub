@@ -128,6 +128,13 @@ O projeto compila dentro do container Docker `ps2hub-builder` (`ps2dev/ps2sdk`):
 - [`docs/relatorio_correcoes_auditoria.md`](docs/relatorio_correcoes_auditoria.md) — Histórico de auditoria e correções técnicas.
 
 ---
+<img width="1911" height="1045" alt="image" src="https://github.com/user-attachments/assets/cebbe12f-10c8-4348-a2aa-77ddb07bd1e0" />
+<img width="1902" height="1046" alt="image" src="https://github.com/user-attachments/assets/cff8d63b-a3a3-495b-9281-7e448556bb57" />
+<img width="1903" height="1041" alt="image" src="https://github.com/user-attachments/assets/7f4697fc-c687-4eec-b6a0-66421b5d0172" />
+<img width="1908" height="1047" alt="image" src="https://github.com/user-attachments/assets/2d5e1435-3134-4a0e-9876-9c54b00b5cda" />
+
+
+
 
 ## Créditos e Licença
 
