@@ -143,13 +143,8 @@ static int hint_at(int x, int y, int key_icon, const char *key_text, const char 
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
     x -= lw + 8;
     if (key_icon >= 0) {
-        float rx[34], ry[34], cx = (float)(x - 12), cy = (float)(y + 12);
-        for (int i = 0; i < 34; i++) {
-            rx[i] = cx + 11.0f * cosf(i * 6.28318f / 32.0f);
-            ry[i] = cy + 11.0f * sinf(i * 6.28318f / 32.0f);
-        }
-        gfx_stroke(rx, ry, 34, 1.2f, LABEL);
-        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, ACID);
+        float cx = (float)(x - 12), cy = (float)(y + 12);
+        theme_draw_ps_hint_icon(key_icon, cx, cy, LABEL, ACID);
         x -= 24;
     } else {
         int kw = gfx_text_width(&gfx_font_mono, key_text) + 14;

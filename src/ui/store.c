@@ -213,14 +213,8 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
     x -= lw + 10;
     if (key_icon >= 0) {
-        float rx[34], ry[34];
         float cx = (float)(x - 13), cy = (float)(y + 13);
-        for (int i = 0; i < 34; i++) {
-            rx[i] = cx + 12.0f * cosf(i * 6.28318f / 32.0f);
-            ry[i] = cy + 12.0f * sinf(i * 6.28318f / 32.0f);
-        }
-        gfx_stroke(rx, ry, 34, 1.2f, LABEL);
-        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, ACID);
+        theme_draw_ps_hint_icon(key_icon, cx, cy, LABEL, ACID);
         x -= 26;
     } else {
         int kw = gfx_text_width(&gfx_font_mono, key_text) + 16;
@@ -1196,33 +1190,21 @@ static void store_start_download(const StoreItem *item)
 
 void store_init(void)
 {
-    s_active_panel = PANEL_SIDEBAR;
-    s_cat_idx      = 0;
-    s_grid_sel     = 0;
-    s_grid_top_row = 0;
-    s_frame        = 0;
-    s_detail_open  = 0;
-    s_detail_item  = NULL;
-    s_toast[0]     = '\0';
-    s_toast_cnt    = 0;
-    s_sync_dispatched = 0;
-
-    net_manager_ensure_started();
-    store_ensure_net_buf();
-    store_start_worker_thread();
-
-    /* Carrega o cache imediatamente para exibição instantânea */
-    int has_cache = store_load_cache();
-
-    if (!net_manager_is_connected() && has_cache) {
-        s_is_offline = 1;
-        snprintf(s_toast, sizeof(s_toast), "offline – dados de %s", s_cache_date);
-        s_toast_cnt = 220;
-    }
-    log_info("Store: interface inicializada com sucesso");
+    s_frame = 0;
+    log_info("Store: tela em desenvolvimento aberta");
 }
 
 void store_update(float dt)
+{
+    (void)dt;
+    s_frame++;
+    if (pad_pressed(PAD_CROSS) || pad_pressed(PAD_CIRCLE)) {
+        sound_play(SFX_CONFIRM, 85);
+        app_goto(SCREEN_HOME);
+    }
+}
+
+static void store_update_legacy(float dt)
 {
     (void)dt;
     s_frame++;
@@ -1487,6 +1469,50 @@ void store_update(float dt)
 }
 
 void store_draw(void)
+{
+    if (theme_is_dragonball() || theme_is_techstep_layout() || theme_has_bg_image() || theme_has_animated_bg()) {
+        theme_draw_bg();
+    } else {
+        splash_floor(s_frame / 120.0f, TEXT, 0x12);
+    }
+    splash_mark(92.0f, 73.0f, 24.0f);
+
+    gfx_text(&gfx_font_title, 140, 34, "Loja PS2 HUB", TEXT);
+    gfx_text(&gfx_font_ui, 140, 78, "Homebrews, Jogos e Utilitarios para PlayStation 2", TEXT2);
+    gfx_rect(64, 124, GFX_W - 128, 1, EDGE);
+
+    int cw = 680, ch = 220;
+    int cx = (GFX_W - cw) / 2;
+    int cy = 240;
+    gfx_alpha(0x76);
+    gfx_rect(cx, cy, cw, ch, PANEL);
+    gfx_alpha(0x80);
+    frame1(cx, cy, cw, ch, ACID);
+    gfx_rect(cx, cy, 4, ch, ACID);
+
+    const char *t1 = "EM DESENVOLVIMENTO";
+    const char *t2 = "A Loja PS2 HUB estara disponivel em uma proxima atualizacao.";
+    int w1 = gfx_text_width(&gfx_font_title, t1);
+    int w2 = gfx_text_width(&gfx_font_ui, t2);
+    gfx_text(&gfx_font_title, cx + (cw - w1) / 2, cy + 44, t1, ACID);
+    gfx_text(&gfx_font_ui,    cx + (cw - w2) / 2, cy + 104, t2, TEXT);
+
+    const char *btn_lbl = "Pressione X para retornar ao menu";
+    int bw = gfx_text_width(&gfx_font_mono, btn_lbl);
+    int bx = cx + (cw - (bw + 34)) / 2;
+    theme_draw_ps_hint_icon(UI_CROSS_14, (float)(bx + 13), (float)(cy + 162), LABEL, ACID);
+    gfx_text(&gfx_font_mono, bx + 34, cy + 155, btn_lbl, TEXT2);
+
+    if (theme_has_footer_bar()) {
+        gfx_alpha(0x70);
+        gfx_rect(0, 640, GFX_W, 80, BG);
+        gfx_alpha(0x80);
+        gfx_rect(0, 640, GFX_W, 1, EDGE);
+    }
+    hint(1216, UI_CROSS_14, NULL, "Voltar");
+}
+
+static void store_draw_legacy(void)
 {
     if (s_frame == 1) {
         log_info("Store: interface renderizada com sucesso (Frame 1)");

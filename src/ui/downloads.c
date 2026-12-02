@@ -290,14 +290,8 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
     x -= lw + 10;
     if (key_icon >= 0) {
-        float rx[34], ry[34];
         float cx = (float)(x - 13), cy = (float)(y + 13);
-        for (int i = 0; i < 34; i++) {
-            rx[i] = cx + 12.0f * cosf(i * 6.28318f / 32.0f);
-            ry[i] = cy + 12.0f * sinf(i * 6.28318f / 32.0f);
-        }
-        gfx_stroke(rx, ry, 34, 1.2f, LABEL);
-        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, ACID);
+        theme_draw_ps_hint_icon(key_icon, cx, cy, LABEL, ACID);
         x -= 26;
     } else {
         int kw = gfx_text_width(&gfx_font_mono, key_text) + 16;

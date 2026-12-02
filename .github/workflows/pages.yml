@@ -1,0 +1,83 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+      - "scripts/check_site.py"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+      - "scripts/check_site.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4 # v4 estável para checkout
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5 # v5 estável
+        with:
+          python-version: "3.12"
+
+      - name: Verificar links internos, imagens e caminhos relativos
+        run: python3 scripts/check_site.py
+
+      - name: Validar HTML5 (html5validator)
+        run: |
+          python3 -m pip install --no-cache-dir html5validator==0.4.2
+          html5validator --root site --also-check-css
+
+  build:
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4 # v4 estável
+
+      - name: Sincronizar badge de versão a partir de VERSION
+        run: |
+          VER="$(tr -d ' \r\n' < VERSION)"
+          echo "Versão atual detectada: $VER"
+          for f in site/*.html; do
+            sed -i "s/<span class=\"brand-badge\">v[^<]*<\/span>/<span class=\"brand-badge\">v${VER}<\/span>/g" "$f"
+          done
+
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5 # v5 estável
+
+      - name: Enviar artefato do site
+        uses: actions/upload-pages-artifact@v3 # v3 estável
+        with:
+          path: "site"
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publicar no GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4 # v4 estável

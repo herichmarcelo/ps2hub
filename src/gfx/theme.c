@@ -7,6 +7,7 @@
 
 #include "gfx/theme.h"
 #include "gfx/gfx.h"
+#include "gfx/ui_data.h"
 #include "gfx/cover.h"
 #include "gfx/sly_hub_icons_data.h"
 #include "util/ini.h"
@@ -35,8 +36,8 @@ static float s_acc_curr[3] = { 200.0f, 255.0f, 46.0f };
 static float s_acc_goal[3] = { 200.0f, 255.0f, 46.0f };
 static unsigned s_last_cov_id = 0;
 
-/* ─── 12 Temas Nativos (Oficiais NULD v1.3) ─── */
-static const ThemeDef s_builtin_themes[12] = {
+/* ─── Temas Nativos (Oficiais NULD v1.3 + PS2 HUB) ─── */
+static const ThemeDef s_builtin_themes[] = {
     {
         "torres", "Torres", "torres", "",
         { 0x01030F, 0x050C2E, 0x16296B, 0x4962A5, 0x3A4A80, 0xE8EEFF, 0xC3D0F5, 0xA6B8EA, 0x8FD8FF, 0x13235A, 0x031236 },
@@ -78,6 +79,11 @@ static const ThemeDef s_builtin_themes[12] = {
         0, 0, 0, 1, 0
     },
     {
+        "dragonball", "Dragon Ball", "dragonball", "",
+        { 0x0A1633, 0x0A1633, 0x162954, 0xF4F4F0, 0x5A72A6, 0xFFFFFF, 0xD6E4FF, 0x9EB8E8, 0xFF6B00, 0x1E356B, 0x0A1633 },
+        0, 0, 0, 1, 0
+    },
+    {
         "wireframe", "Wireframe", "wireframe", "",
         { 0x00030A, 0x00080E, 0x0A2A34, 0x1C7384, 0x2A5560, 0xE8FBFF, 0xB6E6F0, 0x8CC7D4, 0x39E6FF, 0x0A2630, 0x00090C },
         0, 0, 0, 1, 0
@@ -98,6 +104,7 @@ static const ThemeDef s_builtin_themes[12] = {
         0, 0, 0, 1, 0
     }
 };
+#define THEME_BUILTIN_COUNT ((int)(sizeof(s_builtin_themes) / sizeof(s_builtin_themes[0])))
 
 /* Caminhos de busca da pasta THEMES/ e THEME/ */
 static const char *s_search_roots[] = {
@@ -255,11 +262,11 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
     char base[THEME_MAX_KEY] = "nuld";
     snprintf(name, sizeof(name), "%s", folder_name);
 
-    ThemePalette pal = (target_idx >= 0 && target_idx < 12) ? s_themes[target_idx].pal : s_builtin_themes[1].pal;
-    int is_cover_accent = (target_idx >= 0 && target_idx < 12) ? s_themes[target_idx].accent_is_cover : 0;
+    ThemePalette pal = (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) ? s_themes[target_idx].pal : s_builtin_themes[1].pal;
+    int is_cover_accent = (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) ? s_themes[target_idx].accent_is_cover : 0;
     int hub_cards_val = -1; /* -1 = não especificado no INI */
     int hub_icon_size_val = 0; /* 0 = tamanho padrão */
-    if (target_idx >= 0 && target_idx < 12) {
+    if (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) {
         snprintf(base, sizeof(base), "%s", s_themes[target_idx].base);
     }
 
@@ -293,7 +300,7 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
             snprintf(name, sizeof(name), "%.31s", val);
         } else if (strcasecmp(key, "base") == 0) {
             snprintf(base, sizeof(base), "%.31s", val);
-            for (int i = 0; i < 12; i++) {
+            for (int i = 0; i < THEME_BUILTIN_COUNT; i++) {
                 if (strcasecmp(s_builtin_themes[i].key, base) == 0) {
                     pal = s_builtin_themes[i].pal;
                     break;
@@ -354,12 +361,12 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
     fclose(f);
 
     /* Adiciona ou atualiza tema */
-    ThemeDef *th = (target_idx >= 0 && target_idx < 12) ? &s_themes[target_idx] : &s_themes[s_theme_count];
+    ThemeDef *th = (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) ? &s_themes[target_idx] : &s_themes[s_theme_count];
     snprintf(th->key, sizeof(th->key), "%.31s", folder_name);
     snprintf(th->name, sizeof(th->name), "%.31s", name[0] ? name : folder_name);
     snprintf(th->base, sizeof(th->base), "%.31s", base);
     th->pal = pal;
-    th->is_custom = (target_idx >= 0 && target_idx < 12) ? 0 : 1;
+    th->is_custom = (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) ? 0 : 1;
     th->accent_is_cover = is_cover_accent;
     th->hub_icon_size = hub_icon_size_val;
 
@@ -370,7 +377,7 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
             strcasecmp(folder_name, "slycopper") == 0) {
             th->hub_cards = 0;
         } else {
-            th->hub_cards = (target_idx >= 0 && target_idx < 12) ? s_themes[target_idx].hub_cards : 1;
+            th->hub_cards = (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) ? s_themes[target_idx].hub_cards : 1;
         }
     }
 
@@ -392,11 +399,11 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
 
 void theme_scan(void)
 {
-    /* Restaura e mantém os 12 temas nativos limpos antes de re-escanear */
-    for (int i = 0; i < 12; i++) {
+    /* Restaura e mantém os temas nativos limpos antes de re-escanear */
+    for (int i = 0; i < THEME_BUILTIN_COUNT; i++) {
         s_themes[i] = s_builtin_themes[i];
     }
-    s_theme_count = 12;
+    s_theme_count = THEME_BUILTIN_COUNT;
 
     for (int r = 0; s_search_roots[r] != NULL; r++) {
         DIR *d = opendir(s_search_roots[r]);
@@ -408,7 +415,7 @@ void theme_scan(void)
 
             /* Verifica se customiza um tema built-in */
             int builtin_idx = -1;
-            for (int b = 0; b < 12; b++) {
+            for (int b = 0; b < THEME_BUILTIN_COUNT; b++) {
                 if (strcasecmp(s_builtin_themes[b].key, ent->d_name) == 0) {
                     builtin_idx = b;
                     break;
@@ -417,7 +424,7 @@ void theme_scan(void)
 
             /* Ignora se já tivermos carregado um tema com essa mesma chave */
             int already_loaded = 0;
-            for (int i = 12; i < s_theme_count; i++) {
+            for (int i = THEME_BUILTIN_COUNT; i < s_theme_count; i++) {
                 if (strcasecmp(s_themes[i].key, ent->d_name) == 0) {
                     already_loaded = 1;
                     break;
@@ -457,11 +464,11 @@ void theme_scan(void)
 
 void theme_init(void)
 {
-    /* 1. Inicializa com os 12 temas nativos */
-    for (int i = 0; i < 12; i++) {
+    /* 1. Inicializa com os temas nativos */
+    for (int i = 0; i < THEME_BUILTIN_COUNT; i++) {
         s_themes[i] = s_builtin_themes[i];
     }
-    s_theme_count = 12;
+    s_theme_count = THEME_BUILTIN_COUNT;
     s_cur_theme_idx = 1; /* Padrão: NULD */
 
     /* 2. Escaneia pastas THEMES/ nos dispositivos */
@@ -788,12 +795,38 @@ int theme_is_sly_cooper(void)
     return 0;
 }
 
+int theme_is_techstep(void)
+{
+    if (s_cur_theme_idx < 0 || s_cur_theme_idx >= s_theme_count) return 0;
+    const char *base = s_themes[s_cur_theme_idx].base[0] ? s_themes[s_cur_theme_idx].base : s_themes[s_cur_theme_idx].key;
+    return (base && strcasecmp(base, "techstep") == 0) ? 1 : 0;
+}
+
+int theme_is_dragonball(void)
+{
+    if (s_cur_theme_idx < 0 || s_cur_theme_idx >= s_theme_count) return 0;
+    const char *base = s_themes[s_cur_theme_idx].base[0] ? s_themes[s_cur_theme_idx].base : s_themes[s_cur_theme_idx].key;
+    return (base && strcasecmp(base, "dragonball") == 0) ? 1 : 0;
+}
+
+int theme_is_dragonball_z(void)
+{
+    if (s_cur_theme_idx < 0 || s_cur_theme_idx >= s_theme_count) return 0;
+    const char *k = s_themes[s_cur_theme_idx].key;
+    return (k && (strcasecmp(k, "dragonballz") == 0 || strcasecmp(k, "dragonball") == 0)) ? 1 : 0;
+}
+
+int theme_is_techstep_layout(void)
+{
+    return theme_is_techstep();
+}
+
 int theme_is_curved(void)
 {
     if (s_cur_theme_idx < 0 || s_cur_theme_idx >= s_theme_count) return 0;
     const char *base = s_themes[s_cur_theme_idx].base[0] ? s_themes[s_cur_theme_idx].base : s_themes[s_cur_theme_idx].key;
     if (strcasecmp(base, "aurora") == 0 || strcasecmp(base, "liquid") == 0 || strcasecmp(base, "cristal") == 0 ||
-        theme_is_sly_cooper()) return 1;
+        strcasecmp(base, "dragonball") == 0 || theme_is_sly_cooper()) return 1;
     return 0;
 }
 
@@ -801,8 +834,10 @@ int theme_has_footer_bar(void)
 {
     if (s_cur_theme_idx < 0 || s_cur_theme_idx >= s_theme_count) return 0;
     const char *base = s_themes[s_cur_theme_idx].base[0] ? s_themes[s_cur_theme_idx].base : s_themes[s_cur_theme_idx].key;
-    if (strcasecmp(base, "aurora") == 0 || strcasecmp(base, "techstep") == 0 || strcasecmp(base, "liquid") == 0 ||
-        theme_is_sly_cooper()) return 1;
+    if (strcasecmp(base, "aurora") == 0 || strcasecmp(base, "liquid") == 0 ||
+        strcasecmp(base, "dragonball") == 0 || theme_is_sly_cooper()) {
+        return theme_is_dragonball_z() ? 0 : 1;
+    }
     return 0;
 }
 
@@ -863,12 +898,359 @@ void theme_tick(float dt)
     }
 }
 
+typedef struct {
+    float dr, dg, db;
+    float br, bg, bb;
+    float mr, mg, mb;
+    float hr, hg, hb;
+} TechstepPaletteSpec;
+
+static unsigned short *s_techstep_pic = NULL;
+
+static void techstep_col_cb(int x, int y, float *c, void *u)
+{
+    const TechstepPaletteSpec *sp = (const TechstepPaletteSpec *)u;
+    if (y < 138 || y >= 640) {
+        c[0] = sp->dr; c[1] = sp->dg; c[2] = sp->db;
+        return;
+    }
+    if (y >= 614) {
+        if (y == 614 || y == 639) {
+            c[0] = sp->br; c[1] = sp->bg; c[2] = sp->bb;
+        } else {
+            c[0] = sp->dr; c[1] = sp->dg; c[2] = sp->db;
+        }
+        return;
+    }
+
+    /* Corpo vibrante com retícula halftone em grade hexagonal/alternada */
+    int cell = 16;
+    int row = (y - 138) / cell;
+    int px = (x + ((row & 1) ? (cell / 2) : 0)) % cell;
+    int py = (y - 138) % cell;
+    float dx = (float)px - (cell * 0.5f - 0.5f);
+    float dy = (float)py - (cell * 0.5f - 0.5f);
+    float dist = sqrtf(dx * dx + dy * dy);
+
+    float norm_y = fabsf((float)(y - 376) / 238.0f);
+    if (norm_y > 1.0f) norm_y = 1.0f;
+    float radius = 2.0f + 3.6f * (norm_y * norm_y);
+
+    float k = 0.0f;
+    if (dist < radius - 0.6f) {
+        k = 1.0f;
+    } else if (dist < radius + 0.6f) {
+        k = (radius + 0.6f - dist) / 1.2f;
+    }
+
+    c[0] = aurora_mix(sp->mr, sp->hr, k);
+    c[1] = aurora_mix(sp->mg, sp->hg, k);
+    c[2] = aurora_mix(sp->mb, sp->hb, k);
+}
+
+static void techstep_ensure_init(int is_dbz)
+{
+    (void)is_dbz;
+    if (s_techstep_pic) return;
+    s_techstep_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
+    if (!s_techstep_pic) return;
+
+    static const TechstepPaletteSpec k_tech = {
+        10.0f, 10.0f, 10.0f,
+        42.0f, 42.0f, 38.0f,
+        255.0f, 214.0f, 10.0f,
+        223.0f, 179.0f, 0.0f
+    };
+    gfx_fs_dither(s_techstep_pic, 64, GFX_H, techstep_col_cb, (void *)&k_tech);
+    SyncDCache(s_techstep_pic, s_techstep_pic + (64 * GFX_H));
+}
+
+static void techstep_hazard(int y0, unsigned dark_col)
+{
+    /* Listras escuras marchando horizontalmente a 30 px/s, 12 px de altura */
+    float off = 24.0f * aurora_frac(s_aurora_now * 30.0f / 24.0f);
+    unsigned k[4] = {dark_col, dark_col, dark_col, dark_col};
+    gfx_alpha(0x80);
+    for (int x = -24; x < GFX_W + 24; x += 24) {
+        float xy[8] = {
+            (float)x + off, (float)y0,
+            (float)x + off + 12.0f, (float)y0,
+            (float)x + off - 12.0f, (float)(y0 + 12),
+            (float)x + off, (float)(y0 + 12)
+        };
+        gfx_strip(xy, k, 4);
+    }
+}
+
+static void techstep_draw_bg(void)
+{
+    int is_dbz = theme_is_dragonball();
+    unsigned dark_col   = is_dbz ? 0x0A1633 : 0x0A0A0A;
+    unsigned main_col   = is_dbz ? 0xFF6B00 : 0xFFD60A;
+    unsigned ticker_col = is_dbz ? 0xFFD60A : 0xB8B8B0;
+    unsigned short *pic = (techstep_ensure_init(is_dbz), s_techstep_pic);
+
+    if (pic) {
+        gfx_alpha(0x80);
+        gfx_dither(0);
+        gfx_hstrip(pic, 64, GFX_H, 0);
+    } else {
+        gfx_alpha(0x80);
+        gfx_rect(0, 0, GFX_W, 138, dark_col);
+        gfx_rect(0, 138, GFX_W, 476, main_col);
+        gfx_rect(0, 614, GFX_W, 106, dark_col);
+    }
+
+    techstep_hazard(138, dark_col);
+
+    /* Régua técnica inferior + quadrado piscando a 174 BPM */
+    gfx_alpha(0x80);
+    gfx_rect(540, 594, 676, 2, dark_col);
+    for (int tx = 540; tx <= 1216; tx += 52) {
+        gfx_rect(tx, 586, 2, 8, dark_col);
+    }
+    if (aurora_frac(s_aurora_now * 174.0f / 60.0f) < 0.5f) {
+        gfx_rect(1206, 574, 10, 10, dark_col);
+    }
+#ifndef APP_VERSION
+#define APP_VERSION "1.0.42"
+#endif
+
+    gfx_text(&gfx_font_mono, 540, 598, "LIBRARY // PS2 HUB v" APP_VERSION, dark_col);
+    const char *r_lbl = is_dbz ? "HD 720P // KI OVER 9000" : "HD 720P // 174 BPM";
+    int rw = gfx_text_width(&gfx_font_mono, r_lbl);
+    gfx_text(&gfx_font_mono, 1216 - rw, 598, r_lbl, dark_col);
+
+    /* Faixa ticker industrial animada (y = 614..639) */
+    const char *ticker = is_dbz
+        ? "///   KAME HOUSE   ///   PS2 HUB v" APP_VERSION "   ///   DRAGON BALL   ///   KI OVER 9000   ///   SMB2 READY   "
+        : "///   174 BPM   ///   PS2 HUB v" APP_VERSION "   ///   TECHSTEP   ///   SMB2 READY   ";
+    int tw = gfx_text_width(&gfx_font_mono, ticker);
+    if (tw > 0) {
+        int off = ((int)(s_aurora_now * 48.0f)) % tw;
+        gfx_scissor(0, 615, GFX_W - 1, 638);
+        for (int x = -off; x < GFX_W; x += tw) {
+            gfx_text(&gfx_font_mono, x, 621, ticker, ticker_col);
+        }
+        gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    }
+}
+
+void theme_draw_techstep_sel(int x, int y, int w, int h, int is_sel, int front)
+{
+    unsigned dark_col = theme_is_dragonball() ? 0x0A1633 : 0x0A0A0A;
+    int b = (aurora_frac(s_aurora_now * 174.0f / 60.0f) < 0.14f ? 5 : 0) + (12 * w / 256);
+    gfx_alpha(0x80);
+    if (!front) {
+        gfx_rect(x + b, y + b, w, h, dark_col);
+    } else if (is_sel) {
+        gfx_rect(x - 2, y - 2, w + 4, 2, dark_col);
+        gfx_rect(x - 2, y + h, w + 4, 2, dark_col);
+        gfx_rect(x - 2, y, 2, h, dark_col);
+        gfx_rect(x + w, y, 2, h, dark_col);
+    }
+}
+
+void theme_draw_techstep_num(int num, int x, int y, int h, unsigned rgb)
+{
+    /* Desenha dígitos geométricos grandes estilo stencil/7-segmentos em marca d'água */
+    static const unsigned char seg_mask[10] = {
+        0x3F, /* 0 */
+        0x06, /* 1 */
+        0x5B, /* 2 */
+        0x4F, /* 3 */
+        0x66, /* 4 */
+        0x6D, /* 5 */
+        0x7D, /* 6 */
+        0x07, /* 7 */
+        0x7F, /* 8 */
+        0x6F  /* 9 */
+    };
+    char buf[8];
+    if (num < 0) num = 0;
+    if (num > 999) num = 999;
+    snprintf(buf, sizeof(buf), "%02d", num);
+
+    int w = (h * 58) / 100;
+    int t = (h * 18) / 100;
+    if (t < 8) t = 8;
+    int gap = w / 4;
+    int half = h / 2;
+
+    gfx_alpha(0x80);
+    for (int i = 0; buf[i]; i++) {
+        int d = buf[i] - '0';
+        if (d < 0 || d > 9) continue;
+        unsigned char m = seg_mask[d];
+        int dx = x + i * (w + gap);
+        if (m & 0x01) gfx_rect(dx, y, w, t, rgb);                       /* A: topo */
+        if (m & 0x02) gfx_rect(dx + w - t, y, t, half + t / 2, rgb);     /* B: sup dir */
+        if (m & 0x04) gfx_rect(dx + w - t, y + half - t / 2, t, half + t / 2, rgb); /* C: inf dir */
+        if (m & 0x08) gfx_rect(dx, y + h - t, w, t, rgb);               /* D: base */
+        if (m & 0x10) gfx_rect(dx, y + half - t / 2, t, half + t / 2, rgb); /* E: inf esq */
+        if (m & 0x20) gfx_rect(dx, y, t, half + t / 2, rgb);             /* F: sup esq */
+        if (m & 0x40) gfx_rect(dx, y + half - t / 2, w, t, rgb);         /* G: meio */
+    }
+}
+
+static unsigned short *s_dragonball_pic = NULL;
+
+static void dragonball_col_cb(int x, int y, float *c, void *u)
+{
+    (void)x; (void)u;
+    float k = (float)y / 719.0f;
+    /* Azul marinho profundo do gi (#050D24) até azul royal (#0E2761) */
+    c[0] = aurora_mix(5.0f,  14.0f, k);
+    c[1] = aurora_mix(13.0f, 39.0f, k);
+    c[2] = aurora_mix(36.0f, 97.0f, k);
+}
+
+static void dragonball_ensure_init(void)
+{
+    if (s_dragonball_pic) return;
+    s_dragonball_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
+    if (!s_dragonball_pic) return;
+    gfx_fs_dither(s_dragonball_pic, 64, GFX_H, dragonball_col_cb, NULL);
+    SyncDCache(s_dragonball_pic, s_dragonball_pic + (64 * GFX_H));
+}
+
+static void dragonball_draw_star(float cx, float cy, float r, unsigned col)
+{
+    /* Estrela de 4 pontas/diamante estilizada dentro da esfera */
+    float xy[8] = {
+        cx, cy - r,
+        cx + r * 0.7f, cy,
+        cx - r * 0.7f, cy,
+        cx, cy + r
+    };
+    unsigned c[4] = {col, col, col, col};
+    gfx_strip(xy, c, 4);
+}
+
+static void dragonball_draw_bg(void)
+{
+    dragonball_ensure_init();
+    if (s_dragonball_pic) {
+        gfx_alpha(0x80);
+        gfx_dither(0);
+        gfx_hstrip(s_dragonball_pic, 64, GFX_H, 0);
+    } else {
+        gfx_alpha(0x80);
+        gfx_rect(0, 0, GFX_W, GFX_H, 0x08163A);
+    }
+
+    /* Esfera do Dragão de 4 Estrelas em marca d'água sutil no fundo direito */
+    {
+        float bx = 1040.0f, by = 360.0f;
+        gfx_alpha(0x1E);
+        gfx_rrect((int)(bx - 130), (int)(by - 130), 260, 260, 130, 0xFF6B00, 0xFFB400);
+        gfx_alpha(0x28);
+        gfx_rrect((int)(bx - 108), (int)(by - 108), 216, 216, 108, 0xFFD60A, 0xFF6B00);
+        /* Brilho especular superior esquerdo da esfera */
+        gfx_alpha(0x32);
+        gfx_rrect((int)(bx - 76), (int)(by - 88), 58, 30, 15, 0xFFF2B2, 0xFFD60A);
+        /* 4 estrelas vermelhas da esfera do vovô Gohan */
+        gfx_alpha(0x40);
+        dragonball_draw_star(bx - 36, by - 26, 14.0f, 0xD82800);
+        dragonball_draw_star(bx + 36, by - 26, 14.0f, 0xD82800);
+        dragonball_draw_star(bx - 36, by + 34, 14.0f, 0xD82800);
+        dragonball_draw_star(bx + 36, by + 34, 14.0f, 0xD82800);
+    }
+
+    /* 60 faíscas de Ki douradas e laranjas subindo continuamente */
+    for (int i = 0; i < 60; i++) {
+        float speed = 0.08f + aurora_rnd(i, 3) * 0.14f;
+        float py = 1.0f - aurora_frac(aurora_rnd(i, 5) + s_aurora_now * speed);
+        float px = aurora_rnd(i, 8) * GFX_W + aurora_fsin(s_aurora_now * 1.4f + (float)i) * 14.0f;
+        float pulse = 0.45f + 0.55f * fabsf(aurora_fsin(s_aurora_now * (0.8f + aurora_rnd(i, 7)) + (float)i));
+        int sz = (i % 5 == 0) ? 3 : 2;
+        unsigned col = (i % 3 == 0) ? 0xFFD60A : ((i % 3 == 1) ? 0xFF7A18 : 0x5CB8FF);
+        gfx_alpha((int)(0x80 * 0.65f * pulse));
+        gfx_rect((int)px, (int)(py * 690.0f), sz, sz + 2, col);
+    }
+
+    /* Ondas de Ki aditivas em Laranja Kame, Dourado SSJ e Azul Ki */
+    aurora_lights_on();
+    static const struct { unsigned c, hot; float y, h, a; } ki[3] = {
+        {0xFF6B00, 0xFFB84D, 628.0f, 410.0f, 0.58f},
+        {0xFFB400, 0xFFE866, 650.0f, 340.0f, 0.44f},
+        {0x1A6BFF, 0x6EC2FF, 588.0f, 390.0f, 0.48f}
+    };
+    for (int ci = 0; ci < 3; ci++) {
+        static float ys[4][65], xy[260];
+        static unsigned cs[4][65], sc[130];
+        for (int n = 0; n < 65; n++) {
+            float x = (float)(n * 20);
+            float wob = aurora_fsin(x * 0.0046f + s_aurora_now * 0.34f + ci * 2.0f)
+                      + 0.5f * aurora_fsin(x * 0.012f - s_aurora_now * 0.24f + ci)
+                      + 0.25f * aurora_fsin(x * 0.030f + s_aurora_now * 0.55f);
+            float hh = ki[ci].h * (0.72f + 0.28f * aurora_fsin(x * 0.008f + s_aurora_now * 0.2f + ci * 3));
+            float surge = 0.5f + 0.5f * aurora_fsin(x * 0.015f - s_aurora_now * 0.7f + ci * 2);
+            float a = ki[ci].a * (0.32f + 0.68f * surge * surge);
+            float yb = ki[ci].y + wob * 42.0f;
+            ys[0][n] = yb - hh;
+            ys[1][n] = yb - hh * 0.30f;
+            ys[2][n] = yb - hh * 0.08f;
+            ys[3][n] = yb;
+            cs[0][n] = cs[3][n] = 0;
+            cs[1][n] = aurora_scale(ki[ci].c, a * 0.50f);
+            cs[2][n] = aurora_scale(ki[ci].hot, a * 0.92f);
+        }
+        for (int b = 0; b < 3; b++) {
+            for (int n = 0; n < 65; n++) {
+                xy[4 * n]     = (float)(n * 20);
+                xy[4 * n + 1] = ys[b][n];
+                xy[4 * n + 2] = (float)(n * 20);
+                xy[4 * n + 3] = ys[b + 1][n];
+                sc[2 * n]     = cs[b][n];
+                sc[2 * n + 1] = cs[b + 1][n];
+            }
+            gfx_strip(xy, sc, 130);
+        }
+    }
+    aurora_lights_off();
+}
+
+static void dragonball_draw_chrome_overlay(void)
+{
+    /* Gradiente sutil escuro no topo para legibilidade do título sobre o wallpaper */
+    gfx_alpha(0x55);
+    gfx_grad(0, 0, GFX_W, 134, 0x050D22, 0x050D22, 1);
+
+    /* Faixa ticker preta com bordas douradas (#FFD60A) em y = 614..639 + rodapé escuro */
+    gfx_alpha(0x78);
+    gfx_rect(0, 614, GFX_W, 26, 0x080A10);
+    gfx_rect(0, 640, GFX_W, 80, 0x050A18);
+    gfx_alpha(0x80);
+    gfx_rect(0, 614, GFX_W, 2, 0xFFD60A);
+    gfx_rect(0, 638, GFX_W, 2, 0xFFD60A);
+
+    const char *ticker = "///   174 BPM   ///   PS2 HUB v" APP_VERSION "   ///   DRAGON BALL Z   ///   SMB2 READY   ";
+    int tw = gfx_text_width(&gfx_font_mono, ticker);
+    if (tw > 0) {
+        int off = ((int)(s_aurora_now * 48.0f)) % tw;
+        gfx_scissor(0, 616, GFX_W - 1, 637);
+        for (int x = -off; x < GFX_W; x += tw) {
+            gfx_text(&gfx_font_mono, x, 621, ticker, 0xFFD60A);
+        }
+        gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    }
+}
+
 void theme_draw_bg(void)
 {
     if (s_theme_has_bg_img && s_theme_bg_img) {
         gfx_alpha(0x80);
         gfx_dither(0);
         gfx_image_tiled(s_theme_bg_img, GFX_W, GFX_H, 0, 0);
+        if (theme_is_dragonball_z()) {
+            dragonball_draw_chrome_overlay();
+        }
+    } else if (theme_is_dragonball()) {
+        dragonball_draw_bg();
+        dragonball_draw_chrome_overlay();
+    } else if (theme_is_techstep_layout()) {
+        techstep_draw_bg();
     } else if (theme_has_animated_bg()) {
         aurora_draw_sky(1.0f);
     } else {
@@ -895,4 +1277,32 @@ unsigned theme_accent_contrast_text(void)
     float b = (float)(acc & 0xFF) / 255.0f;
     float lum = 0.2126f * r + 0.7152f * g + 0.0722f * b;
     return (lum > 0.45f) ? g_theme_pal.inv : 0xFFFFFF;
+}
+
+void theme_draw_ps_hint_icon(int key_icon, float cx, float cy, unsigned default_ring, unsigned default_icon)
+{
+    float rx[34], ry[34];
+    for (int i = 0; i < 34; i++) {
+        float ang = (float)i * (6.2831853f / 32.0f);
+        rx[i] = cx + 12.0f * cosf(ang);
+        ry[i] = cy + 12.0f * sinf(ang);
+    }
+    unsigned ring_col = default_ring;
+    unsigned icon_col = default_icon;
+    if (theme_is_dragonball_z()) {
+        gfx_icon(UI_DISC_26, (int)cx - 13, (int)cy - 13, 0x384352);
+        ring_col = 0x242C36;
+        if (key_icon == UI_CROSS_14)         icon_col = 0x5F7CA8;
+        else if (key_icon == UI_CIRCLE_14)   icon_col = 0xD63E46;
+        else if (key_icon == UI_TRIANGLE_14) icon_col = 0x4FC1B0;
+        else if (key_icon == UI_SQUARE_14)   icon_col = 0xD84C7A;
+    } else if (theme_is_sly_cooper()) {
+        ring_col = 0x00A2FF;
+        if (key_icon == UI_CROSS_14)         icon_col = 0x38BDF8;
+        else if (key_icon == UI_CIRCLE_14)   icon_col = 0xF87171;
+        else if (key_icon == UI_TRIANGLE_14) icon_col = 0x4ADE80;
+        else if (key_icon == UI_SQUARE_14)   icon_col = 0xC084FC;
+    }
+    gfx_stroke(rx, ry, 34, 1.2f, ring_col);
+    gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, icon_col);
 }

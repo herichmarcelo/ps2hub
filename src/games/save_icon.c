@@ -1,11 +1,13 @@
 #include "games/save_icon.h"
 #include "games/covers_mgr.h"
+#include "fs/vmc_fs.h"
 #include "gfx/gfx.h"
 #include "net/http_client.h"
 #include "net/net_manager.h"
 #include "util/ini.h"
 #include "util/log.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <kernel.h>
 #include <malloc.h>
@@ -18,7 +20,7 @@
 #include <unistd.h>
 
 #define SAVE_ICON_MAGIC       "I3D1"
-#define SAVE_ICON_MAX_VERTS   3072
+#define SAVE_ICON_MAX_VERTS   6144
 #define SAVE_ICON_RAM_SLOTS   4
 #define SAVE_ICON_QUEUE_CAP   16
 #define SAVE_ICON_CACHE_MAX_FILES 64
@@ -359,6 +361,332 @@ static int load_i3d_from_disk(const char *norm_id)
     return ok;
 }
 
+/* ─── Extracao Nativa de Icone 3D de Save PS2 (icon.sys + .ico/.icn) ──────── */
+
+static void strip_alnum_upper(const char *in, char *out, int max_len)
+{
+    int j = 0;
+    for (int i = 0; in[i] && j < max_len - 1; i++) {
+        if (isalnum((unsigned char)in[i])) {
+            out[j++] = (char)toupper((unsigned char)in[i]);
+        }
+    }
+    out[j] = '\0';
+}
+
+static int save_dir_matches_id(const char *dir_name, const char *clean_id)
+{
+    if (!dir_name || !clean_id || !clean_id[0]) return 0;
+    char clean_dir[64];
+    strip_alnum_upper(dir_name, clean_dir, sizeof(clean_dir));
+    return strstr(clean_dir, clean_id) != NULL;
+}
+
+static int ps2_icon_sys_parse(const unsigned char *d, int n, SaveIconRam *ic, char *list_name, int name_n)
+{
+    if (!d || n < 964 || memcmp(d, "PS2D", 4) != 0) return 0;
+    for (int i = 0; i < 3; i++) {
+        for (int c = 0; c < 3; c++) {
+            memcpy(&ic->light_dir[i][c], d + 0x50 + i * 16 + c * 4, 4);
+            memcpy(&ic->light_col[i][c], d + 0x80 + i * 16 + c * 4, 4);
+        }
+    }
+    for (int c = 0; c < 3; c++) {
+        memcpy(&ic->ambient[c], d + 0xB0 + c * 4, 4);
+    }
+    for (int i = 0; i < 3; i++) {
+        float *l = ic->light_dir[i];
+        float m = sqrtf(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
+        if (m > 1e-4f) { l[0] /= m; l[1] /= m; l[2] /= m; }
+    }
+    int k = 0;
+    for (; k < name_n - 1 && k < 64 && d[0x104 + k]; k++) {
+        list_name[k] = (char)d[0x104 + k];
+    }
+    list_name[k] = '\0';
+    return k > 0;
+}
+
+static int ps2_icon_rle(const unsigned char *d, int n, int *o_ptr, unsigned short *tex)
+{
+    int o = *o_ptr;
+    if (o > n - 4) return 0;
+    unsigned int size = 0;
+    memcpy(&size, d + o, 4);
+    o += 4;
+    if ((size & 1u) || size > (unsigned int)(n - o)) return 0;
+    int end = o + (int)size;
+    int out = 0;
+    while (o < end) {
+        if (end - o < 2) return 0;
+        unsigned code = (unsigned)d[o] | ((unsigned)d[o + 1] << 8);
+        o += 2;
+        int lit = (code & 0x8000u) != 0;
+        int cnt = lit ? (int)(0x10000u - code) : (int)code;
+        int bytes = lit ? cnt * 2 : 2;
+        if (out + cnt > 128 * 128 || end - o < bytes) return 0;
+        for (int i = 0; i < cnt; i++) {
+            memcpy(&tex[out + i], d + o + (lit ? i * 2 : 0), 2);
+        }
+        o += cnt ? bytes : 0;
+        out += cnt;
+    }
+    *o_ptr = o;
+    return out == 128 * 128;
+}
+
+static int load_ps2_icon_into_ram(const char *norm_id,
+                                  const unsigned char *sys_d, int sys_n,
+                                  const unsigned char *ico_d, int ico_n)
+{
+    SaveIconRam tmp_ic;
+    memset(&tmp_ic, 0, sizeof(tmp_ic));
+    char dummy[68];
+    if (!ps2_icon_sys_parse(sys_d, sys_n, &tmp_ic, dummy, sizeof(dummy))) return 0;
+
+    if (!ico_d || ico_n < 20) return 0;
+    unsigned int magic = 0, shapes = 0, type = 0, nv_u = 0;
+    memcpy(&magic,  ico_d + 0,  4);
+    memcpy(&shapes, ico_d + 4,  4);
+    memcpy(&type,   ico_d + 8,  4);
+    memcpy(&nv_u,   ico_d + 16, 4);
+    if (magic != 0x010000u) return 0;
+
+    int nv = (int)nv_u;
+    if (shapes < 1 || shapes > 64 || nv < 3 || (nv % 3) != 0 || nv > SAVE_ICON_MAX_VERTS) return 0;
+    int stride = 8 * (int)shapes + 16;
+    if (20 + nv * stride > ico_n) return 0;
+
+    I3dVert *verts = (I3dVert *)malloc((size_t)nv * sizeof(I3dVert));
+    if (!verts) return 0;
+
+    int o = 20;
+    float lo[3] = { 1e9f, 1e9f, 1e9f };
+    float hi[3] = { -1e9f, -1e9f, -1e9f };
+    for (int i = 0; i < nv; i++) {
+        short pos[3], nrm[3], uv[2];
+        unsigned char rgba[4];
+        memcpy(pos, ico_d + o, 6); /* shape 0 */
+        o += 8 * (int)shapes;
+        memcpy(nrm,  ico_d + o, 6); o += 8;
+        memcpy(uv,   ico_d + o, 4); o += 4;
+        memcpy(rgba, ico_d + o, 4); o += 4;
+
+        verts[i].x  = pos[0]; verts[i].y  = pos[1]; verts[i].z  = pos[2];
+        verts[i].nx = nrm[0]; verts[i].ny = nrm[1]; verts[i].nz = nrm[2];
+        verts[i].u  = uv[0];  verts[i].v  = uv[1];
+        verts[i].r  = rgba[0]; verts[i].g = rgba[1]; verts[i].b = rgba[2]; verts[i].a = rgba[3];
+
+        for (int k = 0; k < 3; k++) {
+            float p = (float)pos[k] / 4096.0f;
+            if (p < lo[k]) lo[k] = p;
+            if (p > hi[k]) hi[k] = p;
+        }
+    }
+
+    if (o + 20 > ico_n) { free(verts); return 0; }
+    unsigned int anim_id = 0, nf = 0;
+    memcpy(&anim_id, ico_d + o, 4);
+    memcpy(&nf, ico_d + o + 16, 4);
+    o += 20;
+    if (anim_id != 1 || nf > 1024) { free(verts); return 0; }
+    for (unsigned int f = 0; f < nf; f++) {
+        if (o + 16 > ico_n) { free(verts); return 0; }
+        unsigned int keys_u = 0;
+        memcpy(&keys_u, ico_d + o + 4, 4);
+        o += 16;
+        int keys = (int)keys_u - 1;
+        if (keys < 0) keys = 0;
+        if (keys > 4096 || o + keys * 8 > ico_n) { free(verts); return 0; }
+        o += keys * 8;
+    }
+
+    unsigned short *tex = NULL;
+    int has_tex = (type & 4u) ? 1 : 0;
+    if (has_tex) {
+        tex = (unsigned short *)memalign(64, 128 * 128 * 2);
+        if (!tex) { free(verts); return 0; }
+        if (type & 8u) {
+            if (!ps2_icon_rle(ico_d, ico_n, &o, tex)) {
+                free(tex);
+                free(verts);
+                return 0;
+            }
+        } else if (o + 128 * 128 * 2 <= ico_n) {
+            memcpy(tex, ico_d + o, 128 * 128 * 2);
+        } else {
+            free(tex);
+            free(verts);
+            return 0;
+        }
+        SyncDCache(tex, (unsigned char *)tex + 128 * 128 * 2);
+    }
+
+    float cx = (lo[0] + hi[0]) * 0.5f;
+    float cy = (lo[1] + hi[1]) * 0.5f;
+    float cz = (lo[2] + hi[2]) * 0.5f;
+    float xz = 0.0f, h = (hi[1] - lo[1]) * 0.5f;
+    for (int i = 0; i < nv; i++) {
+        float px = (float)verts[i].x / 4096.0f - cx;
+        float pz = (float)verts[i].z / 4096.0f - cz;
+        float d  = sqrtf(px * px + pz * pz);
+        if (d > xz) xz = d;
+    }
+    float half = (xz > h) ? xz : h;
+    if (half < 0.001f) half = 1.0f;
+
+    SaveIconRam *sl = alloc_ram_slot();
+    snprintf(sl->game_id, sizeof(sl->game_id), "%s", norm_id);
+    sl->nv      = nv;
+    sl->has_tex = has_tex;
+    sl->cx      = cx;
+    sl->cy      = cy;
+    sl->cz      = cz;
+    sl->half    = half;
+    memcpy(sl->light_dir, tmp_ic.light_dir, sizeof(sl->light_dir));
+    memcpy(sl->light_col, tmp_ic.light_col, sizeof(sl->light_col));
+    memcpy(sl->ambient,   tmp_ic.ambient,   sizeof(sl->ambient));
+    sl->tex     = tex;
+    sl->verts   = verts;
+    sl->lru_seq = ++s_lru_counter;
+    log_info("SaveIcon: icone 3D extraido do save '%s' (%d verts, tex=%d)", norm_id, nv, has_tex);
+    return 1;
+}
+
+static unsigned char *read_entire_file(const char *path, int *out_len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 512 * 1024) { fclose(f); return NULL; }
+    unsigned char *buf = (unsigned char *)malloc((size_t)sz);
+    if (!buf) { fclose(f); return NULL; }
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    *out_len = (int)rd;
+    return buf;
+}
+
+static int try_load_from_vmc(const char *vmc_path, const char *norm_id, const char *clean_id, int allow_any)
+{
+    VmcFsHandle *vfs = vmc_fs_open(vmc_path);
+    if (!vfs) return 0;
+
+    VmcSaveEntry *saves = (VmcSaveEntry *)malloc(sizeof(VmcSaveEntry) * 64);
+    if (!saves) { vmc_fs_close(vfs); return 0; }
+
+    int ok = 0;
+    int n = vmc_fs_list_saves(vfs, saves, 64);
+    for (int pass = 0; pass < (allow_any ? 2 : 1) && !ok; pass++) {
+        for (int i = 0; i < n && !ok; i++) {
+            if (pass == 0 && !save_dir_matches_id(saves[i].dir_name, clean_id)) continue;
+
+            char sys_rel[96];
+            snprintf(sys_rel, sizeof(sys_rel), "%s/icon.sys", saves[i].dir_name);
+            uint32_t sys_sz = 0;
+            unsigned char *sys_d = (unsigned char *)vmc_fs_read_file(vfs, sys_rel, &sys_sz);
+            if (!sys_d) continue;
+
+            SaveIconRam tmp_ic;
+            char icon_name[68];
+            if (ps2_icon_sys_parse(sys_d, (int)sys_sz, &tmp_ic, icon_name, sizeof(icon_name))) {
+                char ico_rel[160];
+                snprintf(ico_rel, sizeof(ico_rel), "%s/%s", saves[i].dir_name, icon_name);
+                uint32_t ico_sz = 0;
+                unsigned char *ico_d = (unsigned char *)vmc_fs_read_file(vfs, ico_rel, &ico_sz);
+                if (!ico_d && saves[i].icon_file[0]) {
+                    snprintf(ico_rel, sizeof(ico_rel), "%s/%s", saves[i].dir_name, saves[i].icon_file);
+                    ico_d = (unsigned char *)vmc_fs_read_file(vfs, ico_rel, &ico_sz);
+                }
+                if (ico_d) {
+                    ok = load_ps2_icon_into_ram(norm_id, sys_d, (int)sys_sz, ico_d, (int)ico_sz);
+                    free(ico_d);
+                }
+            }
+            free(sys_d);
+        }
+    }
+
+    free(saves);
+    vmc_fs_close(vfs);
+    return ok;
+}
+
+static int load_ps2_save_icon_local(const char *norm_id)
+{
+    char clean_id[32];
+    strip_alnum_upper(norm_id, clean_id, sizeof(clean_id));
+    if (!clean_id[0]) return 0;
+
+    static const char *s_vmc_roots[] = { "mass:/VMC", "mass0:/VMC", "host:VMC", NULL };
+    for (int r = 0; s_vmc_roots[r]; r++) {
+        char vpath[256];
+        snprintf(vpath, sizeof(vpath), "%s/%s.bin", s_vmc_roots[r], norm_id);
+        if (try_load_from_vmc(vpath, norm_id, clean_id, 1)) return 1;
+
+        snprintf(vpath, sizeof(vpath), "%s/PS2HUB.bin", s_vmc_roots[r]);
+        if (try_load_from_vmc(vpath, norm_id, clean_id, 0)) return 1;
+    }
+
+    static const char *s_mc_roots[] = { "mc0:", "mc1:", NULL };
+    for (int m = 0; s_mc_roots[m]; m++) {
+        char root_dir[16];
+        snprintf(root_dir, sizeof(root_dir), "%s/", s_mc_roots[m]);
+        DIR *d = opendir(root_dir);
+        if (!d) continue;
+
+        struct dirent *ent;
+        int ok = 0;
+        while ((ent = readdir(d)) != NULL && !ok) {
+            if (ent->d_name[0] == '.') continue;
+            if (!save_dir_matches_id(ent->d_name, clean_id)) continue;
+
+            char sys_path[256];
+            snprintf(sys_path, sizeof(sys_path), "%s/%s/icon.sys", s_mc_roots[m], ent->d_name);
+            int sys_sz = 0;
+            unsigned char *sys_d = read_entire_file(sys_path, &sys_sz);
+            if (!sys_d) continue;
+
+            SaveIconRam tmp_ic;
+            char icon_name[68];
+            if (ps2_icon_sys_parse(sys_d, sys_sz, &tmp_ic, icon_name, sizeof(icon_name))) {
+                char ico_path[320];
+                snprintf(ico_path, sizeof(ico_path), "%s/%s/%s", s_mc_roots[m], ent->d_name, icon_name);
+                int ico_sz = 0;
+                unsigned char *ico_d = read_entire_file(ico_path, &ico_sz);
+                if (ico_d) {
+                    ok = load_ps2_icon_into_ram(norm_id, sys_d, sys_sz, ico_d, ico_sz);
+                    free(ico_d);
+                }
+            }
+            free(sys_d);
+        }
+        closedir(d);
+        if (ok) return 1;
+    }
+
+    return 0;
+}
+
+static char s_miss_ids[32][32];
+static int  s_miss_head = 0;
+
+static int is_miss_cached(const char *norm_id)
+{
+    for (int i = 0; i < 32; i++) {
+        if (s_miss_ids[i][0] && strcasecmp(s_miss_ids[i], norm_id) == 0) return 1;
+    }
+    return 0;
+}
+
+static void mark_miss_cached(const char *norm_id)
+{
+    snprintf(s_miss_ids[s_miss_head], sizeof(s_miss_ids[0]), "%s", norm_id);
+    s_miss_head = (s_miss_head + 1) % 32;
+}
+
 /* ─── Thread de Segundo Plano (Nao Bloqueante) ────────────────────────────── */
 
 static void save_icon_thread(void *arg)
@@ -374,15 +702,25 @@ static void save_icon_thread(void *arg)
         snprintf(norm_id, sizeof(norm_id), "%s", s_queue[s_q_head]);
         s_q_head = (s_q_head + 1) % SAVE_ICON_QUEUE_CAP;
 
-        if (find_ram_slot(norm_id)) continue;
+        if (find_ram_slot(norm_id) || is_miss_cached(norm_id)) continue;
+        if (load_ps2_save_icon_local(norm_id)) continue;
         if (load_i3d_from_disk(norm_id)) continue;
 
         LauncherConfig *cfg = ini_get();
-        if (!cfg || !cfg->save_icons_download || !cfg->save_icons_url[0]) continue;
-        if (!net_manager_is_connected() || s_paused) continue;
+        if (!cfg || !cfg->save_icons_download || !cfg->save_icons_url[0]) {
+            mark_miss_cached(norm_id);
+            continue;
+        }
+        if (!net_manager_is_connected() || s_paused) {
+            mark_miss_cached(norm_id);
+            continue;
+        }
 
         ensure_index_loaded();
-        if (!index_contains(norm_id)) continue;
+        if (!index_contains(norm_id)) {
+            mark_miss_cached(norm_id);
+            continue;
+        }
 
         char url[320];
         size_t ulen = strlen(cfg->save_icons_url);
@@ -446,7 +784,7 @@ void save_icon_request(const char *game_id)
     if (!game_id || !game_id[0] || s_paused) return;
     char norm_id[32];
     normalize_id(game_id, norm_id, sizeof(norm_id));
-    if (find_ram_slot(norm_id)) return;
+    if (find_ram_slot(norm_id) || is_miss_cached(norm_id)) return;
 
     int next = (s_q_tail + 1) % SAVE_ICON_QUEUE_CAP;
     if (next == s_q_head) return; /* fila cheia */

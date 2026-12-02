@@ -96,7 +96,14 @@ void theme_apply_hub_icons(int idx);
 #define THEME_KEY_SLYCOOPER  "slycooper"
 
 int  theme_is_sly_cooper(void);
+int  theme_is_techstep(void);
+int  theme_is_dragonball(void);
+int  theme_is_dragonball_z(void);
+int  theme_is_techstep_layout(void);
+void theme_draw_techstep_num(int num, int x, int y, int h, unsigned rgb);
+void theme_draw_techstep_sel(int x, int y, int w, int h, int is_sel, int front);
 void theme_draw_sly_mask(float cx, float cy, float r, unsigned outline_col, unsigned eye_col, int fill);
+void theme_draw_ps_hint_icon(int key_icon, float cx, float cy, unsigned default_ring, unsigned default_icon);
 void theme_halo(int x, int y, int w, int h, unsigned rgb, int grow);
 void theme_cover_update(const unsigned short *pix, int w, int h);
 unsigned theme_accent(void);

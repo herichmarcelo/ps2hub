@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Créditos e Licenças — PS2 HUB</title>
+  <meta name="description" content="Atribuição ao projeto NULD e licenças de terceiros verificadas no repositório do PS2 HUB.">
+  <meta name="theme-color" content="#06070A">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Créditos e Licenças — PS2 HUB">
+  <meta property="og:description" content="Licenças e créditos dos projetos base e bibliotecas utilizadas pelo PS2 HUB.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>PS2 HUB</span>
+        <span class="brand-badge">v1.0.43</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <ul id="nav-links" class="nav-links">
+        <li><a href="index.html">Início</a></li>
+        <li><a href="manual.html">Manual</a></li>
+        <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
+        <li><a href="build.html">Compilar</a></li>
+        <li><a href="changelog.html">Changelog</a></li>
+        <li><a href="creditos.html" aria-current="page">Créditos</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <h1>Créditos e Licenças</h1>
+    <p>
+      O <strong>PS2 HUB</strong> é um projeto independente derivado do conceito, motor gráfico e estrutura de temas do <a href="https://github.com/danielnuld/nuld" rel="noopener">NULD</a> (<code>GPL-3.0</code>). Não é um lançamento oficial do NULD.
+    </p>
+
+    <div class="callout callout-warn">
+      <div class="callout-title">Observação sobre licença na raiz</div>
+      No momento desta documentação, não há arquivo <code>LICENSE</code> na raiz do repositório <code>ps2hub</code>; porém, por herdar código sob <code>GPL-3.0</code> (NULD), a distribuição deve respeitar a <strong>GNU GPL v3.0</strong>.
+    </div>
+
+    <h2>Projetos e Bibliotecas de Terceiros (conferidos no repositório)</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Projeto / Biblioteca</th><th>Uso no PS2 HUB</th><th>Licença verificada</th><th>Origem / Referência</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>NULD</strong></td>
+            <td>Base visual 720p, motor GS, temas e parser de ícones 3D</td>
+            <td>GNU GPL v3.0 (<code>ref_nuld/LICENSE</code>)</td>
+            <td><a href="https://github.com/danielnuld/nuld" rel="noopener">github.com/danielnuld/nuld</a></td>
+          </tr>
+          <tr>
+            <td><strong>OPL / RiptOPL (<code>sysload-opl-launcher</code>)</strong></td>
+            <td>Lançador SMB experimental por argumento (<code>OPNPS2LD.ELF</code>)</td>
+            <td>AFL v3.0 (<code>sysload-opl-launcher/LICENSE</code>)</td>
+            <td><a href="https://github.com/ps2homebrew/Open-PS2-Loader" rel="noopener">Open-PS2-Loader</a></td>
+          </tr>
+          <tr>
+            <td><strong>wLaunchELF</strong></td>
+            <td>Referência para gerenciador Dual-Pane (Filer)</td>
+            <td>AFL v2.0 (<code>ref_wLaunchELF/LICENSE</code>)</td>
+            <td><a href="https://github.com/ps2homebrew/wLaunchELF" rel="noopener">ps2homebrew/wLaunchELF</a></td>
+          </tr>
+          <tr>
+            <td><strong>SMS (Simple Media System)</strong></td>
+            <td>Decodificação de vídeo AVI/MPEG4 (HMS)</td>
+            <td>AFL v2.0 (<code>ref_SMS-master/LICENSE</code>)</td>
+            <td><code>ref_SMS3.0/</code> &amp; <code>ref_SMS-master/</code></td>
+          </tr>
+          <tr>
+            <td><strong>Memory Card Annihilator</strong></td>
+            <td>Referência de formatação/diagnóstico de MC</td>
+            <td>BSD 2-Clause (<code>ref_Memory-Card-Annihilator/LICENSE</code>)</td>
+            <td><code>ref_Memory-Card-Annihilator/</code></td>
+          </tr>
+          <tr>
+            <td><strong>SNESticleRevive</strong></td>
+            <td>Referência/suporte a emulação SNES</td>
+            <td>GNU GPL v3.0 (<code>ref_SNESticleRevive-main/LICENSE</code>)</td>
+            <td><code>ref_SNESticleRevive-main/</code></td>
+          </tr>
+          <tr>
+            <td><strong>PS2SDK &amp; Ports</strong></td>
+            <td>Toolchain EE/IOP, <code>libsmb2</code>, <code>wolfssl</code>, <code>libjpeg</code>, <code>libpng</code>, <code>zlib</code>, <code>libmad</code>, <code>libvorbis</code></td>
+            <td>AFL v2.0 / licenças individuais das libs</td>
+            <td><a href="https://github.com/ps2dev/ps2sdk" rel="noopener">ps2dev/ps2sdk</a></td>
+          </tr>
+          <tr>
+            <td><strong>Neutrino / POPStarter</strong></td>
+            <td>Loaders externos (não incluídos no binário do HUB)</td>
+            <td>Não verificado no repositório (fornecidos pelo usuário)</td>
+            <td><code>SYS-LOAD/neutrino/</code>, <code>SYS-LOAD/pops/</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>PS2 HUB — Créditos e Licenças</span>
+      <span><a href="index.html">Início</a> · <a href="manual.html">Manual</a></span>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

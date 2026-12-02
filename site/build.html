@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Como Compilar — PS2 HUB</title>
+  <meta name="description" content="Instruções verificadas para compilar o PS2 HUB a partir do código-fonte usando Docker (ps2hub-builder) e Makefile.">
+  <meta name="theme-color" content="#06070A">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Como Compilar o PS2 HUB">
+  <meta property="og:description" content="Build reproduzível com container ps2hub-builder, scripts/build.ps1 e estrutura de saída debug/ e Release/.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>PS2 HUB</span>
+        <span class="brand-badge">v1.0.43</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <ul id="nav-links" class="nav-links">
+        <li><a href="index.html">Início</a></li>
+        <li><a href="manual.html">Manual</a></li>
+        <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
+        <li><a href="build.html" aria-current="page">Compilar</a></li>
+        <li><a href="changelog.html">Changelog</a></li>
+        <li><a href="creditos.html">Créditos</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <h1>Como Compilar do Código-Fonte</h1>
+    <p>Comandos e alvos verificados em <code>Dockerfile</code>, <code>Makefile</code> e <code>scripts/build.ps1</code>.</p>
+
+    <h2>1. Pré-requisitos</h2>
+    <ul>
+      <li>Docker instalado (imagem base <code>ps2dev/ps2dev:latest</code> com <code>make</code>, <code>build-base</code> e <code>zip</code>).</li>
+      <li>Build da imagem local <code>ps2hub-builder</code> a partir do <code>Dockerfile</code> na raiz:</li>
+    </ul>
+<pre><code>docker build -t ps2hub-builder .</code></pre>
+
+    <h2>2. Compilação Debug e Release</h2>
+    <p>No Windows (PowerShell), use <code>scripts/build.ps1</code> ou execute o container diretamente:</p>
+<pre><code># Debug (gera debug/launcher.elf e debug/BOOT/BOOT.ELF)
+.\scripts\build.ps1 -Target debug
+
+# Ou diretamente via Docker:
+docker run --rm -v "${PWD}:/src" -w /src ps2hub-builder make -j4
+
+# Release (lê a versão do arquivo VERSION e gera Release/&lt;VERSION&gt;/)
+.\scripts\build.ps1 -Target release</code></pre>
+    <p>A versão do projeto é controlada pelo arquivo <code>VERSION</code> na raiz (atualmente <code>1.0.42</code>). Builds de debug anexam o contador incremental <code>-dev.&lt;APP_BUILD&gt;</code>.</p>
+
+    <h2>3. Compilação do Lançador OPL SMB (<code>sysload-opl-launcher</code>)</h2>
+    <p>O submódulo auxiliar em <code>sysload-opl-launcher/</code> gera <code>OPNPS2LD.ELF</code> de forma independente com o mesmo toolchain <code>ps2dev</code>.</p>
+
+    <h2>4. Como Contribuir</h2>
+    <ul>
+      <li>Abra uma <em>Issue</em> ou <em>Pull Request</em> no repositório <a href="https://github.com/herichmarcelo/ps2hub" rel="noopener">github.com/herichmarcelo/ps2hub</a>.</li>
+      <li>Teste alterações gráficas preferencialmente em PCSX2 (720p) e, sempre que possível, em hardware real.</li>
+      <li>Não inclua IPs privados, credenciais SMB pessoais ou binários proprietários nos commits.</li>
+    </ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>PS2 HUB — Build &amp; Contribuição</span>
+      <span><a href="changelog.html">Changelog</a> · <a href="creditos.html">Créditos</a></span>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

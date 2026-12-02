@@ -121,14 +121,8 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
     x -= lw + 10;
     if (key_icon >= 0) {
-        float rx[34], ry[34];
         float cx = (float)(x - 13), cy = (float)(y + 13);
-        for (int i = 0; i < 34; i++) {
-            rx[i] = cx + 12.0f * cosf(i * 6.28318f / 32.0f);
-            ry[i] = cy + 12.0f * sinf(i * 6.28318f / 32.0f);
-        }
-        gfx_stroke(rx, ry, 34, 1.2f, LABEL);
-        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, ACID);
+        theme_draw_ps_hint_icon(key_icon, cx, cy, LABEL, ACID);
         x -= 26;
     } else {
         int kw = gfx_text_width(&gfx_font_mono, key_text) + 16;
@@ -366,7 +360,11 @@ void hub_update(float dt)
 void hub_draw(void)
 {
     /* 1. FUNDO NULD: OLED profundo (BG) com perspective floor 3D animado */
-    splash_floor(s_time_sec / 3.0f, TEXT, 0x12);
+    if (theme_is_dragonball() || theme_is_techstep_layout() || theme_has_bg_image() || theme_has_animated_bg()) {
+        theme_draw_bg();
+    } else {
+        splash_floor(s_time_sec / 3.0f, TEXT, 0x12);
+    }
 
     /* 2. HEADER NULD: Emblema circular com corte acid (splash_mark) + Título + Badges */
     splash_mark(92.0f, 73.0f, 24.0f);
@@ -393,7 +391,9 @@ void hub_draw(void)
     gfx_text(&gfx_font_mono, GFX_W - 64 - sw, 34, status_str, TEXT2);
 
     /* Linha divisora horizontal padrão NULD (y = 138) */
-    gfx_rect(64, 138, GFX_W - 128, 1, EDGE);
+    if (!theme_is_techstep_layout()) {
+        gfx_rect(64, 138, GFX_W - 128, 1, EDGE);
+    }
 
     /* 3. CARROSSEL NULD: Ordenação por profundidade dinâmica (Depth Sorting)
      * Cards mais distantes do centro são desenhados primeiro.
@@ -449,7 +449,8 @@ void hub_draw(void)
     /* 5. SUBTÍTULO DINÂMICO CENTRALIZADO DO ITEM SELECIONADO */
     const char *sub = i18n(s_hub_keys[s_selected][1]);
     int sub_w = gfx_text_width(&gfx_font_ui, sub);
-    gfx_text(&gfx_font_ui, (GFX_W - sub_w) / 2, (int)dots_y + 18, sub, TEXT);
+    gfx_text(&gfx_font_ui, (GFX_W - sub_w) / 2, (int)dots_y + 18, sub,
+             theme_is_techstep_layout() ? PANEL : TEXT);
 
     /* 6. DOCK BAR AURORA (Caso o tema possua barra inferior translúcida) */
     if (theme_has_footer_bar()) {

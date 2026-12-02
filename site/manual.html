@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manual — PS2 HUB</title>
+  <meta name="description" content="Manual do PS2 HUB: estrutura de pastas no pendrive, launcher.ini, rede SMB2/SMB3, temas, idiomas e solução de problemas.">
+  <meta name="theme-color" content="#06070A">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Manual de Instalação e Uso — PS2 HUB">
+  <meta property="og:description" content="Guia prático de instalação no pendrive, configuração de rede SMB, temas em THEMES/, idiomas e solução de problemas.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>PS2 HUB</span>
+        <span class="brand-badge">v1.0.43</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <ul id="nav-links" class="nav-links">
+        <li><a href="index.html">Início</a></li>
+        <li><a href="manual.html" aria-current="page">Manual</a></li>
+        <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
+        <li><a href="build.html">Compilar</a></li>
+        <li><a href="changelog.html">Changelog</a></li>
+        <li><a href="creditos.html">Créditos</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <h1>Manual de Instalação e Configuração</h1>
+    <p>Todas as pastas e chaves abaixo foram conferidas diretamente em <code>README.md</code>, <code>src/util/ini.c</code>, <code>src/gfx/theme.c</code> e <code>src/util/i18n.c</code>.</p>
+
+    <h2>1. Instalação no Pendrive (FAT32 / exFAT)</h2>
+    <p>Copie o pacote de release para a raiz do pendrive USB (<code>mass:/</code>) ou execute <code>launcher.elf</code> pelo wLaunchELF / FreeMcBoot:</p>
+<pre><code>mass:/
+├── launcher.elf             # Executável principal do PS2 HUB
+├── BOOT/
+│   └── BOOT.ELF             # Stub/forwarder para mc0:/BOOT/BOOT.ELF (IGR / retorno ao HUB)
+├── SYS-CONF/
+│   ├── launcher.ini         # Configurações gerais, rede SMB, GSM e SaveIcons
+│   ├── gsm.ini              # Overrides GSM por jogo (opcional)
+│   └── lang_*.lng           # Arquivos de idioma externos (opcional)
+├── SYS-LOAD/
+│   ├── neutrino/            # neutrino.elf + modules/ + config/
+│   ├── opl/                 # OPNPS2LD.ELF (lançador SMB experimental)
+│   └── pops/                # POPSTARTER.ELF, POPS.ELF, IOPRP252.IMG, POPS_IOX.PAK
+├── DVD/                     # ISOs/ZSOs de PS2 (&gt; 700 MB)
+├── CD/                      # ISOs de PS2 (CD)
+├── COVER/                   # Capas (.jpg, .png ou .c16)
+├── ART/                     # Capas no padrão OPL (&lt;SERIAL&gt;_COV.jpg/.png)
+├── VMC/                     # Virtual Memory Cards (.bin)
+├── THEMES/                  # Temas externos (pasta com theme.ini + fondo.jpg/png)
+└── PADS/                    # Perfis de controles USB HID (.pad)</code></pre>
+
+    <h2>2. Configuração (<code>SYS-CONF/launcher.ini</code>)</h2>
+    <p>Exemplo usando valores fictícios de rede local (<code>192.168.0.10</code> / share <code>PS2SMB</code>):</p>
+<pre><code>[network]
+mode=0
+ip=192.168.0.10
+mask=255.255.255.0
+gateway=192.168.0.1
+dns=192.168.0.1
+smb_server=192.168.0.20
+smb_port=445
+smb_share=PS2SMB
+smb_user=
+smb_password=
+
+[launcher]
+theme=nuld
+language=pt
+cover_download=1
+save_icons_download=0</code></pre>
+    <p>Em <code>[network]</code>, <code>mode=0</code> ativa DHCP automático (<code>net_manager.c</code>) e <code>mode=1</code> usa IP estático.</p>
+
+    <h2>3. Temas</h2>
+    <p>O PS2 HUB possui <strong>13 temas nativos</strong> definidos em <code>src/gfx/theme.c</code>:</p>
+    <ul>
+      <li><code>Torres</code>, <code>NULD</code>, <code>Cristal</code>, <code>Aurora</code>, <code>Liquid</code>, <code>Onda</code>, <code>Orbit</code>, <code>Techstep</code>, <code>Dragon Ball</code>, <code>Wireframe</code>, <code>Neuro</code>, <code>Fosforo</code> e <code>Papel</code>.</li>
+    </ul>
+    <p>Temas externos são lidos de <code>mass:/THEMES/&lt;tema&gt;/</code>, <code>mass:/THEME/&lt;tema&gt;/</code>, <code>mass:/nuld/themes/&lt;tema&gt;/</code> ou <code>host:THEMES/&lt;tema&gt;/</code>. Cada pasta contém <code>theme.ini</code> (paleta <code>[colores]</code>, <code>nombre</code> e <code>base</code>) e opcionalmente <code>fondo.jpg</code> ou <code>fondo.png</code> (1280×720, limite de 4 MB em <code>theme_load_bg_image()</code>; <code>fondo.jpg</code> é preferido por carregar mais rápido).</p>
+
+    <h2>4. Idiomas</h2>
+    <p>Definidos em <code>src/util/i18n.c</code>:</p>
+    <ul>
+      <li><strong>Português (BR):</strong> embutido por padrão (<code>LANG_PT_BR</code>).</li>
+      <li><strong>Idiomas via arquivo <code>.lng</code> em <code>SYS-CONF/</code>:</strong> <code>lang_en.lng</code> (<code>English (US)</code>), <code>lang_es.lng</code> (<code>Espanol</code>), <code>lang_fr.lng</code> (<code>Francais</code>), <code>lang_it.lng</code> (<code>Italiano</code>) e <code>lang_de.lng</code> (<code>Deutsch</code>).</li>
+    </ul>
+
+    <h2>5. Solução de Problemas</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Sintoma</th><th>Causa comum</th><th>O que verificar</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Jogos não aparecem na lista</td>
+            <td>Pastas fora do padrão ou extensão inválida</td>
+            <td>Coloque <code>.iso</code>/<code>.zso</code> em <code>DVD/</code> ou <code>CD/</code>.</td>
+          </tr>
+          <tr>
+            <td>Capa personalizada substituída</td>
+            <td>Versões anteriores ignoravam <code>.c16</code> ou nome sem serial</td>
+            <td>Atualize para <code>v1.0.43+</code>; capas <code>.jpg</code>/<code>.png</code> em <code>COVER/</code> ou <code>ART/</code> têm prioridade sobre <code>.c16</code>.</td>
+          </tr>
+          <tr>
+            <td>SMB não conecta no Windows 11</td>
+            <td>Firewall ou compartilhamento protegido por senha</td>
+            <td>Libere porta TCP <code>445</code>, confira <code>smb_server</code> e share <code>PS2SMB</code> sem espaços inválidos.</td>
+          </tr>
+          <tr>
+            <td>Tema externo não carrega imagem</td>
+            <td>Arquivo acima de 4 MB ou nome incorreto</td>
+            <td>Use <code>fondo.jpg</code> em 1280×720 RGB abaixo de 4 MB dentro de <code>THEMES/&lt;nome&gt;/</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>PS2 HUB — Manual</span>
+      <span><a href="index.html">Início</a> · <a href="smb-opl.html">SMB &amp; OPL</a></span>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

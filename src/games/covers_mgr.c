@@ -745,8 +745,14 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
 
     FILE *f = NULL;
 
-    /* 1. Busca rápida direta por fopen */
+    /* 1. Busca rápida direta por fopen (somente em pastas que existem) */
     for (int d = 0; d < dir_count && !f; d++) {
+        DIR *chk = opendir(dir_sub[d]);
+        if (!chk) {
+            dir_sub[d][0] = '\0';
+            continue;
+        }
+        closedir(chk);
         for (int c = 0; c < cand_count && !f; c++) {
             for (int ex = 0; exts[ex] && !f; ex++) {
                 char test_path[512];
@@ -765,6 +771,7 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
 
     /* 2. Fallback case-insensitive via opendir */
     for (int d = 0; d < dir_count && !f; d++) {
+        if (!dir_sub[d][0]) continue;
         DIR *dp = opendir(dir_sub[d]);
         if (!dp) continue;
 
@@ -813,7 +820,52 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
     return f;
 }
 
-/* ─── Checagem de Capas Existentes (.jpg e .png) ───────────────────────────── */
+/* ─── Checagem de Capas Existentes (.jpg, .png e .c16) ────────────────────── */
+static int covers_has_c16(const char *serial)
+{
+    if (!serial || !serial[0]) return 0;
+
+    char part1[96] = "", part2[96] = "";
+    const char *pipe = strchr(serial, '|');
+    if (pipe) {
+        size_t p1_len = (size_t)(pipe - serial);
+        if (p1_len >= sizeof(part1)) p1_len = sizeof(part1) - 1;
+        memcpy(part1, serial, p1_len);
+        part1[p1_len] = '\0';
+        snprintf(part2, sizeof(part2), "%s", pipe + 1);
+    } else {
+        snprintf(part1, sizeof(part1), "%s", serial);
+    }
+
+    char dash[32] = "", opl[32] = "";
+    if (part1[0]) {
+        covers_serial_to_dash(part1, dash, sizeof(dash));
+        covers_serial_to_opl(part1, opl, sizeof(opl));
+    }
+
+    const char *roots[5] = { get_active_root(), "mass:", "mass0:", "mass1:", "host:" };
+    const char *ids[4]   = { dash, opl, part1, part2 };
+    const char *sfxs[2]  = { "", "_s" };
+
+    for (int r = 0; r < 5; r++) {
+        if (!roots[r] || !roots[r][0]) continue;
+        for (int k = 0; k < 4; k++) {
+            if (!ids[k][0]) continue;
+            for (int s = 0; s < 2; s++) {
+                char path[256];
+                snprintf(path, sizeof(path), "%s/COVER/%s%s.c16", roots[r], ids[k], sfxs[s]);
+                FILE *f = fopen(path, "rb");
+                if (!f) continue;
+                unsigned hdr[4] = {0};
+                int valid = (fread(hdr, 16, 1, f) == 1 && memcmp(hdr, "C16\0", 4) == 0);
+                fclose(f);
+                if (valid) return 1;
+            }
+        }
+    }
+    return 0;
+}
+
 int covers_has_cover(const char *serial, int is_square)
 {
     (void)is_square;
@@ -824,7 +876,7 @@ int covers_has_cover(const char *serial, int is_square)
         fclose(f);
         return 1;
     }
-    return 0;
+    return covers_has_c16(serial);
 }
 
 int covers_has_emu_cover(const char *cover_dir, const char *slug, const char *stem)
@@ -2075,7 +2127,9 @@ static void covers_dl_thread(void *arg)
                 int sq = (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS);
                 char dash[32];
                 covers_serial_to_dash(g->game_id, dash, sizeof(dash));
-                if (!covers_has_cover(g->game_id, sq) && !covers_failure_cache_has("PS2", dash)) {
+                char key[192];
+                snprintf(key, sizeof(key), "%s|%s", g->game_id, g->filename);
+                if (!covers_has_cover(key, sq) && !covers_failure_cache_has("PS2", dash)) {
                     games_missing++;
                 }
             }
@@ -2148,8 +2202,10 @@ static void covers_dl_thread(void *arg)
                 int sq = (is_ps1 || g->platform == PLATFORM_APPS);
                 char dash[32];
                 covers_serial_to_dash(g->game_id, dash, sizeof(dash));
+                char key[192];
+                snprintf(key, sizeof(key), "%s|%s", g->game_id, g->filename);
 
-                if (covers_has_cover(g->game_id, sq)) continue;
+                if (covers_has_cover(key, sq)) continue;
                 if (covers_failure_cache_has("PS2", dash)) continue;
 
                 if (net_manager_is_connected()) {

@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Changelog — PS2 HUB</title>
+  <meta name="description" content="Histórico de versões do PS2 HUB baseado em VERSION, CHANGELOG.md e tags Git do repositório.">
+  <meta name="theme-color" content="#06070A">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Changelog — PS2 HUB">
+  <meta property="og:description" content="Registro de alterações do PS2 HUB seguindo Keep a Changelog e Versionamento Semântico.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>PS2 HUB</span>
+        <span class="brand-badge">v1.0.43</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <ul id="nav-links" class="nav-links">
+        <li><a href="index.html">Início</a></li>
+        <li><a href="manual.html">Manual</a></li>
+        <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
+        <li><a href="build.html">Compilar</a></li>
+        <li><a href="changelog.html" aria-current="page">Changelog</a></li>
+        <li><a href="creditos.html">Créditos</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <h1>Changelog</h1>
+    <p>Baseado em <code>VERSION</code> (<code>1.0.43</code>) e <code>CHANGELOG.md</code> (formato Keep a Changelog / SemVer).</p>
+
+    <article class="card" style="margin-bottom: 1rem;">
+      <h3>[1.0.43] — 2026-12-02</h3>
+      <ul>
+        <li><strong>Adicionado:</strong> Tema Dragon Ball Z (<code>dragonballz</code>) com tags inclinadas, card inclinado do Memory Card Virtual com leitura real de saves/KB via <code>vmc_fs</code>, aura dourada, ticker inferior e botões PlayStation coloridos em todos os menus.</li>
+        <li><strong>Adicionado:</strong> Extração nativa de ícones 3D de saves (<code>icon.sys</code> + modelo 3D) de VMCs e MCs físicos (<code>mc0:</code>/<code>mc1:</code>), exibidos nas vistas Carrossel, Grade e Lista.</li>
+        <li><strong>Adicionado:</strong> Site de documentação em <code>site/</code> e workflow GitHub Pages (<code>.github/workflows/pages.yml</code>).</li>
+        <li><strong>Corrigido:</strong> Renderização de <code>gfx_mesh()</code> quando <code>mesh_z &lt; 0</code> por limite de VRAM.</li>
+        <li><strong>Corrigido:</strong> Verificação de <code>.c16</code> em <code>covers_has_cover()</code> (evita re-downloads), prioridade do cache rápido <code>.c16</code> e salto de pastas inexistentes em <code>covers_find_file()</code>.</li>
+        <li><strong>Corrigido:</strong> Vista em Lista no tema Dragon Ball Z (laranja/azul) e tela da Loja em modo <em>Em desenvolvimento</em> com retorno pelo botão <code>X</code>.</li>
+      </ul>
+    </article>
+
+    <article class="card" style="margin-bottom: 1rem;">
+      <h3>[1.0.18] — 2026-11-27</h3>
+      <ul>
+        <li><strong>Adicionado:</strong> Mapeador Visual Interativo de Controles USB HID (<code>SCREEN_WIZARD</code>) com calibração automática e gravação em <code>PADS/</code>.</li>
+        <li><strong>Adicionado:</strong> Tema Sly Cooper — Master Thief Edition com ícones HD dedicados.</li>
+        <li><strong>Corrigido:</strong> Correção de travamento no Graphics Synthesizer (PCSX2 e hardware real) e estabilização a 60 FPS.</li>
+      </ul>
+    </article>
+
+    <article class="card">
+      <h3>[1.0.0] — 2026-11-25</h3>
+      <ul>
+        <li><strong>Adicionado:</strong> Separação de compilação <code>debug/</code> e <code>Release/&lt;VERSION&gt;/</code>, versionamento via <code>VERSION</code>, <code>SHA256SUMS.txt</code> e pacote ZIP.</li>
+        <li><strong>Adicionado:</strong> Suporte a SMB2/SMB3 via <code>libsmb2</code>, controles USB HID (<code>.pad</code>), emuladores (SNES, Mega Drive, PS1 POPS) e interface 720p a 60 FPS.</li>
+      </ul>
+    </article>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>PS2 HUB — Changelog</span>
+      <span><a href="creditos.html">Créditos e Licenças</a> · <a href="index.html">Início</a></span>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

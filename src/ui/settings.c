@@ -650,23 +650,8 @@ static int hint_btn_at(int x, int y, int key_icon, const char *key_text, const c
     x -= lw + 10;
 
     if (key_icon >= 0) {
-        float rx[34], ry_arr[34];
         float cx = (float)(x - 13), cy = (float)(y + 13);
-        for (int i = 0; i < 34; i++) {
-            rx[i]     = cx + s_circ_dx[i];
-            ry_arr[i] = cy + s_circ_dy[i];
-        }
-        unsigned icon_col = ACID;
-        unsigned ring_col = LABEL;
-        if (theme_is_sly_cooper()) {
-            ring_col = 0x00A2FF;
-            if (key_icon == UI_CROSS_14) icon_col = 0x38BDF8;      /* Blue Cross */
-            else if (key_icon == UI_CIRCLE_14) icon_col = 0xF87171; /* Red Circle */
-            else if (key_icon == UI_TRIANGLE_14) icon_col = 0x4ADE80; /* Green Triangle */
-            else if (key_icon == UI_SQUARE_14) icon_col = 0xC084FC;   /* Purple Square */
-        }
-        gfx_stroke(rx, ry_arr, 34, 1.2f, ring_col);
-        gfx_icon(key_icon, (int)cx - 7, (int)cy - 7, icon_col);
+        theme_draw_ps_hint_icon(key_icon, cx, cy, LABEL, ACID);
         x -= 26;
     } else {
         int kw = gfx_text_width(&gfx_font_mono, key_text) + 16;

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMB &amp; OPL por Argumento — PS2 HUB</title>
+  <meta name="description" content="Como funciona o lançamento experimental de jogos SMB2/SMB3 via OPNPS2LD.ELF (sysload-opl-launcher) por argumento no PS2 HUB.">
+  <meta name="theme-color" content="#06070A">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Lançamento SMB via OPL por Argumento — PS2 HUB">
+  <meta property="og:description" content="Contrato de argv, geração automática de conf_network.cfg, estrutura da share SMB2/3 e estado experimental.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>PS2 HUB</span>
+        <span class="brand-badge">v1.0.43</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <ul id="nav-links" class="nav-links">
+        <li><a href="index.html">Início</a></li>
+        <li><a href="manual.html">Manual</a></li>
+        <li><a href="smb-opl.html" aria-current="page">SMB &amp; OPL</a></li>
+        <li><a href="build.html">Compilar</a></li>
+        <li><a href="changelog.html">Changelog</a></li>
+        <li><a href="creditos.html">Créditos</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <h1>Lançamento SMB via OPL por Argumento <span class="badge badge-exp">Experimental</span></h1>
+
+    <div class="callout callout-warn">
+      <div class="callout-title">Estado do recurso: EXPERIMENTAL / sem teste completo em hardware real</div>
+      O módulo <code>src/games/opl_smb.c</code> e o binário auxiliar <code>SYS-LOAD/opl/OPNPS2LD.ELF</code> (<code>sysload-opl-launcher</code>, derivado do RiptOPL sob AFL 3.0) são <strong>experimentais</strong> e ainda não passaram por validação completa em todas as revisões de console PlayStation 2.
+    </div>
+
+    <h2>1. Contrato de Argumentos (<code>argv</code>)</h2>
+    <p>Verificado em <code>opl_smb_build_argv()</code> (<code>src/games/opl_smb.c:164-210</code>):</p>
+<pre><code>OPNPS2LD.ELF &lt;iso&gt; &lt;gameid&gt; &lt;CD|DVD&gt; smb</code></pre>
+    <ul>
+      <li><code>argv[0]</code>: caminho do executável (<code>SYS-LOAD/opl/OPNPS2LD.ELF</code>).</li>
+      <li><code>argv[1]</code>: apenas o nome do arquivo <code>.iso</code> ou <code>.zso</code> (sem subpastas).</li>
+      <li><code>argv[2]</code>: Game ID no formato <code>XXXX_NNN.NN</code> (ex.: <code>SLUS_210.65</code>).</li>
+      <li><code>argv[3]</code>: tipo de mídia, exatamente <code>CD</code> ou <code>DVD</code>.</li>
+      <li><code>argv[4]</code>: modo fixo <code>"smb"</code>.</li>
+    </ul>
+    <p><em>Nota verificada no código:</em> parâmetros extras como <code>mode=&lt;hex&gt;</code> ou <code>return=&lt;elf&gt;</code> não são passados pela função atual <code>opl_smb_build_argv()</code>.</p>
+
+    <h2>2. Sincronização de <code>conf_network.cfg</code></h2>
+    <p>Antes de executar o OPL, <code>write_opl_network_cfg_file()</code> (<code>src/games/opl_smb.c:290-367</code>) grava <code>conf_network.cfg</code> na pasta do <code>OPNPS2LD.ELF</code> (e em <code>mc0:/OPL/conf_network.cfg</code>, se a pasta existir), preservando chaves não gerenciadas. Se o HUB já obteve IP via DHCP, ele grava <code>ps2_ip_use_dhcp=0</code> com o IP ativo para evitar renegociação de DHCP no OPL.</p>
+<pre><code>eth_linkmode=0
+ps2_ip_use_dhcp=0
+ps2_ip_addr=192.168.0.10
+ps2_netmask=255.255.255.0
+ps2_gateway=192.168.0.1
+ps2_dns=192.168.0.1
+smb_share_use_nbns=0
+smb_share_nb_addr=
+smb_ip=192.168.0.20
+smb_port=445
+smb_share=PS2SMB
+smb_user=
+smb_pass=</code></pre>
+
+    <h2>3. Requisitos e Limitações</h2>
+    <ul>
+      <li>Servidor compatível com <strong>SMB2/SMB3</strong> (ou SMBv1 como fallback) na porta <code>445</code>, com estrutura <code>DVD/</code> e <code>CD/</code> dentro da share (ex.: <code>PS2SMB</code>).</li>
+      <li>ISOs em dispositivo local <code>mass:</code> via OPL por argumento ainda não estão cobertas por este fluxo (use Neutrino para USB/MX4SIO).</li>
+    </ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>PS2 HUB — SMB &amp; OPL</span>
+      <span><a href="manual.html">Manual</a> · <a href="build.html">Compilar</a></span>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

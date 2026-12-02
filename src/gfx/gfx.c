@@ -717,12 +717,12 @@ static void ad(unsigned long long v, int reg) { PACK_GIFTAG(q, v, reg); q++; }
 // that target is drawn as a CT16 texture whose cleared texels have A = 0 -> transparent (TEXA), so only the mesh shows
 int gfx_mesh(const unsigned short *tex, const gfx_vtx *v, int n, int x, int y)
 {
-	if (mesh_z < 0 || slot < 0) return 0;
+	if (mesh_fb < 0 || slot < 0) return 0;
 	if (tex) band(tex, 128, 128); // through the cover slot; PATH3 keeps earlier draws ahead of the upload
 	else flush();
 	if (!room(24 + n * 3)) return 0;
 	ad(GS_SET_FRAME(mesh_fb >> 11, 1, GS_PSM_16, 0), GS_REG_FRAME);
-	ad(GS_SET_ZBUF(mesh_z >> 11, GS_ZBUF_16, 0), GS_REG_ZBUF);
+	ad(mesh_z >= 0 ? GS_SET_ZBUF(mesh_z >> 11, GS_ZBUF_16, 0) : GS_SET_ZBUF(0, 0, 1), GS_REG_ZBUF);
 	ad(GS_SET_SCISSOR(0, 63, 0, 63), GS_REG_SCISSOR);
 	ad(GS_SET_FBA(0), GS_REG_FBA); // the environment's FBA = 1 would set A on the cleared texels too
 	ad(GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, ZTEST_METHOD_ALLPASS), GS_REG_TEST);
@@ -730,7 +730,7 @@ int gfx_mesh(const unsigned short *tex, const gfx_vtx *v, int n, int x, int y)
 	rgba_a(0, 0);
 	xyz16(0, 0);
 	xyz16(64 << 4, 64 << 4);
-	ad(GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, ZTEST_METHOD_GREATER_EQUAL), GS_REG_TEST);
+	ad(GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, mesh_z >= 0 ? ZTEST_METHOD_GREATER_EQUAL : ZTEST_METHOD_ALLPASS), GS_REG_TEST);
 	if (tex) {
 		filter(1); // 128x128 texture on a ~56 px mesh: bilinear
 		cur_tex0 = GS_SET_TEX0(slot >> 6, SLOT_W / 64, GS_PSM_16, 7, 7, 0, 0, 0, 0, 0, 0, 0);
