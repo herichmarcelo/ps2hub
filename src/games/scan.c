@@ -2,6 +2,7 @@
 #include "games/iso9660.h"
 #include "games/covers_mgr.h"
 #include "fs/hdd_manager.h"
+#include "irx/irx_modules.h"
 #include "net/smb_manager.h"
 #include "util/log.h"
 
@@ -211,6 +212,9 @@ int games_scan_quick(void)
     s_total_games = 0;
     log_info("Iniciando varredura rapida de boot (USB, MX4SIO, HostFS)...");
 
+    /* Garante driver MX4SIO ativo antes de varrer mass0..mass3 */
+    mx4sio_ensure_loaded();
+
     /* 1. Se g_boot_path estiver definido, escaneia relativo ao executável */
     if (g_boot_path[0] != '\0') {
         char base[256];
@@ -226,14 +230,18 @@ int games_scan_quick(void)
         }
 
         GameDevice dev = DEV_HOST;
-        if (strncmp(base, "mass:", 5) == 0 || strncmp(base, "mass0:", 6) == 0)
-            dev = DEV_USB;
-        else if (strncmp(base, "mass1:", 6) == 0)
-            dev = DEV_MX4SIO;
-        else if (strncmp(base, "mc0:", 4) == 0 || strncmp(base, "mc1:", 4) == 0)
+        if (strncmp(base, "mass:", 5) == 0) {
+            dev = mx4sio_is_mass_unit(0) ? DEV_MX4SIO : DEV_USB;
+        } else if (strncmp(base, "mass", 4) == 0 && base[4] >= '0' && base[4] <= '3' && base[5] == ':') {
+            int unit = base[4] - '0';
+            dev = mx4sio_is_mass_unit(unit) ? DEV_MX4SIO : DEV_USB;
+        } else if (strncmp(base, "mc0:", 4) == 0 || strncmp(base, "mc1:", 4) == 0) {
             dev = DEV_OTHER;
-        else if (strncmp(base, "hdd0:", 5) == 0)
+        } else if (strncmp(base, "hdd0:", 5) == 0) {
             dev = DEV_HDD;
+        } else if (strncmp(base, "mmce", 4) == 0) {
+            dev = DEV_MMCE; /* antes caia em DEV_HOST: jogos do MMCE eram tratados como host: (PCSX2) */
+        }
 
         char path_buf[300];
         snprintf(path_buf, sizeof(path_buf), "%s/DVD", base);
@@ -243,27 +251,32 @@ int games_scan_quick(void)
         scan_directory(path_buf, 0, dev);
     }
 
-    /* 2. Pastas rápidas de mídias externas (somente CD e DVD para jogos PS2) */
+    /* 2. Unidades BDM (USB e MX4SIO em mass0..mass3 + alias mass:) */
+    for (int unit = 0; unit < 4; unit++) {
+        GameDevice dev = mx4sio_is_mass_unit(unit) ? DEV_MX4SIO : DEV_USB;
+        char dir_buf[24];
+        snprintf(dir_buf, sizeof(dir_buf), "mass%d:DVD", unit);
+        scan_directory(dir_buf, 0, dev);
+        snprintf(dir_buf, sizeof(dir_buf), "mass%d:/DVD", unit);
+        scan_directory(dir_buf, 0, dev);
+        snprintf(dir_buf, sizeof(dir_buf), "mass%d:CD", unit);
+        scan_directory(dir_buf, 0, dev);
+        snprintf(dir_buf, sizeof(dir_buf), "mass%d:/CD", unit);
+        scan_directory(dir_buf, 0, dev);
+    }
+    {
+        GameDevice dev0 = mx4sio_is_mass_unit(0) ? DEV_MX4SIO : DEV_USB;
+        scan_directory("mass:DVD",  0, dev0);
+        scan_directory("mass:/DVD", 0, dev0);
+        scan_directory("mass:CD",   0, dev0);
+        scan_directory("mass:/CD",  0, dev0);
+    }
+
+    /* 3. Pastas rápidas de HostFS / PCSX2 (somente CD e DVD para jogos PS2) */
     static const struct {
         const char *path;
         GameDevice  dev;
     } s_quick_targets[] = {
-        /* Pen Drive USB (mass: e mass0:) */
-        { "mass:DVD",            DEV_USB },
-        { "mass:/DVD",           DEV_USB },
-        { "mass0:DVD",           DEV_USB },
-        { "mass0:/DVD",          DEV_USB },
-        { "mass:CD",             DEV_USB },
-        { "mass:/CD",            DEV_USB },
-        { "mass0:CD",            DEV_USB },
-        { "mass0:/CD",           DEV_USB },
-
-        /* MX4SIO (mass1:) */
-        { "mass1:DVD",           DEV_MX4SIO },
-        { "mass1:/DVD",          DEV_MX4SIO },
-        { "mass1:CD",            DEV_MX4SIO },
-        { "mass1:/CD",           DEV_MX4SIO },
-
         /* PCSX2 HostFS e caminhos locais */
 #ifdef DEBUG_BUILD
         { "debug/DVD",           DEV_HOST },

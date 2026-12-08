@@ -34,7 +34,8 @@ typedef enum {
     DEV_HOST = 2,
     DEV_MX4SIO = 3,
     DEV_OTHER = 4,
-    DEV_SMB = 5
+    DEV_SMB = 5,
+    DEV_MMCE = 6 /* SD2PSX / MemCard PRO 2 (mmce0:/mmce1:), sistema de arquivos no proprio cartao */
 } GameDevice;
 
 typedef struct {

@@ -8,6 +8,9 @@
 /* Inicializa o gerenciador de capas e a thread assíncrona de carregamento */
 void covers_mgr_init(void);
 
+/* Encerra threads de capas antes de carregar outro ELF */
+void covers_shutdown(void);
+
 /* Atualiza o contador de frames do gerenciador de capas (chamado 1x por frame no renderizador) */
 void covers_frame_tick(void);
 

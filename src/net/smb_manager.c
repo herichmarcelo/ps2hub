@@ -708,8 +708,15 @@ int64_t smb_manager_stream_seek(SmbStreamFile *f, int64_t offset, int whence)
     if (!f) return -1;
     if (f->is_smb2) {
         if (!s_smb2_ctx || !f->fh2) return -1;
+        int64_t adj_off = offset;
+        int adj_whence = whence;
+        if (whence == SEEK_END) {
+            adj_off = (int64_t)f->size + offset;
+            if (adj_off < 0) adj_off = 0;
+            adj_whence = SEEK_SET;
+        }
         uint64_t cur = 0;
-        int64_t res = smb2_lseek(s_smb2_ctx, f->fh2, offset, whence, &cur);
+        int64_t res = smb2_lseek(s_smb2_ctx, f->fh2, adj_off, adj_whence, &cur);
         if (res >= 0) {
             f->pos = cur;
             return (int64_t)cur;

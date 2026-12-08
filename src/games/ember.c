@@ -15,6 +15,8 @@
 #include <elf-loader.h>
 
 static const char *s_ember_candidates[] = {
+    "mmce0:/SYS-LOAD/ember/ember.elf",
+    "mmce0:/SYS-LOAD/ember/launcher.elf",
     "mass:/SYS-LOAD/ember/ember.elf",
     "mass0:/SYS-LOAD/ember/ember.elf",
     "mass1:/SYS-LOAD/ember/ember.elf",

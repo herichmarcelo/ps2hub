@@ -440,10 +440,10 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media)
     gfx_begin();
     gfx_rect(0, 0, GFX_W, GFX_H, BG);
     int tw = gfx_text_width(&gfx_font_title, iso);
-    gfx_text(&gfx_font_title, (GFX_W - tw) / 2, 320, iso, TEXT);
+    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 320 / GFX_H, iso, TEXT);
     const char *launch_str = "INICIANDO VIA OPL (SMB)...";
     int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (GFX_W - lw) / 2, 370, launch_str, 0x4ADE80);
+    gfx_text(&gfx_font_mono, (gfx_w() - lw) / 2, gfx_h() * 370 / GFX_H, launch_str, 0x4ADE80);
     gfx_end();
     gfx_flip();
 

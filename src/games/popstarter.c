@@ -233,9 +233,11 @@ int popstarter_find_base_elf(char *out_path, int max_len)
 
 void popstarter_show_error_modal(const char *title, const char *msg)
 {
-    const int mw = 740, mh = 220;
-    const int mx = (GFX_W - mw) / 2;
-    const int my = (GFX_H - mh) / 2;
+    int mw = 740, mh = 220;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     sound_play(SFX_EDGE, 85);
 
@@ -248,7 +250,7 @@ void popstarter_show_error_modal(const char *title, const char *msg)
 
         gfx_begin();
         gfx_alpha(0x90);
-        gfx_rect(0, 0, GFX_W, GFX_H, BG);
+        gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
         gfx_rect(mx, my, mw, mh, PANEL);
         gfx_rect(mx, my, mw, 1, 0xFF5252);
@@ -273,9 +275,11 @@ void popstarter_show_error_modal(const char *title, const char *msg)
 
 int popstarter_show_debug_screen(const char *real_elf, const char *fake_argv, const PopsValidation *v)
 {
-    const int mw = 860, mh = 430;
-    const int mx = (GFX_W - mw) / 2;
-    const int my = (GFX_H - mh) / 2;
+    int mw = 860, mh = 430;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     sound_play(SFX_PANEL, 80);
 
@@ -292,7 +296,7 @@ int popstarter_show_debug_screen(const char *real_elf, const char *fake_argv, co
 
         gfx_begin();
         gfx_alpha(0x95);
-        gfx_rect(0, 0, GFX_W, GFX_H, BG);
+        gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
         gfx_rect(mx, my, mw, mh, PANEL);
         gfx_rect(mx, my, mw, 2, ACID);
@@ -442,12 +446,12 @@ int popstarter_launch(const GameItem *game)
 
     /* 8. Feedback visual na tela */
     gfx_begin();
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
     int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (GFX_W - tw) / 2, 300, game->title, TEXT);
+    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 300 / GFX_H, game->title, TEXT);
     const char *st_msg = "INICIANDO PLAYSTATION (POPS)...";
     int sw = gfx_text_width(&gfx_font_mono, st_msg);
-    gfx_text(&gfx_font_mono, (GFX_W - sw) / 2, 355, st_msg, ACID);
+    gfx_text(&gfx_font_mono, (gfx_w() - sw) / 2, gfx_h() * 355 / GFX_H, st_msg, ACID);
     gfx_end();
     gfx_flip();
 

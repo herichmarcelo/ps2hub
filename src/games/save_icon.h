@@ -7,6 +7,9 @@ void save_icon_init(void);
 /* Pausa/retoma downloads de rede (pausar antes de lancar qualquer jogo) */
 void save_icon_set_paused(int paused);
 
+/* Encerra a thread de icones de save antes de lancar um ELF */
+void save_icon_shutdown(void);
+
 /* Solicita carregamento (cache local primeiro, depois rede se constar no index.txt) */
 void save_icon_request(const char *game_id);
 

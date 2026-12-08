@@ -40,6 +40,7 @@ static char       s_loaded_console[32] = {0};
 
 /* Raízes de busca para dispositivos de armazenamento */
 static const char *s_search_roots[] = {
+    "mmce0:/",
     "mass:/",
     "mass0:/",
 #ifdef DEBUG_BUILD
@@ -899,12 +900,12 @@ int emu_launch_game(const char *console_id, const GameItem *game)
     gfx_begin();
     gfx_rect(0, 0, GFX_W, GFX_H, BG);
     int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (GFX_W - tw) / 2, 300, game->title, TEXT);
+    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 300 / GFX_H, game->title, TEXT);
 
     char launch_str[128];
     snprintf(launch_str, sizeof(launch_str), "INICIANDO %s...", c->name);
     int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (GFX_W - lw) / 2, 355, launch_str, ACID);
+    gfx_text(&gfx_font_mono, (gfx_w() - lw) / 2, gfx_h() * 355 / GFX_H, launch_str, ACID);
     gfx_end();
     gfx_flip();
 

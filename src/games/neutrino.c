@@ -1,4 +1,5 @@
 #include "games/neutrino.h"
+#include "games/covers_mgr.h"
 #include "games/gsm.h"
 #include "games/save_icon.h"
 #include "loader.h"
@@ -13,6 +14,7 @@
 #include "fs/hdd_manager.h"
 #include "fs/vmc.h"
 #include "fs/boot_installer.h"
+#include "irx/irx_modules.h"
 #include "util/ini.h"
 
 #include <stdio.h>
@@ -33,6 +35,11 @@
 
 static const char *s_neutrino_search_paths[] = {
     /* Prioridade 1: Estrutura oficial SYS-LOAD (pasta neutrino/ ou raiz de SYS-LOAD/) */
+    "mmce0:/SYS-LOAD/neutrino/neutrino.elf",
+    "mmce0:/SYS-LOAD/neutrino/NEUTRINO.ELF",
+    "mmce0:/SYS-LOAD/neutrino.elf",
+    "mmce0:/SYS-LOAD/NEUTRINO.ELF",
+
     "mass:/SYS-LOAD/neutrino/neutrino.elf",
     "mass:/SYS-LOAD/neutrino/NEUTRINO.ELF",
     "mass:/SYS-LOAD/neutrino.elf",
@@ -267,22 +274,31 @@ int opl_find_elf(char *out_path, int max_len)
     return -1;
 }
 
-static void convert_to_neutrino_dvd_arg(const char *full_path, char *out_arg, int max_len)
+static void convert_to_neutrino_dvd_arg(const char *full_path, GameDevice dev, char *out_arg, int max_len)
 {
-    /* Converte mass:/DVD/Game.iso -> usb:DVD/Game.iso */
-    if (strncmp(full_path, "mass:/", 6) == 0) {
-        snprintf(out_arg, max_len, "-dvd=usb:%s", full_path + 6);
-    } else if (strncmp(full_path, "mass0:/", 7) == 0) {
-        snprintf(out_arg, max_len, "-dvd=usb:%s", full_path + 7);
-    } else if (strncmp(full_path, "mass:", 5) == 0) {
-        snprintf(out_arg, max_len, "-dvd=usb:%s", full_path + 5);
-    } else if (strncmp(full_path, "mass0:", 6) == 0) {
-        snprintf(out_arg, max_len, "-dvd=usb:%s", full_path + 6);
-    } else if (strncmp(full_path, "mass1:/", 7) == 0) {
-        snprintf(out_arg, max_len, "-dvd=mx4sio:%s", full_path + 7);
-    } else if (strncmp(full_path, "mass1:", 6) == 0) {
-        snprintf(out_arg, max_len, "-dvd=mx4sio:%s", full_path + 6);
-    } else if (strncmp(full_path, "host:", 5) == 0) {
+    /* Converte mass[N]:/DVD/Game.iso -> usb:DVD/Game.iso ou mx4sio:DVD/Game.iso */
+    if (strncmp(full_path, "mass", 4) == 0) {
+        const char *p = full_path + 4;
+        if (*p >= '0' && *p <= '9') p++;
+        if (*p == ':') {
+            p++;
+            if (*p == '/') p++;
+            const char *drv = (dev == DEV_MX4SIO) ? "mx4sio" : "usb";
+            snprintf(out_arg, max_len, "-dvd=%s:%s", drv, p);
+            return;
+        }
+    }
+    /* mmce0:/DVD/Game.iso -> mmce:DVD/Game.iso */
+    if (strncmp(full_path, "mmce", 4) == 0) {
+        const char *p = strchr(full_path, ':');
+        if (p) {
+            p++;
+            if (*p == '/') p++;
+            snprintf(out_arg, max_len, "-dvd=mmce:%s", p);
+            return;
+        }
+    }
+    if (strncmp(full_path, "host:", 5) == 0) {
         snprintf(out_arg, max_len, "-dvd=host:%s", full_path + 5);
     } else if (strncmp(full_path, "smb:/", 5) == 0) {
         snprintf(out_arg, max_len, "-dvd=udpbd:%s", full_path + 5);
@@ -329,7 +345,9 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
 
     /* -bsd= e -bsdfs= */
     const char *bsd = "usb";
-    if (strncmp(game->path, "hdd0:", 5) == 0 || game->device == DEV_HDD)
+    if (strncmp(game->path, "mmce", 4) == 0 || game->device == DEV_MMCE)
+        bsd = "mmce"; /* sistema de arquivos: sem -bsdfs */
+    else if (strncmp(game->path, "hdd0:", 5) == 0 || game->device == DEV_HDD)
         bsd = "ata";
     else if (strncmp(game->path, "smb:", 4) == 0 || game->device == DEV_SMB)
         bsd = "udpbd";
@@ -344,12 +362,14 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     argv[argc] = args_storage[argc];
     argc++;
 
-    snprintf(args_storage[argc], MAX_ARG_LEN, "-bsdfs=exfat");
-    argv[argc] = args_storage[argc];
-    argc++;
+    if (strcmp(bsd, "mmce") != 0) { /* -bsdfs so vale para dispositivos de bloco (README do Neutrino) */
+        snprintf(args_storage[argc], MAX_ARG_LEN, "-bsdfs=exfat");
+        argv[argc] = args_storage[argc];
+        argc++;
+    }
 
     /* -dvd=<driver>:<caminho> */
-    convert_to_neutrino_dvd_arg(game->path, args_storage[argc], MAX_ARG_LEN);
+    convert_to_neutrino_dvd_arg(game->path, game->device, args_storage[argc], MAX_ARG_LEN);
     argv[argc] = args_storage[argc];
     argc++;
 
@@ -368,13 +388,17 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     if (vmc_mode != VMC_MODE_DISABLED &&
         (game->device == DEV_USB || game->device == DEV_MX4SIO || game->device == DEV_HOST)) {
         char vmc_arg[128];
-        const char *root_dev = "mass:";
-        if (game->device == DEV_MX4SIO)
-            root_dev = "mass1:";
-        else if (game->device == DEV_HOST)
+        char root_dev_buf[16] = "mass:";
+        const char *root_dev = root_dev_buf;
+        if (game->device == DEV_HOST) {
             root_dev = "host:";
-        else if (strncmp(game->path, "mass0:", 6) == 0)
-            root_dev = "mass0:";
+        } else if (strncmp(game->path, "mass", 4) == 0 &&
+                   game->path[4] >= '0' && game->path[4] <= '3' && game->path[5] == ':') {
+            snprintf(root_dev_buf, sizeof(root_dev_buf), "mass%c:", game->path[4]);
+        } else if (game->device == DEV_MX4SIO) {
+            int mx_unit = mx4sio_get_unit();
+            snprintf(root_dev_buf, sizeof(root_dev_buf), "mass%d:", mx_unit >= 0 ? mx_unit : 1);
+        }
 
         int vmc_res = vmc_prepare_for_game(root_dev, game->game_id, game->title,
                                            vmc_mode, vmc_arg, sizeof(vmc_arg));
@@ -491,17 +515,20 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     }
 
     /* Feedback visual de boot antes de desligar os subsistemas */
+    int gw = gfx_w(), gh = gfx_h();
     gfx_begin();
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
     int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (GFX_W - tw) / 2, 320, game->title, TEXT);
+    gfx_text(&gfx_font_title, (gw - tw) / 2, gh / 2 - 40, game->title, TEXT);
     const char *launch_str = "INICIANDO COM NEUTRINO...";
     int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (GFX_W - lw) / 2, 370, launch_str, ACID);
+    gfx_text(&gfx_font_mono, (gw - lw) / 2, gh / 2 + 12, launch_str, ACID);
     gfx_end();
     gfx_flip();
 
-    /* Desliga a rede, SMB e HD se estiverem ativos antes do boot */
+    /* Desliga threads de capas, icones, rede, SMB e HD antes do boot */
+    covers_shutdown();
+    save_icon_shutdown();
     smb_manager_shutdown();
     net_manager_shutdown();
 
@@ -554,10 +581,12 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         return -1;
     }
 
-    /* 1. Identifica prefixo do dispositivo (ex.: "mass:", "mass0:", "mass1:", "host:") */
+    /* 1. Identifica prefixo do dispositivo (ex.: "mass:", "mass0:", "mass1:", "mass2:", "host:") */
     char dev_prefix[32] = "mass:";
-    if (strncmp(game->path, "mass0:", 6) == 0)      strncpy(dev_prefix, "mass0:", sizeof(dev_prefix) - 1);
-    else if (strncmp(game->path, "mass1:", 6) == 0) strncpy(dev_prefix, "mass1:", sizeof(dev_prefix) - 1);
+    if (strncmp(game->path, "mass", 4) == 0 &&
+        game->path[4] >= '0' && game->path[4] <= '3' && game->path[5] == ':') {
+        snprintf(dev_prefix, sizeof(dev_prefix), "mass%c:", game->path[4]);
+    }
     else if (strncmp(game->path, "host:", 5) == 0)  strncpy(dev_prefix, "host:", sizeof(dev_prefix) - 1);
     else if (strncmp(game->path, "hdd0:", 5) == 0)  strncpy(dev_prefix, "hdd0:", sizeof(dev_prefix) - 1);
 
@@ -770,10 +799,10 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     gfx_begin();
     gfx_rect(0, 0, GFX_W, GFX_H, BG);
     int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (GFX_W - tw) / 2, 320, game->title, TEXT);
+    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 320 / GFX_H, game->title, TEXT);
     const char *launch_str = "INICIANDO COM OPL...";
     int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (GFX_W - lw) / 2, 370, launch_str, 0x4ADE80);
+    gfx_text(&gfx_font_mono, (gfx_w() - lw) / 2, gfx_h() * 370 / GFX_H, launch_str, 0x4ADE80);
     gfx_end();
     gfx_flip();
 

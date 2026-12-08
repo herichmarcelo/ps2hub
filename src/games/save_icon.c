@@ -2,6 +2,7 @@
 #include "games/covers_mgr.h"
 #include "fs/vmc_fs.h"
 #include "gfx/gfx.h"
+#include "irx/irx_modules.h"
 #include "net/http_client.h"
 #include "net/net_manager.h"
 #include "util/ini.h"
@@ -77,21 +78,26 @@ static char  s_cache_dir[128] = {0};
 
 /* ─── Resolucao de pasta ICONS/ no USB / HDD ───────────────────────────────── */
 
+extern char g_boot_path[256];
+
 static const char *get_cache_dir(void)
 {
     if (s_cache_dir[0]) return s_cache_dir;
 
-    static const char *s_roots[] = {
-        "mass:/ICONS",
-        "mass0:/ICONS",
-        "mass1:/ICONS",
-        "hdd0:+OPL/ICONS",
-        "host:ICONS",
+    int is_mmce = (strncmp(g_boot_path, "mmce", 4) == 0);
+    int is_host = (strncmp(g_boot_path, "host", 4) == 0);
+
+    static const char *s_roots[8];
+    int n = 0;
+    if (is_mmce) s_roots[n++] = "mmce0:/ICONS";
+    s_roots[n++] = "mass:/ICONS";
+    s_roots[n++] = "mass0:/ICONS";
+    s_roots[n++] = "mass1:/ICONS";
+    if (is_host) s_roots[n++] = "host:ICONS";
 #ifdef DEBUG_BUILD
-        "debug/ICONS",
+    if (is_host) s_roots[n++] = "debug/ICONS";
 #endif
-        NULL
-    };
+    s_roots[n] = NULL;
 
     for (int i = 0; s_roots[i]; i++) {
         DIR *d = opendir(s_roots[i]);
@@ -103,14 +109,15 @@ static const char *get_cache_dir(void)
     }
 
     /* Tenta criar ICONS na raiz disponivel */
-    static const char *s_parents[] = {
-        "mass:/ICONS",
-        "mass0:/ICONS",
+    const char *s_parents[6];
+    int np = 0;
+    if (is_mmce) s_parents[np++] = "mmce0:/ICONS";
+    s_parents[np++] = "mass:/ICONS";
+    s_parents[np++] = "mass0:/ICONS";
 #ifdef DEBUG_BUILD
-        "debug/ICONS",
+    if (is_host) s_parents[np++] = "debug/ICONS";
 #endif
-        NULL
-    };
+    s_parents[np] = NULL;
     for (int i = 0; s_parents[i]; i++) {
         if (mkdir(s_parents[i], 0777) == 0) {
             snprintf(s_cache_dir, sizeof(s_cache_dir), "%s", s_parents[i]);
@@ -632,6 +639,8 @@ static int load_ps2_save_icon_local(const char *norm_id)
 
     static const char *s_mc_roots[] = { "mc0:", "mc1:", NULL };
     for (int m = 0; s_mc_roots[m]; m++) {
+        /* MX4SIO ocupa o Slot 2 (mc1): sondar mc1: via mcman junto com mx4sio_bd trava o SIO2 */
+        if (m == 1 && mx4sio_get_unit() >= 0) continue;
         char root_dir[16];
         snprintf(root_dir, sizeof(root_dir), "%s/", s_mc_roots[m]);
         DIR *d = opendir(root_dir);
@@ -881,4 +890,14 @@ int save_icon_draw(const char *game_id, int x, int y, float angle)
     }
 
     return gfx_mesh(ic->tex, out, ic->nv, x, y);
+}
+
+void save_icon_shutdown(void)
+{
+    s_paused = 1;
+    if (s_tid >= 0) {
+        TerminateThread(s_tid);
+        DeleteThread(s_tid);
+        s_tid = -1;
+    }
 }

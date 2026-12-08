@@ -21,38 +21,121 @@
 #include <malloc.h>
 
 extern void *_gp;
+extern char g_boot_path[256];
 
-/* Detecta a raiz de armazenamento ativa (mass: ou mass0:) */
+/* Detecta a raiz de armazenamento ativa priorizando o local do launcher.elf (g_boot_path) */
 static const char *get_active_root(void) __attribute__((unused));
 static const char *get_active_root(void)
 {
+    static char s_boot_root[256] = "";
     static const char *s_active_root = NULL;
     if (s_active_root && strcmp(s_active_root, "host:") != 0) return s_active_root;
 
-    DIR *d = opendir("mass:/");
-    if (!d) d = opendir("mass:");
-    if (d) {
-        closedir(d);
-        s_active_root = "mass:";
-        return s_active_root;
+    /* 1. Prioriza o dispositivo/diretório de onde launcher.elf foi carregado */
+    if (g_boot_path[0] != '\0') {
+        strncpy(s_boot_root, g_boot_path, sizeof(s_boot_root) - 1);
+        s_boot_root[sizeof(s_boot_root) - 1] = '\0';
+
+        char *slash = strrchr(s_boot_root, '/');
+        if (!slash) slash = strrchr(s_boot_root, '\\');
+        if (slash) {
+            *slash = '\0';
+        } else {
+            char *colon = strchr(s_boot_root, ':');
+            if (colon) *(colon + 1) = '\0';
+        }
+
+        if (s_boot_root[0] != '\0') {
+            char test_dir[264];
+            size_t blen = strlen(s_boot_root);
+            if (strchr(s_boot_root, '/') == NULL && s_boot_root[blen - 1] == ':') {
+                snprintf(test_dir, sizeof(test_dir), "%s/", s_boot_root);
+            } else {
+                snprintf(test_dir, sizeof(test_dir), "%s", s_boot_root);
+            }
+            DIR *bd = opendir(test_dir);
+            if (!bd) bd = opendir(s_boot_root);
+            if (bd) {
+                closedir(bd);
+                s_active_root = s_boot_root;
+                return s_active_root;
+            }
+            /* Confia em prefixos de armazenamento reais mesmo se opendir na raiz falhar */
+            if (strncmp(s_boot_root, "mmce", 4) == 0 ||
+                strncmp(s_boot_root, "mass", 4) == 0 ||
+                strncmp(s_boot_root, "hdd", 3) == 0) {
+                s_active_root = s_boot_root;
+                return s_active_root;
+            }
+        }
     }
 
-    d = opendir("mass0:/");
-    if (!d) d = opendir("mass0:");
-    if (d) {
-        closedir(d);
-        s_active_root = "mass0:";
-        return s_active_root;
+    int is_mmce_boot = (strncmp(g_boot_path, "mmce", 4) == 0);
+    static const char *const k_probes[] = { "mass:", "mass0:", "host:", NULL };
+    if (is_mmce_boot) {
+        static const char *const k_mmce_probes[] = { "mmce0:", "mmce1:", NULL };
+        for (int i = 0; k_mmce_probes[i]; i++) {
+            char test_dir[24];
+            snprintf(test_dir, sizeof(test_dir), "%s/", k_mmce_probes[i]);
+            DIR *d = opendir(test_dir);
+            if (!d) d = opendir(k_mmce_probes[i]);
+            if (d) {
+                closedir(d);
+                s_active_root = k_mmce_probes[i];
+                return s_active_root;
+            }
+        }
     }
-
-    d = opendir("host:/");
-    if (d) {
-        closedir(d);
-        s_active_root = "host:";
-        return s_active_root;
+    for (int i = 0; k_probes[i]; i++) {
+        char test_dir[24];
+        snprintf(test_dir, sizeof(test_dir), "%s/", k_probes[i]);
+        DIR *d = opendir(test_dir);
+        if (!d) d = opendir(k_probes[i]);
+        if (d) {
+            closedir(d);
+            s_active_root = k_probes[i];
+            return s_active_root;
+        }
     }
 
     return "mass:";
+}
+
+/* Monta lista deduplicada de raízes de busca de capas, começando pela raiz ativa */
+static void build_cover_roots(const char **out, int max_out, int include_host, int include_smb)
+{
+    int count = 0;
+    const char *active = get_active_root();
+    const char *candidates[9];
+    int n_cand = 0;
+
+    int is_mmce_boot = (strncmp(g_boot_path, "mmce", 4) == 0);
+    int is_host_boot = (strncmp(g_boot_path, "host", 4) == 0);
+
+    candidates[n_cand++] = (active && active[0]) ? active : "mass:";
+    candidates[n_cand++] = "mass:";
+    candidates[n_cand++] = "mass0:";
+    candidates[n_cand++] = "mass1:";
+    if (is_mmce_boot) {
+        candidates[n_cand++] = "mmce0:";
+        candidates[n_cand++] = "mmce1:";
+    }
+    if (include_host && is_host_boot) candidates[n_cand++] = "host:";
+    if (include_smb)  candidates[n_cand++] = "smb:";
+
+    for (int i = 0; i < n_cand && count < max_out - 1; i++) {
+        const char *c = candidates[i];
+        if (!c || !c[0]) continue;
+        int dup = 0;
+        for (int j = 0; j < count; j++) {
+            if (strcmp(out[j], c) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (!dup) out[count++] = c;
+    }
+    out[count] = NULL;
 }
 
 /* Gera até 8 variações de nome/código (OPL, Dash, Underscore, Clean e Original) */
@@ -394,7 +477,15 @@ void covers_failure_cache_clear_type(const char *type)
 int covers_count_legacy_c16(void)
 {
     int total = 0;
-    const char *roots[] = { "mass:", "mass0:", "host:", NULL };
+    const char *active = get_active_root();
+    int is_mmce_boot = (strncmp(g_boot_path, "mmce", 4) == 0);
+    const char *roots[4] = {
+        (active && active[0]) ? active : "mass:",
+        is_mmce_boot ? NULL : "mass0:",
+        NULL,
+        NULL
+    };
+    if (roots[1] && strcmp(roots[0], roots[1]) == 0) roots[1] = NULL;
     for (int r = 0; roots[r]; r++) {
         char dir_path[256];
         const char *dirs[] = { "covers", "COVER", NULL };
@@ -447,7 +538,15 @@ int covers_count_legacy_c16(void)
 /* ─── Migração de PNGs de Emuladores de COVER para <CONSOLE>/COVER ──────────── */
 void covers_migrate_emu_pngs(void)
 {
-    const char *roots[] = { "mass:", "mass0:", NULL };
+    const char *active = get_active_root();
+    int is_mmce_boot = (strncmp(g_boot_path, "mmce", 4) == 0);
+    const char *roots[4] = {
+        (active && active[0]) ? active : "mass:",
+        is_mmce_boot ? NULL : "mass0:",
+        NULL,
+        NULL
+    };
+    if (roots[1] && strcmp(roots[0], roots[1]) == 0) roots[1] = NULL;
     int moved = 0, skipped = 0, unk = 0;
 
     for (int r = 0; roots[r]; r++) {
@@ -531,17 +630,10 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
 {
     if (!serial || !serial[0]) return NULL;
 
-    const char *active_root = get_active_root();
     const LauncherConfig *cfg = ini_get();
     int has_smb1 = (smb_manager_is_connected() && cfg && cfg->smb_proto == 1);
-    const char *roots[] = {
-        active_root ? active_root : "mass:",
-        "mass:",
-        "mass0:",
-        "host:",
-        has_smb1 ? "smb:" : NULL,
-        NULL
-    };
+    const char *roots[10];
+    build_cover_roots(roots, 10, 1, has_smb1);
 
     const char *exts[] = { "png", "jpg", "jpeg", "PNG", "JPG", "JPEG", NULL };
 
@@ -843,12 +935,19 @@ static int covers_has_c16(const char *serial)
         covers_serial_to_opl(part1, opl, sizeof(opl));
     }
 
-    const char *roots[5] = { get_active_root(), "mass:", "mass0:", "mass1:", "host:" };
+    const char *active = get_active_root();
+    int is_mmce_boot = (strncmp(g_boot_path, "mmce", 4) == 0);
+    const char *roots[4] = {
+        (active && active[0]) ? active : "mass:",
+        is_mmce_boot ? NULL : "mass0:",
+        NULL,
+        NULL
+    };
+    if (roots[1] && strcmp(roots[0], roots[1]) == 0) roots[1] = NULL;
     const char *ids[4]   = { dash, opl, part1, part2 };
     const char *sfxs[2]  = { "", "_s" };
 
-    for (int r = 0; r < 5; r++) {
-        if (!roots[r] || !roots[r][0]) continue;
+    for (int r = 0; roots[r]; r++) {
         for (int k = 0; k < 4; k++) {
             if (!ids[k][0]) continue;
             for (int s = 0; s < 2; s++) {
@@ -1185,11 +1284,18 @@ static void *try_load_cached_c16(const char *serial, int is_big, int is_square, 
         covers_serial_to_opl(part1, opl, sizeof(opl));
     }
 
-    const char *roots[5] = { get_active_root(), "mass:", "mass0:", "mass1:", "host:" };
+    const char *active = get_active_root();
+    int is_mmce_boot = (strncmp(g_boot_path, "mmce", 4) == 0);
+    const char *roots[4] = {
+        (active && active[0]) ? active : "mass:",
+        is_mmce_boot ? NULL : "mass0:",
+        NULL,
+        NULL
+    };
+    if (roots[1] && strcmp(roots[0], roots[1]) == 0) roots[1] = NULL;
     const char *ids[4]   = { dash, opl, part1, part2 };
 
-    for (int r = 0; r < 5; r++) {
-        if (!roots[r] || !roots[r][0]) continue;
+    for (int r = 0; roots[r]; r++) {
         for (int k = 0; k < 4; k++) {
             if (!ids[k][0]) continue;
             char path[256];
@@ -2401,5 +2507,21 @@ void covers_start_downloader(void)
     } else {
         s_dl_running = 0;
         log_warn("covers_dl: falha ao criar thread de download (codigo %d)", s_dl_tid);
+    }
+}
+
+void covers_shutdown(void)
+{
+    s_covers_dl_scheduled = 0;
+    if (s_dl_tid >= 0) {
+        TerminateThread(s_dl_tid);
+        DeleteThread(s_dl_tid);
+        s_dl_tid = -1;
+        s_dl_running = 0;
+    }
+    if (s_cover_loader_tid >= 0) {
+        TerminateThread(s_cover_loader_tid);
+        DeleteThread(s_cover_loader_tid);
+        s_cover_loader_tid = -1;
     }
 }
