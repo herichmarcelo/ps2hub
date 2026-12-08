@@ -69,6 +69,29 @@ void log_error(const char *fmt, ...)
     va_end(ap);
 }
 
+/* No console real nao existe host:. Grava o log no dispositivo indicado (ex.: mass0:/launcher.log),
+ * guardando o log do boot anterior como launcher_prev.log: depois de um travamento e de reiniciar,
+ * o log da sessao que travou continua la. Cada linha e gravada na hora (fflush). */
+int log_open_file(const char *dir)
+{
+    if (s_file || !dir || !dir[0])
+        return s_file ? 0 : -1;
+    char cur[96], prev[96];
+    snprintf(cur, sizeof(cur), "%slauncher.log", dir);
+    snprintf(prev, sizeof(prev), "%slauncher_prev.log", dir);
+    remove(prev);
+    rename(cur, prev);
+    s_file = fopen(cur, "w");
+    if (!s_file)
+        return -1;
+    for (int i = 0; i < s_count; i++) { /* linhas emitidas antes de o arquivo existir */
+        int idx = (s_next - s_count + i + LOG_LINES) % LOG_LINES;
+        fprintf(s_file, "%s\n", s_lines[idx]);
+    }
+    fflush(s_file);
+    return 0;
+}
+
 int log_debug_visible(void)
 {
     return s_debug;

@@ -4,6 +4,7 @@
 void log_init(void);
 void log_info(const char *fmt, ...);
 void log_warn(const char *fmt, ...);
+int log_open_file(const char *dir); /* dir com barra final, ex.: "mass0:/" */
 void log_error(const char *fmt, ...);
 
 /* Overlay de debug (SELECT). */
