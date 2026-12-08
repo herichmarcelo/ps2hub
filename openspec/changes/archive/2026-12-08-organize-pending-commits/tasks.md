@@ -26,12 +26,12 @@ Em cada tarefa, rodar `git add` só com os arquivos do grupo e verificar com `gi
 - [x] 3.1 Criar uma worktree temporária no scratchpad e copiar `ref_SMS3.0/` para dentro dela. Verificar que `make debug` no Docker compila o commit 11 (o estado final) sem erro.
 - [x] 3.2 Compilar na worktree os commits 1 a 10, cada um com `git checkout <hash>` seguido de `make clean_objs` e `make debug`. Anotar quais falham e por quê.
 - [x] 3.3 Corrigir cada commit que falhou movendo o arquivo responsável para um commit anterior ou juntando commits (design D3), refazendo a sequência a partir do último commit que compila. Verificar repetindo 3.2 até todos compilarem.
-- [ ] 3.4 Remover a worktree com `git worktree remove` e verificar com `git worktree list` que só sobra a pasta principal.
+- [x] 3.4 Remover a worktree com `git worktree remove` e verificar com `git worktree list` que só sobra a pasta principal.
 
 ## 4. Conferência final
 
-- [ ] 4.1 Verificar que `git diff refs/backup/pre-organize HEAD -- . ':!openspec' ':!RELATORIO-*'` não mostra nada: o conteúdo final é idêntico ao de antes.
-- [ ] 4.2 Mostrar ao usuário `git log --oneline 7ba182f..HEAD`, com o assunto de cada commit, os arquivos deixados de fora e o aviso sobre `ref_*/` no `.gitignore`. Confirmar que nada foi enviado com `git status -sb` (sem `origin/main` atualizado).
+- [x] 4.1 Verificar que `git diff refs/backup/pre-organize HEAD -- . ':!openspec' ':!RELATORIO-*'` não mostra nada: o conteúdo final é idêntico ao de antes.
+- [x] 4.2 Mostrar ao usuário `git log --oneline 7ba182f..HEAD`, com o assunto de cada commit, os arquivos deixados de fora e o aviso sobre `ref_*/` no `.gitignore`. Confirmar que nada foi enviado com `git status -sb` (sem `origin/main` atualizado).
 
 ## Workflow follow-up
 
