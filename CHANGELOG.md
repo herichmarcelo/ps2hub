@@ -4,6 +4,55 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.77] - 2026-12-08
+
+### Corrigido
+- **Jogos no MMCE (SD2PSX / MemCard PRO 2):** ao iniciar o HUB pelo `mmce0:`, os jogos encontrados eram marcados como **HOST** (PCSX2) e os arquivos eram procurados em `host:`, que não existe no console. Agora são **MMCE**, iniciados no Neutrino com `-bsd=mmce -dvd=mmce:...` (sem `-bsdfs`, conforme o README do Neutrino).
+- **Assistente inicial em 480i/576i:** nome e valor de cada opção ficavam sobrepostos; agora o valor fica na linha de baixo. Rodapé com os ícones de botões PlayStation, como nas outras telas.
+- **Assistente: "mmce0: ausente":** a mensagem escondia o motivo real da falha ao gravar `BOOT/BOOT.ELF`; agora mostra o erro verdadeiro e registra no log.
+- **Gerenciador de Arquivos:** nova aba **MMCE** (antes o MMCE só aparecia em DEVS). Em telas estreitas as abas usam nomes curtos (MC0, MC1, USB, MX4, SMB, HDD, DEV, MMC) para não sobrepor.
+
+### Adicionado
+- **Log no console real:** o HUB grava `mass0:/launcher.log` no pendrive (ou na pasta do launcher, exceto Memory Card). O log do boot anterior fica em `launcher_prev.log`, para diagnosticar travamentos depois de reiniciar. Registra o dispositivo de boot, a entrada em Meus Jogos (rede, capas, SMB) e cada jogo selecionado.
+
+## [1.0.76] - 2026-12-07
+
+### Adicionado
+- **Ajustar Tela (Configurações → Geral → Ajustar Tela):** corrige imagem cortada, grande demais ou deslocada pela TV/conversor (overscan), principalmente em **720p**. D-Pad move a imagem, L1/R1 mudam o tamanho (80% a 100%), Triângulo volta ao padrão, ✕ salva. O ajuste é salvo **para cada modo de vídeo** no `launcher.ini` (`screen_adj_<modo>=x,y,tamanho`) e aplicado já no boot. Quatro bordas amarelas mostram o limite da área visível. Em **720p** a posição é movida no próprio sinal de vídeo (registro `DISPLAY` DX/DY do GS), porque a calibração de fábrica (DX=300, DY=27) foi feita num SCPH-75001 com adaptador HDMI e outros consoles/adaptadores (ex.: SCPH-90001) deslocam a imagem.
+
+### Corrigido
+- **Modo seguro SELECT no boot (`main.c`, `pad.c`):** o controle era lido antes de ficar pronto (`padGetState` ainda não `STABLE`), então o atalho nunca funcionava. Agora espera o controle (até 1 s) e força **Auto (480i/576i)**, gravando o modo seguro no `launcher.ini`.
+- **Rede de segurança de vídeo (`app.c`, `settings.c`):** a confirmação automática após 2 s não detectava tela preta (o programa continua rodando). Agora, em modos HD/VGA (no boot e ao trocar em Configurações), aparece um aviso pedindo **START ou ✕ para manter**; sem confirmação em **30 s** (tempo para adaptadores HDMI sincronizarem), volta sozinho para **Auto (480i/576i)** na mesma sessão.
+- **`launcher.ini` lido de um lugar e gravado em outro (`ini.c`):** `ini_save()` grava no mesmo arquivo de onde a configuração foi lida (boot por `mc1:`, `hdd0:` ou `mass:/SYS-CONF` perdiam as alterações). Linha do ini ampliada para 512 caracteres.
+- **Telas fora do lugar em 480i/576i (`utilities.c`, `popstarter.c`, `neutrino.c`, `emu_manager.c`, `opl_smb.c`):** modais e telas de inicialização usavam 1280×720 fixo; agora centralizam e limitam o tamanho pela resolução real.
+- **Saída de vídeo do console (`gfx.c`):** a troca automática YPbPr/RGB feita para a UI é desfeita antes de iniciar jogos/apps (`gfx_shutdown`), evitando imagem verde/roxa em cabo RGB/SCART.
+- **MX4SIO (`irx_loader.c`):** identificação pelo nome do driver BDM (`sdc`) em vez de "unidade nova", que confundia pendrive USB montado com atraso; driver que não fica residente não é recarregado a cada chamada.
+- **Reset do IOP (`irx_loader.c`):** falhas de `sio2man`/`mcman`/`mcserv`/`padman` são registradas; se o `sio2man` embutido falhar, usa `rom0:XSIO2MAN/XMCMAN/XMCSERV/XPADMAN`.
+- **`BOOT/BOOT.ELF` (`boot.c`):** removidos os caminhos `hdd0:` (o BOOT.ELF não carrega drivers de HDD e o formato do caminho era inválido).
+- **Ícones de save (`ini.c`):** a URL de exemplo `SEU_USUARIO` (que sempre falhava) foi removida; o download fica inativo até `save_icons_url` ser configurado.
+
+### Observação
+- As versões 1.0.57 a 1.0.75 não foram registradas aqui; as mudanças de vídeo e fontes dessas versões estão em `RELATORIO-*.md`.
+
+## [1.0.56] - 2026-12-07
+
+### Adicionado
+- **Suporte completo a MX4SIO e MMCE (SD2PSXTD / MemCard PRO 2):**
+  - Reset limpo de IOP em hardware real (`SifIopReset`) com módulos `ps2sdk` (`sio2man.irx` / `freesio2`, `mcman.irx`, `mcserv.irx`, `padman.irx`), garantindo compatibilidade de `mx4sio_bd.irx` e `mmceman.irx` inclusive no **SCPH-90001**.
+  - Embutido `mmceman_irx` com detecção de conflito mútuo de barramento SIO2 entre `mx4sio_bd` e `mmceman`, além de carregamento automático no boot quando iniciado via `mmce0:`/`mmce1:`.
+  - Detecção dinâmica de unidade `mass0:`..`mass3:` para MX4SIO em `irx_loader.c`, `scan.c`, `neutrino.c` e `vmc.c` (gerando `-bsd=mx4sio`, `-dvd=mx4sio:...` e `-mc0=mx4sio:...` mesmo quando o MX4SIO monta em `mass0:` sem USB conectado).
+- **Gerenciador de Arquivos (`filer.c`, `filemanager.c`):**
+  - Nova aba dinâmica **`DEVS`** (`devs:/`) no estilo wLaunchELF/LaunchStation listando `mc0:/`, `mc1:/`, unidades `massN:/` montadas (rotulando o MX4SIO como `MX4SIO:/`), `mmce0:/`, `mmce1:/`, `smb:/`, `hdd0:/` e `host:/`, além das abas dedicadas `USB` e `MX4SIO`.
+- **Inicializador `BOOT/BOOT.ELF` (`boot.c`) e Assistente (`wizard.c`, `boot_installer.c`):**
+  - `BOOT/BOOT.ELF` agora reseta o IOP em hardware real, embute `freesio2` + `mx4sio_bd` + `mmceman` e busca `launcher.elf` em duas fases no SIO2 cobrindo **USB (`mass0:`..`mass2:`), MX4SIO, MMCE (`mmce0:`/`mmce1:`), Memory Card (`mc0:`/`mc1:`), HDD (`hdd0:`) e `host:`**.
+  - Assistente inicial (`wizard.c`) com **pré-visualização de vídeo em tempo real** ao trocar a resolução, modo `576i PAL`, atalho de emergência `SELECT` para retornar a `480i` e instalação de `BOOT/BOOT.ELF` em `mc0:`, `mc1:`, `mass0:`, `mass1:`, `mmce0:` e `mmce1:`.
+- **Modos de Vídeo e Compatibilidade AV/YPbPr (`gfx.c`, `settings.c`, `ini.c`, `main.c`):**
+  - Padrão de boot seguro em `480i Nativo (NTSC)` (compatível com adaptadores AV-to-HDMI e CRTs), troca ao vivo entre `720p`, `1080i`, `480p`, `480i` e `576i`, configuração automática de `osd.videoOutput = 1` (YPbPr) para modos HD/progressivos e atalho `SELECT` no boot para forçar `480i`.
+
+### Corrigido
+- **Travamento no boot do SCPH-90001:** carga do `mx4sio_bd.irx` movida para após a inicialização do vídeo (`gfx_init_mode`) e sobre `sio2man.irx` (`freesio2`) em vez de `rom0:SIO2MAN`.
+- **Reprodução OGG e playlists M3U no HMS Player (`1.0.50`):** removidos símbolos `.globl` conflitantes da libc em `SMS_Utils.S` e integrado `SMS_OGG.c` nativo em `hms_engine.c`.
+
 ## [1.0.43] - 2026-12-02
 
 ### Adicionado
