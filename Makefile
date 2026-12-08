@@ -7,12 +7,17 @@ EE_OBJS = \
 	src/main.o \
 	src/app.o \
 	src/irx/irx_loader.o \
+	src/irx/sio2man_irx.o \
+	src/irx/mcman_irx.o \
+	src/irx/mcserv_irx.o \
+	src/irx/padman_irx.o \
 	src/irx/ps2_bdm_irx.o \
 	src/irx/bdmfs_fatfs_irx.o \
 	src/irx/usbd_irx.o \
 	src/irx/usbmass_bd_irx.o \
 	src/irx/ds34usb_irx.o \
 	src/irx/mx4sio_bd_irx.o \
+	src/irx/mmceman_irx.o \
 	src/irx/netman_irx.o \
 	src/irx/smap_irx.o \
 	src/irx/smbman_irx.o \
@@ -29,6 +34,7 @@ EE_OBJS = \
 	src/net/http_client.o \
 	src/gfx/gfx.o \
 	src/gfx/font_data.o \
+	src/gfx/font_data_sd.o \
 	src/gfx/ui_data.o \
 	src/gfx/hub_icons_data.o \
 	src/gfx/sly_hub_icons_data.o \
@@ -81,6 +87,7 @@ EE_OBJS = \
 	ref_SMS3.0/src/SMS_RingBuffer.o \
 	ref_SMS3.0/src/SMS_VideoBuffer.o \
 	ref_SMS3.0/src/SMS_Data.o \
+	ref_SMS3.0/src/SMS_OGG.o \
 	src/ui/hub.o \
 	src/ui/games.o \
 	src/ui/emulators.o \
@@ -123,7 +130,7 @@ else
 endif
 
 EE_INCS    += -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -Iref_SMS3.0/include -I$(PS2SDK)/ports/include
-EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lmad -lid3tag -lvorbisfile -lvorbis -logg -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -lmpeg -laudsrv -lelf-loader2 -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read
+EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lmad -lid3tag -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -lmpeg -laudsrv -lelf-loader2 -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read
 
 .PHONY: all debug release do_release clean clean_objs clean_all
 .DEFAULT_GOAL := debug
@@ -134,10 +141,15 @@ sfx/sfx_%.c: sfx/%.wav
 BOOT_BIN = boot.elf
 BOOT_OBJS = \
 	src/boot/boot.o \
+	src/irx/sio2man_irx.o \
+	src/irx/mcman_irx.o \
+	src/irx/mcserv_irx.o \
 	src/irx/ps2_bdm_irx.o \
 	src/irx/bdmfs_fatfs_irx.o \
 	src/irx/usbd_irx.o \
 	src/irx/usbmass_bd_irx.o \
+	src/irx/mx4sio_bd_irx.o \
+	src/irx/mmceman_irx.o \
 	src/loader.o \
 	src/loader_elf.o
 
@@ -219,6 +231,22 @@ clean: clean_objs
 clean_all: clean
 	rm -rf Release
 
+src/irx/sio2man_irx.c: $(PS2SDK)/iop/irx/sio2man.irx
+	@mkdir -p src/irx
+	bin2c $< $@ sio2man_irx
+
+src/irx/mcman_irx.c: $(PS2SDK)/iop/irx/mcman.irx
+	@mkdir -p src/irx
+	bin2c $< $@ mcman_irx
+
+src/irx/mcserv_irx.c: $(PS2SDK)/iop/irx/mcserv.irx
+	@mkdir -p src/irx
+	bin2c $< $@ mcserv_irx
+
+src/irx/padman_irx.c: $(PS2SDK)/iop/irx/padman.irx
+	@mkdir -p src/irx
+	bin2c $< $@ padman_irx
+
 src/irx/ps2_bdm_irx.c: $(PS2SDK)/iop/irx/bdm.irx
 	@mkdir -p src/irx
 	bin2c $< $@ ps2_bdm_irx
@@ -239,6 +267,10 @@ src/irx/mx4sio_bd_irx.c: $(PS2SDK)/iop/irx/mx4sio_bd.irx
 	@mkdir -p src/irx
 	bin2c $< $@ mx4sio_bd_irx
 
+src/irx/mmceman_irx.c: $(PS2SDK)/iop/irx/mmceman.irx
+	@mkdir -p src/irx
+	bin2c $< $@ mmceman_irx
+
 src/irx/netman_irx.c: $(PS2SDK)/iop/irx/netman.irx
 	@mkdir -p src/irx
 	bin2c $< $@ netman_irx
@@ -253,3 +285,7 @@ src/irx/smbman_irx.c: $(PS2SDK)/iop/irx/smbman.irx
 
 include $(PS2SDK)/samples/Makefile.pref
 include $(PS2SDK)/samples/Makefile.eeglobal
+
+.PHONY: .FORCE
+.FORCE:
+src/ui/settings.o: .FORCE

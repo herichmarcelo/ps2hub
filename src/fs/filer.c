@@ -22,15 +22,17 @@
 #include <sbv_patches.h>
 #include <elf-loader.h>
 
-#define FILER_DEVICE_COUNT 6
+#define FILER_DEVICE_COUNT 8 /* indice 7 = MMCE (SD2PSX / MemCard PRO 2), no fim para manter os outros indices */
 
 static const char *s_device_roots[FILER_DEVICE_COUNT] = {
     "mc0:/",
     "mc1:/",
-    "mass:/",
+    "mass0:/",
     "mass1:/",
     "smb:/",
-    "hdd0:/"
+    "hdd0:/",
+    "devs:/",
+    "mmce0:/"
 };
 
 static const char *s_device_names[FILER_DEVICE_COUNT] = {
@@ -39,7 +41,9 @@ static const char *s_device_names[FILER_DEVICE_COUNT] = {
     "USB",
     "MX4SIO",
     "SMB",
-    "hdd0:"
+    "hdd0:",
+    "DEVS",
+    "MMCE"
 };
 
 void filer_format_size(u64 bytes, char *out_buf, int max_len)
@@ -225,7 +229,7 @@ static DIR *safe_opendir(const char *path)
                     asm volatile("nop\nnop\nnop\nnop");
                 }
             }
-        } else {
+        } else if (strncmp(path, "mass:", 5) == 0 || strncmp(path, "mass0:", 6) == 0) {
             const char *colon = strchr(path, ':');
             if (colon) {
                 const char *sub = colon + 1;
@@ -357,14 +361,38 @@ void filer_init_pane(FilePane *pane, int dev_idx)
         }
     }
 
-    if (dev_idx == 3) {
-        /* MX4SIO sob demanda: carrega driver mx4sio_bd apenas se o usuário acessar MX4SIO */
+    if (dev_idx == 3 || dev_idx == 6) {
+        /* MX4SIO / DEVS: garante driver mx4sio_bd carregado */
         mx4sio_ensure_loaded();
+    } else if (dev_idx == 7) {
+        /* MMCE: garante mmceman (recusado se o MX4SIO ja ocupa o SIO2 neste boot) */
+        mmce_ensure_loaded();
     }
 
     pane->device_idx = dev_idx;
     strncpy(pane->device_name, s_device_names[dev_idx], sizeof(pane->device_name) - 1);
-    strncpy(pane->current_path, s_device_roots[dev_idx], sizeof(pane->current_path) - 1);
+    if (dev_idx == 3) {
+        int mx_unit = mx4sio_get_unit();
+        snprintf(pane->current_path, sizeof(pane->current_path), "mass%d:/", mx_unit >= 0 ? mx_unit : 1);
+    } else if (dev_idx == 2 && mx4sio_is_mass_unit(0)) {
+        int usb_unit = -1;
+        for (int u = 1; u < 4; u++) {
+            if (!mx4sio_is_mass_unit(u)) {
+                char p[16];
+                snprintf(p, sizeof(p), "mass%d:/", u);
+                DIR *du = opendir(p);
+                if (du) { closedir(du); usb_unit = u; break; }
+            }
+        }
+        snprintf(pane->current_path, sizeof(pane->current_path), "mass%d:/", usb_unit >= 0 ? usb_unit : 0);
+    } else if (dev_idx == 7) {
+        /* mmce0: (slot 1) ou, se nao houver, mmce1: (slot 2) */
+        DIR *dm = opendir("mmce0:/");
+        if (dm) closedir(dm);
+        snprintf(pane->current_path, sizeof(pane->current_path), "%s", dm ? "mmce0:/" : "mmce1:/");
+    } else {
+        strncpy(pane->current_path, s_device_roots[dev_idx], sizeof(pane->current_path) - 1);
+    }
     pane->selected = 0;
     pane->scroll = 0;
     pane->count = 0;
@@ -439,6 +467,58 @@ int filer_refresh_pane(FilePane *pane)
     pane->selected = 0;
     pane->scroll = 0;
     pane->free_bytes = 0;
+
+    /* Caso especial DEVS (estilo wLaunchELF/LaunchStation): lista dinâmica de dispositivos montados */
+    if (strcmp(pane->current_path, "devs:/") == 0 || strcmp(pane->current_path, "devs:") == 0) {
+        mx4sio_ensure_loaded();
+        add_item(pane, "mc0:/", FT_DIR, 0);
+        add_item(pane, "mc1:/", FT_DIR, 0);
+        for (int u = 0; u < 4; u++) {
+            char mp_test[16];
+            snprintf(mp_test, sizeof(mp_test), "mass%d:/", u);
+            DIR *dm = opendir(mp_test);
+            if (!dm) {
+                snprintf(mp_test, sizeof(mp_test), "mass%d:", u);
+                dm = opendir(mp_test);
+            }
+            if (dm) {
+                closedir(dm);
+                if (mx4sio_is_mass_unit(u)) {
+                    add_item(pane, "MX4SIO:/", FT_DIR, 0);
+                } else {
+                    char m_entry[16];
+                    snprintf(m_entry, sizeof(m_entry), "mass%d:/", u);
+                    add_item(pane, m_entry, FT_DIR, 0);
+                }
+            }
+        }
+        for (int u = 0; u < 2; u++) {
+            char mm_test[16];
+            snprintf(mm_test, sizeof(mm_test), "mmce%d:/", u);
+            DIR *dmm = opendir(mm_test);
+            if (!dmm) {
+                snprintf(mm_test, sizeof(mm_test), "mmce%d:", u);
+                dmm = opendir(mm_test);
+            }
+            if (dmm) {
+                closedir(dmm);
+                char mm_entry[16];
+                snprintf(mm_entry, sizeof(mm_entry), "mmce%d:/", u);
+                add_item(pane, mm_entry, FT_DIR, 0);
+            }
+        }
+        if (smb_manager_is_connected()) {
+            add_item(pane, "smb:/", FT_DIR, 0);
+        }
+        add_item(pane, "hdd0:/", FT_DIR, 0);
+        DIR *dh = opendir("host:/");
+        if (!dh) dh = opendir("host:");
+        if (dh) {
+            closedir(dh);
+            add_item(pane, "host:/", FT_DIR, 0);
+        }
+        return 0;
+    }
 
     /* Caso especial SMB: Se estiver navegando em smb:/ ou subpasta de rede */
     if (strncmp(pane->current_path, "smb:", 4) == 0 || strncmp(pane->current_path, "smb0:", 5) == 0) {
@@ -565,6 +645,21 @@ int filer_enter_selected(FilePane *pane)
 
     FileEntry *item = &pane->items[pane->selected];
     if (item->type == FT_DIR) {
+        /* Na lista raiz de dispositivos (devs:/), entra direto no dispositivo selecionado */
+        if (strcmp(pane->current_path, "devs:/") == 0 || strcmp(pane->current_path, "devs:") == 0) {
+            if (strcmp(item->name, "MX4SIO:/") == 0) {
+                int mx_unit = mx4sio_get_unit();
+                snprintf(pane->current_path, sizeof(pane->current_path), "mass%d:/", mx_unit >= 0 ? mx_unit : 1);
+                return filer_refresh_pane(pane);
+            }
+            if (strncmp(item->name, "hdd0:", 5) == 0 && hdd_manager_get_state() == HDD_STATE_IDLE) {
+                hdd_manager_request_load();
+            }
+            strncpy(pane->current_path, item->name, sizeof(pane->current_path) - 1);
+            pane->current_path[sizeof(pane->current_path) - 1] = '\0';
+            return filer_refresh_pane(pane);
+        }
+
         /* Atalho virtual para navegar no compartilhamento SMB */
         if (strcmp(item->name, "[SMB_Share]/") == 0) {
             strncpy(pane->current_path, "smb:/", sizeof(pane->current_path) - 1);
@@ -619,9 +714,16 @@ int filer_go_up(FilePane *pane)
     if (!colon)
         return -1;
 
-    /* Se já estiver na raiz do dispositivo (ex: "mc0:/", "mc0:"), não sobe mais */
-    if (strcmp(colon, ":/") == 0 || strcmp(colon, ":") == 0)
+    /* Se já estiver na raiz do dispositivo (ex: "mc0:/", "mc0:"), não sobe mais — exceto na aba DEVS */
+    if (strcmp(colon, ":/") == 0 || strcmp(colon, ":") == 0) {
+        if (pane->device_idx == 6 && strncmp(pane->current_path, "devs:", 5) != 0) {
+            hdd_manager_umount(filer_get_pane_mountpoint(pane));
+            strncpy(pane->current_path, "devs:/", sizeof(pane->current_path) - 1);
+            pane->current_path[sizeof(pane->current_path) - 1] = '\0';
+            return filer_refresh_pane(pane);
+        }
         return 0;
+    }
 
     /* Remove a barra final temporariamente */
     if (pane->current_path[len - 1] == '/')

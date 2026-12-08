@@ -19,6 +19,7 @@
 #include "SMS_VideoBuffer.h"
 
 #include <audsrv.h>
+#include <dma.h>
 #include <kernel.h>
 #include <mad.h>
 #include <malloc.h>
@@ -244,12 +245,17 @@ void SMS_CodecDestroy(SMS_CodecContext *apCtx) {
 
 void SMS_CodecGetBuffer(SMS_CodecContext *apCtx, SMS_Frame *apPic) {
     SMS_VideoBuffer *lpBuf = (SMS_VideoBuffer *)apCtx->m_pIntBuf;
+    if (!lpBuf || !lpBuf->m_pFree) {
+        apPic->m_pBuf = NULL;
+        return;
+    }
     apPic->m_pBuf = lpBuf->m_pFree;
     lpBuf->m_pFree = lpBuf->m_pFree->m_pNext;
 }
 
 void SMS_CodecReleaseBuffer(SMS_CodecContext *apCtx, SMS_Frame *apPic) {
     SMS_VideoBuffer *lpBuf = (SMS_VideoBuffer *)apCtx->m_pIntBuf;
+    if (!lpBuf || !apPic->m_pBuf) return;
     apPic->m_pBuf->m_pNext = lpBuf->m_pFree;
     lpBuf->m_pFree = apPic->m_pBuf;
     apPic->m_pBuf = NULL;
@@ -443,7 +449,12 @@ HmsAviPlayer *hms_avi_open(const HmsAviIo *io, char *err_buf, size_t err_len) {
     if (p->fps < 5.0f || p->fps > 60.0f) p->fps = 24.0f;
     p->total_sec = (int)(p->cont->m_Duration / 1000);
 
+    g_pSPRTop = (unsigned char *)0x70000000;
+    g_IPUCtx.m_PixFmt = GSPixelFormat_PSMCT32;
     g_IPUCtx.m_TexFmt = GSPixelFormat_PSMCT32;
+    dma_channel_initialize(DMA_CHANNEL_fromIPU, NULL, 0);
+    dma_channel_initialize(DMA_CHANNEL_toIPU, NULL, 0);
+
     p->v_out_mem = memalign(64, 4096);
     p->v_out_rb = p->v_out_mem ? SMS_RingBufferInit(p->v_out_mem, 4096) : NULL;
     if (!p->v_out_rb) {

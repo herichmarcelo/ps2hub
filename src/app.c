@@ -17,6 +17,7 @@
 #include "util/log.h"
 
 #include <libpad.h>
+#include <stdio.h>
 
 static AppState s_app;
 static float s_auto_hdd_timer = 0.0f;
@@ -73,17 +74,22 @@ void app_goto(ScreenId id) {
     net_manager_ensure_started();
     store_init();
   } else if (id == SCREEN_GAMES) {
+    /* Passos registrados no log (mass0:/launcher.log) para achar onde um travamento acontece */
+    log_info("Jogos: iniciando rede...");
     net_manager_ensure_started();
     LauncherConfig *c = ini_get();
     if (c && c->cover_download) {
+      log_info("Jogos: iniciando download de capas...");
       covers_emu_session_clear(NULL);
       covers_start_downloader();
     }
     if (!games_is_emulator_mode()) {
       if (c && c->smb_server[0] && c->smb_share[0] && smb_manager_get_state() == SMB_STATE_OFF) {
+        log_info("Jogos: conectando SMB...");
         smb_manager_connect();
       }
     }
+    log_info("Jogos: tela pronta");
   } else if (id == SCREEN_FILEMANAGER) {
     net_manager_ensure_started();
     LauncherConfig *c = ini_get();
@@ -106,12 +112,94 @@ void app_goto(ScreenId id) {
 
 unsigned app_accent(void) { return theme_accent(); }
 
+/* Rede de seguranca de video.
+ * Um modo HD/VGA que a TV nao aceita deixa a tela preta, mas o programa continua rodando:
+ * por isso a confirmacao precisa ser um gesto deliberado do usuario (START), e nao um timer.
+ * Sem confirmacao em VCONFIRM_SECS, volta para Auto (480i/576i) nesta mesma sessao. */
+#define VCONFIRM_SECS 30.0f /* adaptadores HDMI levam alguns segundos so para mostrar a imagem */
+static float s_vconfirm_timer = -1.0f; /* < 0: inativo */
+
+void app_video_confirm_begin(void) {
+  LauncherConfig *cfg = ini_get();
+  if (!cfg || GFX_VIDEO_IS_SD(gfx_get_video_mode())) {
+    s_vconfirm_timer = -1.0f;
+    return;
+  }
+  cfg->boot_video_pending = 1;
+  ini_save(cfg);
+  s_vconfirm_timer = 0.0f;
+  log_info("App: aguardando confirmacao (START) do modo de video %d", gfx_get_video_mode());
+}
+
+int app_video_confirm_active(void) { return s_vconfirm_timer >= 0.0f; }
+
+/* Retorna 1 enquanto a confirmacao estiver ativa (a entrada das telas fica bloqueada). */
+static int video_confirm_tick(float dt) {
+  if (s_vconfirm_timer < 0.0f)
+    return 0;
+  LauncherConfig *cfg = ini_get();
+  s_vconfirm_timer += dt;
+  /* START ou X confirmam; ignora o primeiro 1 s para nao aproveitar um toque antigo */
+  if (s_vconfirm_timer >= 1.0f && (pad_pressed(PAD_START) || pad_pressed(PAD_CROSS))) {
+    s_vconfirm_timer = -1.0f;
+    if (cfg) {
+      cfg->boot_video_pending = 0;
+      ini_save(cfg);
+      log_info("App: modo de video %d confirmado pelo usuario.", cfg->video_mode);
+    }
+    return 1;
+  }
+  if (s_vconfirm_timer >= VCONFIRM_SECS) {
+    s_vconfirm_timer = -1.0f;
+    log_warn("App: modo de video %d nao confirmado -> voltando para Auto (SD)",
+             gfx_get_video_mode());
+    gfx_set_video_mode(6);
+    if (cfg) {
+      cfg->video_mode = 6;
+      cfg->boot_video_pending = 0;
+      ini_save(cfg);
+    }
+    return 1;
+  }
+  return 1;
+}
+
+static void video_confirm_draw(void) {
+  if (s_vconfirm_timer < 0.0f)
+    return;
+  int gw = gfx_w(), gh = gfx_h();
+  int left = (int)(VCONFIRM_SECS - s_vconfirm_timer + 0.99f);
+  char l1[96], l2[96];
+  snprintf(l1, sizeof(l1), "Modo de video: %s", gfx_video_mode_name(gfx_get_video_mode()));
+  snprintf(l2, sizeof(l2), "START ou X: manter este modo  (volta para 480i/576i em %d s)", left);
+  int bh = gh / 5;
+  int by = (gh - bh) / 2;
+  gfx_rect(0, by, gw, bh, 0x101018);
+  gfx_rect(0, by, gw, 3, 0xFFD60A);
+  gfx_rect(0, by + bh - 3, gw, 3, 0xFFD60A);
+  int w1 = gfx_text_width(&gfx_font_ui, l1);
+  int w2 = gfx_text_width(&gfx_font_ui, l2);
+  gfx_text(&gfx_font_ui, (gw - w1) / 2, by + bh / 2 - 24, l1, 0xFFFFFF);
+  gfx_text(&gfx_font_ui, (gw - w2) / 2, by + bh / 2 + 4, l2, 0xFFD60A);
+}
+
 void app_tick(float dt) {
   theme_tick(dt);
   covers_tick(dt);
+  LauncherConfig *cfg = ini_get();
+
+  /* 0. Rede de seguranca de video: no boot em modo HD/VGA, pede confirmacao com START */
+  static int s_boot_confirm_checked = 0;
+  if (!s_boot_confirm_checked) {
+    s_boot_confirm_checked = 1;
+    if (cfg && cfg->boot_video_pending)
+      app_video_confirm_begin();
+  }
+  if (video_confirm_tick(dt))
+    return;
+
   /* 1. Timer de inicialização automática do HDD (Modo Auto: 1.5s após o boot)
    */
-  LauncherConfig *cfg = ini_get();
   if (cfg && cfg->hdd_mode == HDD_MODE_AUTO) {
     if (s_auto_hdd_timer >= 0.0f) {
       s_auto_hdd_timer += dt;
@@ -260,4 +348,5 @@ void app_draw(void) {
     hub_draw();
     break;
   }
+  video_confirm_draw();
 }

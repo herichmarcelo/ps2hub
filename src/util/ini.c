@@ -6,9 +6,38 @@
 #include <stdlib.h>
 
 static LauncherConfig s_cfg;
+/* Caminho de onde o launcher.ini foi lido: ini_save grava no MESMO arquivo, senao as
+ * alteracoes iriam para outro lugar e seriam ignoradas no proximo boot. */
+static char s_loaded_path[300];
+extern char g_boot_path[256];
+
+/* Extrai o dispositivo/diretório base de g_boot_path (fallback: "mass:") */
+static void ini_get_boot_root(char *out, size_t max_len)
+{
+    if (!out || max_len == 0) return;
+    if (g_boot_path[0] != '\0' &&
+        (strncmp(g_boot_path, "mmce", 4) == 0 ||
+         strncmp(g_boot_path, "mass", 4) == 0 ||
+         strncmp(g_boot_path, "hdd", 3) == 0 ||
+         strncmp(g_boot_path, "host", 4) == 0)) {
+        strncpy(out, g_boot_path, max_len - 1);
+        out[max_len - 1] = '\0';
+        char *slash = strrchr(out, '/');
+        if (!slash) slash = strrchr(out, '\\');
+        if (slash) {
+            *slash = '\0';
+        } else {
+            char *colon = strchr(out, ':');
+            if (colon) *(colon + 1) = '\0';
+        }
+        if (out[0] != '\0') return;
+    }
+    snprintf(out, max_len, "mass:");
+}
 
 static const char *s_ini_paths[] = {
     "mc0:/SYS-CONF/launcher.ini",
+    "mass:/SYS-CONF/launcher.ini",
     "mass:/launcher.ini",
     "mass0:/launcher.ini",
     "host:launcher.ini",
@@ -30,7 +59,7 @@ void ini_set_defaults(LauncherConfig *cfg)
     cfg->accent_index = 0; /* Azul */
     strncpy(cfg->theme, "nuld", sizeof(cfg->theme) - 1);
     cfg->lang = 0;         /* pt-BR */
-    cfg->video_mode = 0;   /* 720p HD */
+    cfg->video_mode = 6;   /* Auto (NTSC 480i / PAL 576i mantendo proporcao 1280x720) */
     cfg->waves_bg = 1;     /* Ondas azuis ativadas */
     cfg->cover_download = 1; /* Download de capas ativado por padrão */
 
@@ -60,10 +89,13 @@ void ini_set_defaults(LauncherConfig *cfg)
     cfg->store_buffer_kb = 128; /* Padrão 128 KB (min 48, max 256) */
     cfg->store_page_size = 30;  /* Padrão 30 itens por página */
 
+    char boot_root[256];
+    ini_get_boot_root(boot_root, sizeof(boot_root));
+
     /* Caminhos */
-    strncpy(cfg->games_path, "mass:/DVD", sizeof(cfg->games_path) - 1);
-    strncpy(cfg->apps_path, "mass:/APPS", sizeof(cfg->apps_path) - 1);
-    strncpy(cfg->art_path, "mass:/ART", sizeof(cfg->art_path) - 1);
+    snprintf(cfg->games_path, sizeof(cfg->games_path), "%s/DVD", boot_root);
+    snprintf(cfg->apps_path, sizeof(cfg->apps_path), "%s/APPS", boot_root);
+    snprintf(cfg->art_path, sizeof(cfg->art_path), "%s/ART", boot_root);
 
     /* Executores */
     cfg->runner_ps2 = 0;   /* Neutrino */
@@ -86,14 +118,14 @@ void ini_set_defaults(LauncherConfig *cfg)
             "https://github.com/herichmarcelo/psx-Cover",
             sizeof(cfg->ps1_boxart_url) - 1);
     cfg->pops_vcd_dir[0] = '\0';
-    strncpy(cfg->pops_engine_dir, "mass:/SYS-LOAD/pops", sizeof(cfg->pops_engine_dir) - 1);
+    snprintf(cfg->pops_engine_dir, sizeof(cfg->pops_engine_dir), "%s/SYS-LOAD/pops", boot_root);
     cfg->debug_pops = 0;
     cfg->gsm_global.video = GSM_VIDEO_OFF;
     cfg->gsm_global.compat = 0;
     cfg->save_icons_download = 1;
-    strncpy(cfg->save_icons_url,
-            "https://raw.githubusercontent.com/SEU_USUARIO/ps2-save-icons/main",
-            sizeof(cfg->save_icons_url) - 1);
+    /* Sem repositorio oficial de icones: URL vazia desativa o download ate o usuario configurar
+     * save_icons_url no launcher.ini (o valor antigo era um exemplo "SEU_USUARIO" que sempre falhava). */
+    cfg->save_icons_url[0] = 0;
 }
 
 LauncherConfig *ini_get(void)
@@ -104,7 +136,7 @@ LauncherConfig *ini_get(void)
 int ini_load(LauncherConfig *cfg)
 {
     FILE *f = NULL;
-    char line[200];
+    char line[512];
     int i;
 
     if (!cfg)
@@ -112,10 +144,28 @@ int ini_load(LauncherConfig *cfg)
 
     ini_set_defaults(cfg);
 
-    for (i = 0; s_ini_paths[i]; i++) {
+    /* 1. Tenta primeiro no mesmo diretório/dispositivo de onde launcher.elf iniciou */
+    if (g_boot_path[0] != '\0') {
+        char boot_root[256];
+        char boot_ini[300];
+        ini_get_boot_root(boot_root, sizeof(boot_root));
+        const char *sub_paths[] = { "SYS-CONF/launcher.ini", "launcher.ini", NULL };
+        for (int b = 0; sub_paths[b] && !f; b++) {
+            snprintf(boot_ini, sizeof(boot_ini), "%s/%s", boot_root, sub_paths[b]);
+            f = fopen(boot_ini, "r");
+            if (f) {
+                log_info("launcher.ini encontrado em: %s", boot_ini);
+                snprintf(s_loaded_path, sizeof(s_loaded_path), "%s", boot_ini);
+                break;
+            }
+        }
+    }
+
+    for (i = 0; !f && s_ini_paths[i]; i++) {
         f = fopen(s_ini_paths[i], "r");
         if (f) {
             log_info("launcher.ini encontrado em: %s", s_ini_paths[i]);
+            snprintf(s_loaded_path, sizeof(s_loaded_path), "%s", s_ini_paths[i]);
             break;
         }
     }
@@ -148,8 +198,21 @@ int ini_load(LauncherConfig *cfg)
             strncpy(cfg->theme, val, sizeof(cfg->theme) - 1);
         else if (strcmp(key, "lang") == 0)
             cfg->lang = atoi(val);
-        else if (strcmp(key, "video_mode") == 0)
-            cfg->video_mode = atoi(val);
+        else if (strcmp(key, "video_mode") == 0) {
+            int vm = atoi(val);
+            cfg->video_mode = (vm >= 0 && vm < 20) ? vm : 6;
+        }
+        else if (strncmp(key, "screen_adj_", 11) == 0) {
+            /* screen_adj_<modo>=<x>,<y>,<pct> */
+            int m = atoi(key + 11), x = 0, y = 0, pct = 100;
+            if (m >= 0 && m < 20 && sscanf(val, "%d,%d,%d", &x, &y, &pct) == 3) {
+                cfg->scr_x[m] = (short)x;
+                cfg->scr_y[m] = (short)y;
+                cfg->scr_pct[m] = (unsigned char)((pct >= 50 && pct <= 100) ? pct : 100);
+            }
+        }
+        else if (strcmp(key, "boot_video_pending") == 0)
+            cfg->boot_video_pending = atoi(val);
         else if (strcmp(key, "waves_bg") == 0)
             cfg->waves_bg = atoi(val);
         else if (strcmp(key, "cover_download") == 0)
@@ -267,6 +330,8 @@ int ini_load(LauncherConfig *cfg)
         else if (strcmp(key, "save_icons_url") == 0) {
             strncpy(cfg->save_icons_url, val, sizeof(cfg->save_icons_url) - 1);
             cfg->save_icons_url[sizeof(cfg->save_icons_url) - 1] = '\0';
+            if (strstr(cfg->save_icons_url, "SEU_USUARIO"))
+                cfg->save_icons_url[0] = 0; /* URL de exemplo gravada por versoes antigas */
         }
     }
 
@@ -282,14 +347,33 @@ int ini_save(const LauncherConfig *cfg)
     if (!cfg)
         cfg = &s_cfg;
 
-    /* Tenta gravar no Memory Card primeiro, depois USB, depois host */
-    f = fopen("mc0:/SYS-CONF/launcher.ini", "w");
-    if (!f)
-        f = fopen("mass:/launcher.ini", "w");
-    if (!f)
-        f = fopen("host:launcher.ini", "w");
-    if (!f)
-        f = fopen("launcher.ini", "w");
+    /* Ordem: (1) o mesmo arquivo de onde foi lido; (2) junto ao launcher.elf (mmce/mass);
+     * (3) Memory Card, USB e host. O caminho efetivamente gravado vira o caminho "carregado",
+     * para que todas as gravacoes seguintes (e o proximo boot) usem o mesmo arquivo. */
+    char boot_root[256];
+    char cand[4][300];
+    int nc = 0;
+    if (s_loaded_path[0] != '\0')
+        snprintf(cand[nc++], sizeof(cand[0]), "%s", s_loaded_path);
+    if (g_boot_path[0] != '\0' &&
+        (strncmp(g_boot_path, "mmce", 4) == 0 || strncmp(g_boot_path, "mass", 4) == 0)) {
+        ini_get_boot_root(boot_root, sizeof(boot_root));
+        snprintf(cand[nc++], sizeof(cand[0]), "%s/SYS-CONF/launcher.ini", boot_root);
+        snprintf(cand[nc++], sizeof(cand[0]), "%s/launcher.ini", boot_root);
+    }
+    for (int i = 0; !f && i < nc; i++) {
+        f = fopen(cand[i], "w");
+        if (f && strcmp(cand[i], s_loaded_path) != 0)
+            snprintf(s_loaded_path, sizeof(s_loaded_path), "%s", cand[i]);
+    }
+    static const char *s_save_fallback[] = {
+        "mc0:/SYS-CONF/launcher.ini", "mass:/launcher.ini", "host:launcher.ini", "launcher.ini", NULL
+    };
+    for (int i = 0; !f && s_save_fallback[i]; i++) {
+        f = fopen(s_save_fallback[i], "w");
+        if (f)
+            snprintf(s_loaded_path, sizeof(s_loaded_path), "%s", s_save_fallback[i]);
+    }
 
     if (!f) {
         log_error("Erro ao gravar launcher.ini");
@@ -305,6 +389,12 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "theme=%s\n", cfg->theme[0] ? cfg->theme : "nuld");
     fprintf(f, "lang=%d\n", cfg->lang);
     fprintf(f, "video_mode=%d\n", cfg->video_mode);
+    fprintf(f, "boot_video_pending=%d\n", cfg->boot_video_pending);
+    for (int m = 0; m < 20; m++) {
+        int pct = cfg->scr_pct[m] ? cfg->scr_pct[m] : 100;
+        if (cfg->scr_x[m] || cfg->scr_y[m] || pct != 100)
+            fprintf(f, "screen_adj_%d=%d,%d,%d\n", m, cfg->scr_x[m], cfg->scr_y[m], pct);
+    }
     fprintf(f, "waves_bg=%d\n", cfg->waves_bg);
     fprintf(f, "cover_download=%d\n\n", cfg->cover_download);
 

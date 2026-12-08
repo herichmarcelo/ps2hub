@@ -30,5 +30,8 @@ void app_goto(ScreenId id);
 void app_draw_placeholder(const char *title_key);
 AppState *app_state(void);
 unsigned app_accent(void);
+/* Rede de seguranca de video: pede START para manter o modo atual (HD/VGA) ou volta para Auto */
+void app_video_confirm_begin(void);
+int app_video_confirm_active(void);
 
 #endif

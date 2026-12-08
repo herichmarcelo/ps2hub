@@ -3,6 +3,16 @@
 
 #include <tamtypes.h>
 
+/* Módulos SIO2/MC/PAD do ps2sdk (freesio2 compatível com mx4sio_bd.irx) */
+extern unsigned char sio2man_irx[];
+extern unsigned int  size_sio2man_irx;
+extern unsigned char mcman_irx[];
+extern unsigned int  size_mcman_irx;
+extern unsigned char mcserv_irx[];
+extern unsigned int  size_mcserv_irx;
+extern unsigned char padman_irx[];
+extern unsigned int  size_padman_irx;
+
 /* BDM Core (ps2_bdm.irx / bdm.irx) */
 extern unsigned char ps2_bdm_irx[];
 extern unsigned int  size_ps2_bdm_irx;
@@ -27,6 +37,10 @@ extern unsigned int  size_ds34usb_irx;
 extern unsigned char mx4sio_bd_irx[];
 extern unsigned int  size_mx4sio_bd_irx;
 
+/* MMCE Driver (mmceman.irx -> mmce0:/ e mmce1:/) */
+extern unsigned char mmceman_irx[];
+extern unsigned int  size_mmceman_irx;
+
 /* Network Modules: Network Manager, SMAP Ethernet
  * (DEV9 agora vem unificado via libps2_drivers / init_dev9_driver) */
 extern unsigned char netman_irx[];
@@ -46,8 +60,18 @@ void iop_mod_unlock(void);
 /* Inicialização idempotente do subsistema DEV9 (compartilhado entre HDD e Rede) */
 int dev9_ensure_loaded(void);
 
-/* Inicialização sob demanda do driver MX4SIO (evita deadlocks de SIO2 SPI no PCSX2 / boot) */
+/* Inicialização idempotente do driver MX4SIO (ignorado no PCSX2 para evitar deadlocks de SIO2 SPI) */
 int mx4sio_ensure_loaded(void);
+
+/* Retorna 1 se a unidade mass<unit>: (0..3) pertence ao MX4SIO, 0 caso contrário */
+int mx4sio_is_mass_unit(int unit);
+
+/* Retorna o índice da unidade massN: (0..3) montada pelo MX4SIO, ou -1 se ausente */
+int mx4sio_get_unit(void);
+
+/* Inicialização idempotente do driver MMCE (mmce0:/ e mmce1:/); conflita com MX4SIO no SIO2 */
+int mmce_ensure_loaded(void);
+int mmce_is_loaded(void);
 
 /* Inicializa subsistema SIF, IOP heap, patches SBV e drivers essenciais de ROM e fileXio */
 void init_ps2_hardware_pre(void);

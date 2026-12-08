@@ -16,13 +16,12 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
-#define OV_EXCLUDE_STATIC_CALLBACKS
-#include <vorbis/vorbisfile.h>
+#include "SMS_OGG.h"
 
 extern void *_gp;
 
-#define HMS_AUDIO_STACK_SIZE (32 * 1024)
-#define HMS_PCM_BUF_SIZE     8192
+#define HMS_AUDIO_STACK_SIZE (64 * 1024)
+#define HMS_PCM_BUF_SIZE     4096
 #define HMS_MPEG_DMA_CHUNK   2048
 
 static HmsStatus s_st;
@@ -192,7 +191,8 @@ HmsFormat hms_detect_format(const char *path) {
         strcasecmp(dot, ".vob") == 0) {
         return HMS_FMT_MPEG_VIDEO;
     }
-    if (strcasecmp(dot, ".avi") == 0) {
+    if (strcasecmp(dot, ".avi") == 0 || strcasecmp(dot, ".divx") == 0 ||
+        strcasecmp(dot, ".xvid") == 0) {
         return HMS_FMT_AVI;
     }
     return HMS_FMT_NONE;
@@ -354,12 +354,21 @@ static void play_mp3_loop(const char *path) {
         return;
     }
 
-    struct mad_stream stream;
-    struct mad_frame  frame;
-    struct mad_synth  synth;
-    mad_stream_init(&stream);
-    mad_frame_init(&frame);
-    mad_synth_init(&synth);
+    struct mad_stream *stream = (struct mad_stream *)calloc(1, sizeof(struct mad_stream));
+    struct mad_frame  *frame  = (struct mad_frame  *)calloc(1, sizeof(struct mad_frame));
+    struct mad_synth  *synth  = (struct mad_synth  *)calloc(1, sizeof(struct mad_synth));
+    if (!stream || !frame || !synth) {
+        if (stream) free(stream);
+        if (frame)  free(frame);
+        if (synth)  free(synth);
+        free(pcm_out);
+        free(inbuf);
+        hms_fclose(fp);
+        return;
+    }
+    mad_stream_init(stream);
+    mad_frame_init(frame);
+    mad_synth_init(synth);
 
     int aud_configured = 0;
     int cur_rate = 0;
@@ -384,12 +393,12 @@ static void play_mp3_loop(const char *path) {
             hms_fseek(fp, target, SEEK_SET);
             remaining = 0;
             eof = 0;
-            mad_stream_finish(&stream);
-            mad_frame_finish(&frame);
-            mad_synth_finish(&synth);
-            mad_stream_init(&stream);
-            mad_frame_init(&frame);
-            mad_synth_init(&synth);
+            mad_stream_finish(stream);
+            mad_frame_finish(frame);
+            mad_synth_finish(synth);
+            mad_stream_init(stream);
+            mad_frame_init(frame);
+            mad_synth_init(synth);
 
             long approx_sec = bytes_per_sec > 0 ? (target - data_start) / bytes_per_sec : 0;
             mad_timer_set(&timer, (unsigned long)approx_sec, 0, 1);
@@ -403,10 +412,10 @@ static void play_mp3_loop(const char *path) {
             continue;
         }
 
-        if (stream.buffer == NULL || stream.error == MAD_ERROR_BUFLEN) {
+        if (stream->buffer == NULL || stream->error == MAD_ERROR_BUFLEN) {
             size_t read_size = HMS_MP3_INBUF_SIZE - remaining;
-            if (remaining > 0 && stream.next_frame) {
-                memmove(inbuf, stream.next_frame, remaining);
+            if (remaining > 0 && stream->next_frame) {
+                memmove(inbuf, stream->next_frame, remaining);
             }
             size_t rd = hms_fread(inbuf + remaining, 1, read_size, fp);
             if (rd == 0) {
@@ -420,16 +429,16 @@ static void play_mp3_loop(const char *path) {
                 rd = MAD_BUFFER_GUARD;
                 eof = 1;
             }
-            mad_stream_buffer(&stream, inbuf, remaining + rd);
-            stream.error = MAD_ERROR_NONE;
+            mad_stream_buffer(stream, inbuf, remaining + rd);
+            stream->error = MAD_ERROR_NONE;
         }
 
-        if (mad_frame_decode(&frame, &stream) == -1) {
-            if (MAD_RECOVERABLE(stream.error)) {
+        if (mad_frame_decode(frame, stream) == -1) {
+            if (MAD_RECOVERABLE(stream->error)) {
                 continue;
             }
-            if (stream.error == MAD_ERROR_BUFLEN) {
-                remaining = (stream.next_frame) ? (size_t)(stream.bufend - stream.next_frame) : 0;
+            if (stream->error == MAD_ERROR_BUFLEN) {
+                remaining = (stream->next_frame) ? (size_t)(stream->bufend - stream->next_frame) : 0;
                 if (eof) {
                     lock_st();
                     s_st.eof_reached = 1;
@@ -441,14 +450,14 @@ static void play_mp3_loop(const char *path) {
             break;
         }
 
-        remaining = (stream.next_frame) ? (size_t)(stream.bufend - stream.next_frame) : 0;
-        mad_timer_add(&timer, frame.header.duration);
-        mad_synth_frame(&synth, &frame);
+        remaining = (stream->next_frame) ? (size_t)(stream->bufend - stream->next_frame) : 0;
+        mad_timer_add(&timer, frame->header.duration);
+        mad_synth_frame(synth, frame);
 
-        int rate = (int)synth.pcm.samplerate;
-        int ch = (int)synth.pcm.channels;
-        int samples = (int)synth.pcm.length;
-        int kbps = (int)(frame.header.bitrate / 1000);
+        int rate = (int)synth->pcm.samplerate;
+        int ch = (int)synth->pcm.channels;
+        int samples = (int)synth->pcm.length;
+        int kbps = (int)(frame->header.bitrate / 1000);
         if (kbps > 0) cur_kbps = kbps;
 
         if (!aud_configured || rate != cur_rate || ch != cur_ch) {
@@ -473,8 +482,8 @@ static void play_mp3_loop(const char *path) {
             unlock_st();
         }
 
-        mad_fixed_t const *left_ch = synth.pcm.samples[0];
-        mad_fixed_t const *right_ch = synth.pcm.samples[1];
+        mad_fixed_t const *left_ch = synth->pcm.samples[0];
+        mad_fixed_t const *right_ch = synth->pcm.samples[1];
         int out_idx = 0;
         for (int i = 0; i < samples; i++) {
             pcm_out[out_idx++] = mad_scale_s16(left_ch[i]);
@@ -493,72 +502,149 @@ static void play_mp3_loop(const char *path) {
         unlock_st();
     }
 
-    mad_synth_finish(&synth);
-    mad_frame_finish(&frame);
-    mad_stream_finish(&stream);
+    mad_synth_finish(synth);
+    mad_frame_finish(frame);
+    mad_stream_finish(stream);
+    free(synth);
+    free(frame);
+    free(stream);
     free(pcm_out);
     free(inbuf);
     audsrv_stop_audio();
     hms_fclose(fp);
 }
 
-static size_t hms_ov_read(void *ptr, size_t size, size_t nmemb, void *datasource) {
-    return hms_fread(ptr, size, nmemb, (HmsFile *)datasource);
+static void ogg_extract_comment(const vorbis_comment *vc, const char *key, char *dst, size_t max_len) {
+    if (!vc || !key || !dst || max_len == 0) return;
+    size_t klen = strlen(key);
+    for (int i = 0; i < vc->comments; i++) {
+        const char *c = vc->user_comments[i];
+        int clen = vc->comment_lengths[i];
+        if (!c || clen <= (int)klen + 1) continue;
+        if (strncasecmp(c, key, klen) == 0 && c[klen] == '=') {
+            int vlen = clen - (int)klen - 1;
+            if (vlen >= (int)max_len) vlen = (int)max_len - 1;
+            memcpy(dst, c + klen + 1, (size_t)vlen);
+            dst[vlen] = '\0';
+            return;
+        }
+    }
 }
 
-static int hms_ov_seek(void *datasource, ogg_int64_t offset, int whence) {
-    return hms_fseek((HmsFile *)datasource, (long)offset, whence);
-}
-
-static int hms_ov_close(void *datasource) {
-    hms_fclose((HmsFile *)datasource);
-    return 0;
-}
-
-static long hms_ov_tell(void *datasource) {
-    return hms_ftell((HmsFile *)datasource);
+static void ogg_float_to_s16(short *dst, float **pcm_f, int samples, int channels) {
+    if (channels == 1) {
+        const float *ch0 = pcm_f[0];
+        for (int i = 0; i < samples; i++) {
+            int v = (int)(ch0[i] * 32767.0f);
+            if (v > 32767) v = 32767;
+            else if (v < -32768) v = -32768;
+            dst[i] = (short)v;
+        }
+    } else {
+        const float *ch0 = pcm_f[0];
+        const float *ch1 = pcm_f[1];
+        for (int i = 0; i < samples; i++) {
+            int l = (int)(ch0[i] * 32767.0f);
+            int r = (int)(ch1[i] * 32767.0f);
+            if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
+            if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
+            dst[i * 2]     = (short)l;
+            dst[i * 2 + 1] = (short)r;
+        }
+    }
 }
 
 static void play_ogg_loop(const char *path) {
     HmsFile *hf = hms_fopen(path);
     if (!hf) {
+        log_warn("HMS OGG: hms_fopen falhou para '%s'", path);
         lock_st();
-        snprintf(s_st.error_msg, sizeof(s_st.error_msg), "Erro ao abrir OGG");
+        snprintf(s_st.error_msg, sizeof(s_st.error_msg), "Erro ao abrir arquivo OGG");
         unlock_st();
         return;
     }
 
-    ov_callbacks cb = { hms_ov_read, hms_ov_seek, hms_ov_close, hms_ov_tell };
-    OggVorbis_File vf;
-    if (ov_open_callbacks(hf, &vf, NULL, 0, cb) != 0) {
+    ogg_sync_state   oy;
+    ogg_stream_state os;
+    ogg_page         og;
+    ogg_packet       op;
+    vorbis_info      vi;
+    vorbis_comment   vc;
+    vorbis_dsp_state vd;
+    vorbis_block     vb;
+    int os_inited = 0, vi_inited = 0, vd_inited = 0, vb_inited = 0;
+
+    ogg_sync_init(&oy);
+
+    int hdr_ok = 0;
+    while (!s_stop_req) {
+        char *buf = ogg_sync_buffer(&oy, 4096);
+        size_t rd = hms_fread(buf, 1, 4096, hf);
+        if (rd == 0) break;
+        ogg_sync_wrote(&oy, (int)rd);
+
+        if (ogg_sync_pageout(&oy, &og) == 1) {
+            ogg_stream_init(&os, ogg_page_serialno(&og));
+            os_inited = 1;
+            vorbis_info_init(&vi);
+            vorbis_comment_init(&vc);
+            vi_inited = 1;
+
+            if (ogg_stream_pagein(&os, &og) == 0 &&
+                ogg_stream_packetout(&os, &op) == 1 &&
+                vorbis_synthesis_headerin(&vi, &vc, &op) == 0) {
+                int hdr_pkts = 0;
+                while (hdr_pkts < 2 && !s_stop_req) {
+                    while (hdr_pkts < 2) {
+                        int res = ogg_sync_pageout(&oy, &og);
+                        if (res == 0) break;
+                        if (res == 1) {
+                            ogg_stream_pagein(&os, &og);
+                            while (hdr_pkts < 2) {
+                                res = ogg_stream_packetout(&os, &op);
+                                if (res == 0) break;
+                                if (res < 0) goto ogg_hdr_fail;
+                                if (vorbis_synthesis_headerin(&vi, &vc, &op) != 0) goto ogg_hdr_fail;
+                                hdr_pkts++;
+                            }
+                        }
+                    }
+                    if (hdr_pkts < 2) {
+                        buf = ogg_sync_buffer(&oy, 4096);
+                        rd = hms_fread(buf, 1, 4096, hf);
+                        if (rd == 0) goto ogg_hdr_fail;
+                        ogg_sync_wrote(&oy, (int)rd);
+                    }
+                }
+                if (hdr_pkts == 2) hdr_ok = 1;
+            }
+            break;
+        }
+    }
+
+ogg_hdr_fail:
+    if (!hdr_ok || vi.rate <= 0 || vi.channels <= 0) {
+        log_warn("HMS OGG: cabecalho Vorbis invalido (SMS_OGG) em '%s'", path);
+        if (vi_inited) { vorbis_comment_clear(&vc); vorbis_info_clear(&vi); }
+        if (os_inited) ogg_stream_clear(&os);
+        ogg_sync_clear(&oy);
         hms_fclose(hf);
         lock_st();
-        snprintf(s_st.error_msg, sizeof(s_st.error_msg), "Erro ao abrir OGG");
+        snprintf(s_st.error_msg, sizeof(s_st.error_msg), "Erro ao decodificar OGG");
         unlock_st();
         return;
     }
 
-    vorbis_info *vi = ov_info(&vf, -1);
-    if (!vi) {
-        ov_clear(&vf);
-        return;
-    }
+    int rate = vi.rate;
+    int channels = vi.channels > 2 ? 2 : vi.channels;
+    int total_sec = (vi.bitrate_nominal > 0 && hf->size > 0)
+                    ? (int)(((long long)hf->size * 8LL) / (long long)vi.bitrate_nominal)
+                    : 0;
 
-    int rate = (int)vi->rate;
-    int channels = vi->channels > 2 ? 2 : vi->channels;
-    double total_d = ov_time_total(&vf, -1);
-    int total_sec = (total_d > 0) ? (int)total_d : 0;
-
-    vorbis_comment *vc = ov_comment(&vf, -1);
     char title[128] = {0}, artist[128] = {0}, album[128] = {0};
-    if (vc) {
-        const char *t = vorbis_comment_query(vc, "TITLE", 0);
-        const char *a = vorbis_comment_query(vc, "ARTIST", 0);
-        const char *al = vorbis_comment_query(vc, "ALBUM", 0);
-        if (t) snprintf(title, sizeof(title), "%s", t);
-        if (a) snprintf(artist, sizeof(artist), "%s", a);
-        if (al) snprintf(album, sizeof(album), "%s", al);
-    }
+    ogg_extract_comment(&vc, "TITLE", title, sizeof(title));
+    ogg_extract_comment(&vc, "ARTIST", artist, sizeof(artist));
+    ogg_extract_comment(&vc, "ALBUM", album, sizeof(album));
 
     lock_st();
     if (title[0]) snprintf(s_st.title, sizeof(s_st.title), "%s", title);
@@ -566,64 +652,102 @@ static void play_ogg_loop(const char *path) {
     if (album[0]) snprintf(s_st.album, sizeof(s_st.album), "%s", album);
     s_st.sample_rate = rate;
     s_st.channels = channels;
-    s_st.bitrate_kbps = (int)(vi->bitrate_nominal / 1000);
+    s_st.bitrate_kbps = (int)(vi.bitrate_nominal / 1000);
     s_st.total_sec = total_sec;
     unlock_st();
 
+    log_info("HMS OGG: SMS_OGG aberto %d Hz %d ch %d kbps (dur~%ds)",
+             rate, channels, s_st.bitrate_kbps, total_sec);
+
+    if (vorbis_synthesis_init(&vd, &vi) != 0) {
+        vorbis_comment_clear(&vc);
+        vorbis_info_clear(&vi);
+        ogg_stream_clear(&os);
+        ogg_sync_clear(&oy);
+        hms_fclose(hf);
+        return;
+    }
+    vd_inited = 1;
+    vorbis_block_init(&vd, &vb);
+    vb_inited = 1;
+
     struct audsrv_fmt_t fmt = { .bits = 16, .freq = rate, .channels = channels };
     if (audsrv_set_format(&fmt) != 0) {
-        ov_clear(&vf);
-        return;
+        goto ogg_cleanup;
     }
     apply_audsrv_volume(s_st.volume);
 
-    char *pcm = (char *)memalign(64, HMS_PCM_BUF_SIZE);
-    if (!pcm) {
-        ov_clear(&vf);
-        return;
+    short *pcm = (short *)memalign(64, 1024 * 2 * sizeof(short));
+    if (!pcm) goto ogg_cleanup;
+
+    long long decoded_samples = 0;
+    int eos = 0;
+    while (!s_stop_req && !eos) {
+        while (!s_stop_req) {
+            int res = ogg_sync_pageout(&oy, &og);
+            if (res == 0) break;
+            if (res > 0) {
+                ogg_stream_pagein(&os, &og);
+                while (!s_stop_req) {
+                    res = ogg_stream_packetout(&os, &op);
+                    if (res == 0) break;
+                    if (res > 0) {
+                        if (vorbis_synthesis(&vb, &op) == 0) {
+                            vorbis_synthesis_blockin(&vd, &vb);
+                        }
+                        float **pcm_f = NULL;
+                        int samples = 0;
+                        while (!s_stop_req && (samples = vorbis_synthesis_pcmout(&vd, &pcm_f)) > 0) {
+                            while (s_pause_req && !s_stop_req) usleep(20000);
+                            if (s_stop_req) break;
+                            if (samples > 1024) samples = 1024;
+                            ogg_float_to_s16(pcm, pcm_f, samples, channels);
+                            int bytes = samples * channels * (int)sizeof(short);
+                            update_spectrum_from_pcm(pcm, samples, channels);
+                            audsrv_wait_audio(bytes);
+                            audsrv_play_audio((const char *)pcm, bytes);
+                            vorbis_synthesis_read(&vd, samples);
+                            decoded_samples += samples;
+                            lock_st();
+                            s_st.elapsed_sec = rate > 0 ? (int)(decoded_samples / rate) : 0;
+                            unlock_st();
+                        }
+                    }
+                }
+                if (ogg_page_eos(&og)) eos = 1;
+            }
+        }
+        if (!eos && !s_stop_req) {
+            if (s_pause_req) {
+                usleep(20000);
+                continue;
+            }
+            char *buf = ogg_sync_buffer(&oy, 4096);
+            size_t rd = hms_fread(buf, 1, 4096, hf);
+            if (rd == 0) {
+                eos = 1;
+            } else {
+                ogg_sync_wrote(&oy, (int)rd);
+            }
+        }
     }
 
-    int bitstream = 0;
-    while (!s_stop_req) {
-        if (s_seek_req_sec != 0) {
-            int delta = s_seek_req_sec;
-            s_seek_req_sec = 0;
-            double cur_t = ov_time_tell(&vf);
-            double tgt = cur_t + (double)delta;
-            if (tgt < 0.0) tgt = 0.0;
-            if (total_d > 0.0 && tgt > total_d - 0.5) tgt = total_d - 0.5;
-            ov_time_seek(&vf, tgt);
-        }
-
-        if (s_pause_req) {
-            usleep(20000);
-            continue;
-        }
-
-        long ret = ov_read(&vf, pcm, HMS_PCM_BUF_SIZE, 0, 2, 1, &bitstream);
-        if (ret > 0) {
-            int frames = (int)(ret / (2 * channels));
-            update_spectrum_from_pcm((const short *)pcm, frames, channels);
-            audsrv_wait_audio((int)ret);
-            audsrv_play_audio(pcm, (int)ret);
-
-            double cur_t = ov_time_tell(&vf);
-            lock_st();
-            s_st.elapsed_sec = cur_t > 0.0 ? (int)cur_t : 0;
-            unlock_st();
-        } else if (ret == 0) {
-            lock_st();
-            s_st.eof_reached = 1;
-            unlock_st();
-            break;
-        } else {
-            break;
-        }
+    if (!s_stop_req && eos) {
+        lock_st();
+        s_st.eof_reached = 1;
+        unlock_st();
     }
 
     free(pcm);
     audsrv_stop_audio();
-    ov_clear(&vf);
+
+ogg_cleanup:
+    if (vb_inited) vorbis_block_clear(&vb);
+    if (vd_inited) vorbis_dsp_clear(&vd);
+    if (vi_inited) { vorbis_comment_clear(&vc); vorbis_info_clear(&vi); }
+    if (os_inited) ogg_stream_clear(&os);
+    ogg_sync_clear(&oy);
+    hms_fclose(hf);
 }
 
 static unsigned int read_le32(const unsigned char *p) {
@@ -1166,7 +1290,7 @@ int hms_engine_play(const char *path) {
     th.stack = s_audio_stack;
     th.stack_size = HMS_AUDIO_STACK_SIZE;
     th.gp_reg = &_gp;
-    th.initial_priority = 44;
+    th.initial_priority = 72; /* Abaixo da thread principal de UI (64) */
 
     s_thread_id = CreateThread(&th);
     if (s_thread_id < 0) {

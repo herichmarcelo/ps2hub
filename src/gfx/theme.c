@@ -140,13 +140,17 @@ static unsigned parse_hex_color(const char *s, unsigned def_col)
 typedef struct {
     const unsigned char *rgb;
     int w, h;
+    int dst_w, dst_h;
 } RgbSource;
+
+static int s_theme_bg_w = 0;
+static int s_theme_bg_h = 0;
 
 static void theme_bg_dither_cb(int x, int y, float *c, void *u)
 {
     const RgbSource *s = (const RgbSource *)u;
-    int src_x = x * s->w / GFX_W;
-    int src_y = y * s->h / GFX_H;
+    int src_x = x * s->w / s->dst_w;
+    int src_y = y * s->h / s->dst_h;
     if (src_x >= s->w) src_x = s->w - 1;
     if (src_y >= s->h) src_y = s->h - 1;
     const unsigned char *p = s->rgb + (src_y * s->w + src_x) * 3;
@@ -159,6 +163,8 @@ static void theme_unload_bg_image(void)
 {
     s_theme_has_bg_img = 0;
     s_theme_bg_loaded_idx = -1;
+    s_theme_bg_w = 0;
+    s_theme_bg_h = 0;
     if (s_theme_bg_img) {
         free(s_theme_bg_img);
         s_theme_bg_img = NULL;
@@ -167,8 +173,10 @@ static void theme_unload_bg_image(void)
 
 static void theme_load_bg_image(int idx)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
     if (idx < 0 || idx >= s_theme_count) return;
-    if (s_theme_bg_loaded_idx == idx && s_theme_has_bg_img) return;
+    if (s_theme_bg_loaded_idx == idx && s_theme_has_bg_img && s_theme_bg_w == gw && s_theme_bg_h == gh) return;
 
     ThemeDef *th = &s_themes[idx];
     if (!th->has_image || !th->image_path[0]) {
@@ -230,24 +238,26 @@ static void theme_load_bg_image(int idx)
         return;
     }
 
-    unsigned short *lin = (unsigned short *)malloc(GFX_W * GFX_H * 2);
+    unsigned short *lin = (unsigned short *)malloc(gw * gh * 2);
     if (!lin) {
         free(rgb);
         theme_unload_bg_image();
         return;
     }
 
-    RgbSource src = { rgb, img_w, img_h };
-    gfx_fs_dither(lin, GFX_W, GFX_H, theme_bg_dither_cb, &src);
-    gfx_tiles_from(s_theme_bg_img, lin, GFX_W, GFX_H);
-    SyncDCache(s_theme_bg_img, s_theme_bg_img + (GFX_W * GFX_H));
+    RgbSource src = { rgb, img_w, img_h, gw, gh };
+    gfx_fs_dither(lin, gw, gh, theme_bg_dither_cb, &src);
+    gfx_tiles_from(s_theme_bg_img, lin, gw, gh);
+    SyncDCache(s_theme_bg_img, s_theme_bg_img + (gw * gh));
 
     free(lin);
     free(rgb);
 
     s_theme_bg_loaded_idx = idx;
+    s_theme_bg_w = gw;
+    s_theme_bg_h = gh;
     s_theme_has_bg_img = 1;
-    log_info("Tema: fundo '%s' carregado com sucesso (1280x720 dithered)", th->image_path);
+    log_info("Tema: fundo '%s' carregado com sucesso (%dx%d dithered)", th->image_path, gw, gh);
 }
 
 static void parse_custom_theme_ini(const char *ini_path, const char *folder_name, const char *img_path, int target_idx)
@@ -696,30 +706,39 @@ static inline void aurora_lights_off(void) { gfx_add(0); gfx_dither(0); gfx_alph
 static void aurora_col_cb(int x, int y, float *c, void *u)
 {
     (void)x; (void)u;
-    c[0] = aurora_mix(3.0f, 10.0f, (float)y / 719.0f);
-    c[1] = aurora_mix(5.0f, 18.0f, (float)y / 719.0f);
-    c[2] = aurora_mix(15.0f, 38.0f, (float)y / 719.0f);
+    int gh = gfx_h();
+    float k = (gh > 1) ? ((float)y / (float)(gh - 1)) : 0.0f;
+    c[0] = aurora_mix(3.0f, 10.0f, k);
+    c[1] = aurora_mix(5.0f, 18.0f, k);
+    c[2] = aurora_mix(15.0f, 38.0f, k);
 }
+
+static int s_aurora_h = 0;
 
 static void aurora_ensure_init(void)
 {
-    if (s_aurora_pic) return;
-    s_aurora_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
+    int gh = gfx_h();
+    if (s_aurora_pic && s_aurora_h == gh) return;
+    if (!s_aurora_pic) s_aurora_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
     if (!s_aurora_pic) return;
-    gfx_fs_dither(s_aurora_pic, 64, GFX_H, aurora_col_cb, NULL);
-    SyncDCache(s_aurora_pic, s_aurora_pic + (64 * GFX_H));
+    gfx_fs_dither(s_aurora_pic, 64, gh, aurora_col_cb, NULL);
+    SyncDCache(s_aurora_pic, s_aurora_pic + (64 * gh));
+    s_aurora_h = gh;
 }
 
 static void aurora_draw_sky(float fx)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    float sy = (float)gh / (float)GFX_H;
     aurora_ensure_init();
     if (s_aurora_pic) {
         gfx_alpha(0x80);
         gfx_dither(0);
-        gfx_hstrip(s_aurora_pic, 64, GFX_H, 0);
+        gfx_hstrip(s_aurora_pic, 64, gh, 0);
     } else {
         gfx_alpha(0x80);
-        gfx_rect(0, 0, GFX_W, GFX_H, 0x060B1A);
+        gfx_rect(0, 0, gw, gh, 0x060B1A);
     }
 
     /* 60 estrelas piscando com brilho senoidal em tempo real */
@@ -728,7 +747,7 @@ static void aurora_draw_sky(float fx)
         int a = (int)(0x80 * (0.25f + 0.45f * tw));
         gfx_alpha(a);
         int sz = 1 + (i % 7 == 0);
-        gfx_rect((int)(aurora_rnd(i, 8) * GFX_W), (int)(aurora_rnd(i, 9) * 520), sz, sz, 0xDCE6FF);
+        gfx_rect((int)(aurora_rnd(i, 8) * gw), (int)(aurora_rnd(i, 9) * (520.0f * sy)), sz, sz, 0xDCE6FF);
     }
 
     aurora_lights_on();
@@ -742,14 +761,14 @@ static void aurora_draw_sky(float fx)
         static float ys[4][65], xy[260];
         static unsigned cs[4][65], sc[130];
         for (int n = 0; n < 65; n++) {
-            float x = (float)(n * 20);
+            float x = (float)n * (float)gw / 64.0f;
             float wob = aurora_fsin(x * 0.0041f + s_aurora_now * 0.21f + ci * 2.1f)
                       + 0.5f * aurora_fsin(x * 0.0113f - s_aurora_now * 0.17f + ci)
                       + 0.25f * aurora_fsin(x * 0.031f + s_aurora_now * 0.4f);
-            float hh = cur[ci].h * (0.75f + 0.25f * aurora_fsin(x * 0.007f + s_aurora_now * 0.13f + ci * 4));
+            float hh = cur[ci].h * sy * (0.75f + 0.25f * aurora_fsin(x * 0.007f + s_aurora_now * 0.13f + ci * 4));
             float fold = 0.5f + 0.5f * aurora_fsin(x * 0.017f + s_aurora_now * 0.5f + ci * 3);
             float a = cur[ci].a * fx * (0.3f + 0.7f * fold * fold);
-            float yb = cur[ci].y + wob * 46.0f;
+            float yb = (cur[ci].y + wob * 46.0f) * sy;
             ys[0][n] = yb - hh;
             ys[1][n] = yb - hh * 0.28f;
             ys[2][n] = yb - hh * 0.07f;
@@ -760,9 +779,10 @@ static void aurora_draw_sky(float fx)
         }
         for (int b = 0; b < 3; b++) {
             for (int n = 0; n < 65; n++) {
-                xy[4 * n]     = (float)(n * 20);
+                float x = (float)n * (float)gw / 64.0f;
+                xy[4 * n]     = x;
                 xy[4 * n + 1] = ys[b][n];
-                xy[4 * n + 2] = (float)(n * 20);
+                xy[4 * n + 2] = x;
                 xy[4 * n + 3] = ys[b + 1][n];
                 sc[2 * n]     = cs[b][n];
                 sc[2 * n + 1] = cs[b + 1][n];
@@ -907,15 +927,21 @@ typedef struct {
 
 static unsigned short *s_techstep_pic = NULL;
 
+static int s_techstep_h = 0;
+
 static void techstep_col_cb(int x, int y, float *c, void *u)
 {
     const TechstepPaletteSpec *sp = (const TechstepPaletteSpec *)u;
-    if (y < 138 || y >= 640) {
+    int gh = gfx_h();
+    int top_h = (gh < 600) ? 84 : 138;
+    int ticker_y = (gh < 600) ? (gh - 64) : 614;
+    int ticker_bot = ticker_y + 26;
+    if (y < top_h || y >= ticker_bot) {
         c[0] = sp->dr; c[1] = sp->dg; c[2] = sp->db;
         return;
     }
-    if (y >= 614) {
-        if (y == 614 || y == 639) {
+    if (y >= ticker_y) {
+        if (y == ticker_y || y == ticker_bot - 1) {
             c[0] = sp->br; c[1] = sp->bg; c[2] = sp->bb;
         } else {
             c[0] = sp->dr; c[1] = sp->dg; c[2] = sp->db;
@@ -925,14 +951,17 @@ static void techstep_col_cb(int x, int y, float *c, void *u)
 
     /* Corpo vibrante com retícula halftone em grade hexagonal/alternada */
     int cell = 16;
-    int row = (y - 138) / cell;
+    int row = (y - top_h) / cell;
     int px = (x + ((row & 1) ? (cell / 2) : 0)) % cell;
-    int py = (y - 138) % cell;
+    int py = (y - top_h) % cell;
     float dx = (float)px - (cell * 0.5f - 0.5f);
     float dy = (float)py - (cell * 0.5f - 0.5f);
     float dist = sqrtf(dx * dx + dy * dy);
 
-    float norm_y = fabsf((float)(y - 376) / 238.0f);
+    int mid_y = (top_h + ticker_y) / 2;
+    int half_h = (ticker_y - top_h) / 2;
+    if (half_h < 1) half_h = 1;
+    float norm_y = fabsf((float)(y - mid_y) / (float)half_h);
     if (norm_y > 1.0f) norm_y = 1.0f;
     float radius = 2.0f + 3.6f * (norm_y * norm_y);
 
@@ -951,8 +980,9 @@ static void techstep_col_cb(int x, int y, float *c, void *u)
 static void techstep_ensure_init(int is_dbz)
 {
     (void)is_dbz;
-    if (s_techstep_pic) return;
-    s_techstep_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
+    int gh = gfx_h();
+    if (s_techstep_pic && s_techstep_h == gh) return;
+    if (!s_techstep_pic) s_techstep_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
     if (!s_techstep_pic) return;
 
     static const TechstepPaletteSpec k_tech = {
@@ -961,17 +991,19 @@ static void techstep_ensure_init(int is_dbz)
         255.0f, 214.0f, 10.0f,
         223.0f, 179.0f, 0.0f
     };
-    gfx_fs_dither(s_techstep_pic, 64, GFX_H, techstep_col_cb, (void *)&k_tech);
-    SyncDCache(s_techstep_pic, s_techstep_pic + (64 * GFX_H));
+    gfx_fs_dither(s_techstep_pic, 64, gh, techstep_col_cb, (void *)&k_tech);
+    SyncDCache(s_techstep_pic, s_techstep_pic + (64 * gh));
+    s_techstep_h = gh;
 }
 
 static void techstep_hazard(int y0, unsigned dark_col)
 {
     /* Listras escuras marchando horizontalmente a 30 px/s, 12 px de altura */
+    int gw = gfx_w();
     float off = 24.0f * aurora_frac(s_aurora_now * 30.0f / 24.0f);
     unsigned k[4] = {dark_col, dark_col, dark_col, dark_col};
     gfx_alpha(0x80);
-    for (int x = -24; x < GFX_W + 24; x += 24) {
+    for (int x = -24; x < gw + 24; x += 24) {
         float xy[8] = {
             (float)x + off, (float)y0,
             (float)x + off + 12.0f, (float)y0,
@@ -984,6 +1016,12 @@ static void techstep_hazard(int y0, unsigned dark_col)
 
 static void techstep_draw_bg(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int top_h = (gh < 600) ? 84 : 138;
+    int ticker_y = (gh < 600) ? (gh - 64) : 614;
+    int ticker_bot = ticker_y + 26;
     int is_dbz = theme_is_dragonball();
     unsigned dark_col   = is_dbz ? 0x0A1633 : 0x0A0A0A;
     unsigned main_col   = is_dbz ? 0xFF6B00 : 0xFFD60A;
@@ -993,46 +1031,53 @@ static void techstep_draw_bg(void)
     if (pic) {
         gfx_alpha(0x80);
         gfx_dither(0);
-        gfx_hstrip(pic, 64, GFX_H, 0);
+        gfx_hstrip(pic, 64, gh, 0);
     } else {
         gfx_alpha(0x80);
-        gfx_rect(0, 0, GFX_W, 138, dark_col);
-        gfx_rect(0, 138, GFX_W, 476, main_col);
-        gfx_rect(0, 614, GFX_W, 106, dark_col);
+        gfx_rect(0, 0, gw, top_h, dark_col);
+        gfx_rect(0, top_h, gw, ticker_y - top_h, main_col);
+        gfx_rect(0, ticker_y, gw, gh - ticker_y, dark_col);
     }
 
-    techstep_hazard(138, dark_col);
+    techstep_hazard(top_h, dark_col);
 
     /* Régua técnica inferior + quadrado piscando a 174 BPM */
-    gfx_alpha(0x80);
-    gfx_rect(540, 594, 676, 2, dark_col);
-    for (int tx = 540; tx <= 1216; tx += 52) {
-        gfx_rect(tx, 586, 2, 8, dark_col);
-    }
-    if (aurora_frac(s_aurora_now * 174.0f / 60.0f) < 0.5f) {
-        gfx_rect(1206, 574, 10, 10, dark_col);
+    int rx0 = compact ? (gw / 3) : 540;
+    int rx1 = gw - (compact ? 24 : 64);
+    int ry  = ticker_y - 20;
+    if (rx1 > rx0 + 120) {
+        gfx_alpha(0x80);
+        gfx_rect(rx0, ry, rx1 - rx0, 2, dark_col);
+        for (int tx = rx0; tx <= rx1; tx += 52) {
+            gfx_rect(tx, ry - 8, 2, 8, dark_col);
+        }
+        if (aurora_frac(s_aurora_now * 174.0f / 60.0f) < 0.5f) {
+            gfx_rect(rx1 - 10, ry - 20, 10, 10, dark_col);
+        }
     }
 #ifndef APP_VERSION
 #define APP_VERSION "1.0.42"
 #endif
 
-    gfx_text(&gfx_font_mono, 540, 598, "LIBRARY // PS2 HUB v" APP_VERSION, dark_col);
-    const char *r_lbl = is_dbz ? "HD 720P // KI OVER 9000" : "HD 720P // 174 BPM";
-    int rw = gfx_text_width(&gfx_font_mono, r_lbl);
-    gfx_text(&gfx_font_mono, 1216 - rw, 598, r_lbl, dark_col);
+    if (!compact) {
+        gfx_text(&gfx_font_mono, rx0, ry + 4, "LIBRARY // PS2 HUB v" APP_VERSION, dark_col);
+        const char *r_lbl = is_dbz ? "HD 720P // KI OVER 9000" : "HD 720P // 174 BPM";
+        int rw = gfx_text_width(&gfx_font_mono, r_lbl);
+        gfx_text(&gfx_font_mono, rx1 - rw, ry + 4, r_lbl, dark_col);
+    }
 
-    /* Faixa ticker industrial animada (y = 614..639) */
+    /* Faixa ticker industrial animada */
     const char *ticker = is_dbz
         ? "///   KAME HOUSE   ///   PS2 HUB v" APP_VERSION "   ///   DRAGON BALL   ///   KI OVER 9000   ///   SMB2 READY   "
         : "///   174 BPM   ///   PS2 HUB v" APP_VERSION "   ///   TECHSTEP   ///   SMB2 READY   ";
     int tw = gfx_text_width(&gfx_font_mono, ticker);
     if (tw > 0) {
         int off = ((int)(s_aurora_now * 48.0f)) % tw;
-        gfx_scissor(0, 615, GFX_W - 1, 638);
-        for (int x = -off; x < GFX_W; x += tw) {
-            gfx_text(&gfx_font_mono, x, 621, ticker, ticker_col);
+        gfx_scissor(0, ticker_y + 1, gw - 1, ticker_bot - 2);
+        for (int x = -off; x < gw; x += tw) {
+            gfx_text(&gfx_font_mono, x, ticker_y + 7, ticker, ticker_col);
         }
-        gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+        gfx_scissor(0, 0, gw - 1, gh - 1);
     }
 }
 
@@ -1095,10 +1140,13 @@ void theme_draw_techstep_num(int num, int x, int y, int h, unsigned rgb)
 
 static unsigned short *s_dragonball_pic = NULL;
 
+static int s_dragonball_h = 0;
+
 static void dragonball_col_cb(int x, int y, float *c, void *u)
 {
     (void)x; (void)u;
-    float k = (float)y / 719.0f;
+    int gh = gfx_h();
+    float k = (gh > 1) ? ((float)y / (float)(gh - 1)) : 0.0f;
     /* Azul marinho profundo do gi (#050D24) até azul royal (#0E2761) */
     c[0] = aurora_mix(5.0f,  14.0f, k);
     c[1] = aurora_mix(13.0f, 39.0f, k);
@@ -1107,11 +1155,13 @@ static void dragonball_col_cb(int x, int y, float *c, void *u)
 
 static void dragonball_ensure_init(void)
 {
-    if (s_dragonball_pic) return;
-    s_dragonball_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
+    int gh = gfx_h();
+    if (s_dragonball_pic && s_dragonball_h == gh) return;
+    if (!s_dragonball_pic) s_dragonball_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
     if (!s_dragonball_pic) return;
-    gfx_fs_dither(s_dragonball_pic, 64, GFX_H, dragonball_col_cb, NULL);
-    SyncDCache(s_dragonball_pic, s_dragonball_pic + (64 * GFX_H));
+    gfx_fs_dither(s_dragonball_pic, 64, gh, dragonball_col_cb, NULL);
+    SyncDCache(s_dragonball_pic, s_dragonball_pic + (64 * gh));
+    s_dragonball_h = gh;
 }
 
 static void dragonball_draw_star(float cx, float cy, float r, unsigned col)
@@ -1129,44 +1179,49 @@ static void dragonball_draw_star(float cx, float cy, float r, unsigned col)
 
 static void dragonball_draw_bg(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    float sy = (float)gh / (float)GFX_H;
+    float sc_r = (gh < 600) ? 0.65f : 1.0f;
     dragonball_ensure_init();
     if (s_dragonball_pic) {
         gfx_alpha(0x80);
         gfx_dither(0);
-        gfx_hstrip(s_dragonball_pic, 64, GFX_H, 0);
+        gfx_hstrip(s_dragonball_pic, 64, gh, 0);
     } else {
         gfx_alpha(0x80);
-        gfx_rect(0, 0, GFX_W, GFX_H, 0x08163A);
+        gfx_rect(0, 0, gw, gh, 0x08163A);
     }
 
     /* Esfera do Dragão de 4 Estrelas em marca d'água sutil no fundo direito */
     {
-        float bx = 1040.0f, by = 360.0f;
+        float bx = (float)gw * 0.8125f, by = (float)gh * 0.50f;
+        int r1 = (int)(130.0f * sc_r), r2 = (int)(108.0f * sc_r);
         gfx_alpha(0x1E);
-        gfx_rrect((int)(bx - 130), (int)(by - 130), 260, 260, 130, 0xFF6B00, 0xFFB400);
+        gfx_rrect((int)(bx - r1), (int)(by - r1), r1 * 2, r1 * 2, r1, 0xFF6B00, 0xFFB400);
         gfx_alpha(0x28);
-        gfx_rrect((int)(bx - 108), (int)(by - 108), 216, 216, 108, 0xFFD60A, 0xFF6B00);
+        gfx_rrect((int)(bx - r2), (int)(by - r2), r2 * 2, r2 * 2, r2, 0xFFD60A, 0xFF6B00);
         /* Brilho especular superior esquerdo da esfera */
         gfx_alpha(0x32);
-        gfx_rrect((int)(bx - 76), (int)(by - 88), 58, 30, 15, 0xFFF2B2, 0xFFD60A);
+        gfx_rrect((int)(bx - 76.0f * sc_r), (int)(by - 88.0f * sc_r), (int)(58.0f * sc_r), (int)(30.0f * sc_r), (int)(15.0f * sc_r), 0xFFF2B2, 0xFFD60A);
         /* 4 estrelas vermelhas da esfera do vovô Gohan */
         gfx_alpha(0x40);
-        dragonball_draw_star(bx - 36, by - 26, 14.0f, 0xD82800);
-        dragonball_draw_star(bx + 36, by - 26, 14.0f, 0xD82800);
-        dragonball_draw_star(bx - 36, by + 34, 14.0f, 0xD82800);
-        dragonball_draw_star(bx + 36, by + 34, 14.0f, 0xD82800);
+        dragonball_draw_star(bx - 36.0f * sc_r, by - 26.0f * sc_r, 14.0f * sc_r, 0xD82800);
+        dragonball_draw_star(bx + 36.0f * sc_r, by - 26.0f * sc_r, 14.0f * sc_r, 0xD82800);
+        dragonball_draw_star(bx - 36.0f * sc_r, by + 34.0f * sc_r, 14.0f * sc_r, 0xD82800);
+        dragonball_draw_star(bx + 36.0f * sc_r, by + 34.0f * sc_r, 14.0f * sc_r, 0xD82800);
     }
 
     /* 60 faíscas de Ki douradas e laranjas subindo continuamente */
     for (int i = 0; i < 60; i++) {
         float speed = 0.08f + aurora_rnd(i, 3) * 0.14f;
         float py = 1.0f - aurora_frac(aurora_rnd(i, 5) + s_aurora_now * speed);
-        float px = aurora_rnd(i, 8) * GFX_W + aurora_fsin(s_aurora_now * 1.4f + (float)i) * 14.0f;
+        float px = aurora_rnd(i, 8) * gw + aurora_fsin(s_aurora_now * 1.4f + (float)i) * 14.0f;
         float pulse = 0.45f + 0.55f * fabsf(aurora_fsin(s_aurora_now * (0.8f + aurora_rnd(i, 7)) + (float)i));
         int sz = (i % 5 == 0) ? 3 : 2;
         unsigned col = (i % 3 == 0) ? 0xFFD60A : ((i % 3 == 1) ? 0xFF7A18 : 0x5CB8FF);
         gfx_alpha((int)(0x80 * 0.65f * pulse));
-        gfx_rect((int)px, (int)(py * 690.0f), sz, sz + 2, col);
+        gfx_rect((int)px, (int)(py * (float)(gh - 30)), sz, sz + 2, col);
     }
 
     /* Ondas de Ki aditivas em Laranja Kame, Dourado SSJ e Azul Ki */
@@ -1180,14 +1235,14 @@ static void dragonball_draw_bg(void)
         static float ys[4][65], xy[260];
         static unsigned cs[4][65], sc[130];
         for (int n = 0; n < 65; n++) {
-            float x = (float)(n * 20);
+            float x = (float)n * (float)gw / 64.0f;
             float wob = aurora_fsin(x * 0.0046f + s_aurora_now * 0.34f + ci * 2.0f)
                       + 0.5f * aurora_fsin(x * 0.012f - s_aurora_now * 0.24f + ci)
                       + 0.25f * aurora_fsin(x * 0.030f + s_aurora_now * 0.55f);
-            float hh = ki[ci].h * (0.72f + 0.28f * aurora_fsin(x * 0.008f + s_aurora_now * 0.2f + ci * 3));
+            float hh = ki[ci].h * sy * (0.72f + 0.28f * aurora_fsin(x * 0.008f + s_aurora_now * 0.2f + ci * 3));
             float surge = 0.5f + 0.5f * aurora_fsin(x * 0.015f - s_aurora_now * 0.7f + ci * 2);
             float a = ki[ci].a * (0.32f + 0.68f * surge * surge);
-            float yb = ki[ci].y + wob * 42.0f;
+            float yb = (ki[ci].y + wob * 42.0f) * sy;
             ys[0][n] = yb - hh;
             ys[1][n] = yb - hh * 0.30f;
             ys[2][n] = yb - hh * 0.08f;
@@ -1198,9 +1253,10 @@ static void dragonball_draw_bg(void)
         }
         for (int b = 0; b < 3; b++) {
             for (int n = 0; n < 65; n++) {
-                xy[4 * n]     = (float)(n * 20);
+                float x = (float)n * (float)gw / 64.0f;
+                xy[4 * n]     = x;
                 xy[4 * n + 1] = ys[b][n];
-                xy[4 * n + 2] = (float)(n * 20);
+                xy[4 * n + 2] = x;
                 xy[4 * n + 3] = ys[b + 1][n];
                 sc[2 * n]     = cs[b][n];
                 sc[2 * n + 1] = cs[b + 1][n];
@@ -1213,36 +1269,49 @@ static void dragonball_draw_bg(void)
 
 static void dragonball_draw_chrome_overlay(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int top_h = (gh < 600) ? 84 : 134;
+    int ticker_y = (gh < 600) ? (gh - 64) : 614;
+    int footer_y = ticker_y + 26;
+
     /* Gradiente sutil escuro no topo para legibilidade do título sobre o wallpaper */
     gfx_alpha(0x55);
-    gfx_grad(0, 0, GFX_W, 134, 0x050D22, 0x050D22, 1);
+    gfx_grad(0, 0, gw, top_h, 0x050D22, 0x050D22, 1);
 
-    /* Faixa ticker preta com bordas douradas (#FFD60A) em y = 614..639 + rodapé escuro */
+    /* Faixa ticker preta com bordas douradas (#FFD60A) + rodapé escuro */
     gfx_alpha(0x78);
-    gfx_rect(0, 614, GFX_W, 26, 0x080A10);
-    gfx_rect(0, 640, GFX_W, 80, 0x050A18);
+    gfx_rect(0, ticker_y, gw, 26, 0x080A10);
+    gfx_rect(0, footer_y, gw, gh - footer_y, 0x050A18);
     gfx_alpha(0x80);
-    gfx_rect(0, 614, GFX_W, 2, 0xFFD60A);
-    gfx_rect(0, 638, GFX_W, 2, 0xFFD60A);
+    gfx_rect(0, ticker_y, gw, 2, 0xFFD60A);
+    gfx_rect(0, footer_y - 2, gw, 2, 0xFFD60A);
 
     const char *ticker = "///   174 BPM   ///   PS2 HUB v" APP_VERSION "   ///   DRAGON BALL Z   ///   SMB2 READY   ";
     int tw = gfx_text_width(&gfx_font_mono, ticker);
     if (tw > 0) {
         int off = ((int)(s_aurora_now * 48.0f)) % tw;
-        gfx_scissor(0, 616, GFX_W - 1, 637);
-        for (int x = -off; x < GFX_W; x += tw) {
-            gfx_text(&gfx_font_mono, x, 621, ticker, 0xFFD60A);
+        gfx_scissor(0, ticker_y + 2, gw - 1, footer_y - 3);
+        for (int x = -off; x < gw; x += tw) {
+            gfx_text(&gfx_font_mono, x, ticker_y + 7, ticker, 0xFFD60A);
         }
-        gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+        gfx_scissor(0, 0, gw - 1, gh - 1);
     }
 }
 
 void theme_draw_bg(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
     if (s_theme_has_bg_img && s_theme_bg_img) {
-        gfx_alpha(0x80);
-        gfx_dither(0);
-        gfx_image_tiled(s_theme_bg_img, GFX_W, GFX_H, 0, 0);
+        if (s_theme_bg_w != gw || s_theme_bg_h != gh) {
+            theme_load_bg_image(s_theme_bg_loaded_idx);
+        }
+        if (s_theme_has_bg_img && s_theme_bg_img) {
+            gfx_alpha(0x80);
+            gfx_dither(0);
+            gfx_image_tiled(s_theme_bg_img, s_theme_bg_w, s_theme_bg_h, 0, 0);
+        }
         if (theme_is_dragonball_z()) {
             dragonball_draw_chrome_overlay();
         }
@@ -1255,7 +1324,7 @@ void theme_draw_bg(void)
         aurora_draw_sky(1.0f);
     } else {
         gfx_alpha(0x80);
-        gfx_rect(0, 0, GFX_W, GFX_H, BG);
+        gfx_rect(0, 0, gw, gh, BG);
     }
 }
 

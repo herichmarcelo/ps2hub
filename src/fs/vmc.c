@@ -7,6 +7,7 @@
  */
 
 #include "fs/vmc.h"
+#include "irx/irx_modules.h"
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "util/log.h"
@@ -282,15 +283,17 @@ int vmc_prepare_for_game(const char *root_dev, const char *game_id, const char *
     }
 
     /* Mapeia dispositivo físico e prefixo Neutrino */
-    const char *phys_dev = "mass:";
+    char phys_dev_buf[16] = "mass:";
+    const char *phys_dev = phys_dev_buf;
     const char *neutrino_dev = "usb:";
 
-    if (root_dev && strncmp(root_dev, "mass1", 5) == 0) {
-        phys_dev = "mass1:";
-        neutrino_dev = "mx4sio:";
-    } else if (root_dev && strncmp(root_dev, "mass0", 5) == 0) {
-        phys_dev = "mass0:";
-        neutrino_dev = "usb:";
+    if (root_dev && strncmp(root_dev, "mass", 4) == 0 &&
+        root_dev[4] >= '0' && root_dev[4] <= '3' && root_dev[5] == ':') {
+        int unit = root_dev[4] - '0';
+        snprintf(phys_dev_buf, sizeof(phys_dev_buf), "mass%d:", unit);
+        neutrino_dev = mx4sio_is_mass_unit(unit) ? "mx4sio:" : "usb:";
+    } else if (root_dev && strncmp(root_dev, "mass", 4) == 0) {
+        neutrino_dev = mx4sio_is_mass_unit(0) ? "mx4sio:" : "usb:";
     } else if (root_dev && strncmp(root_dev, "host", 4) == 0) {
         phys_dev = "host:";
         neutrino_dev = "host:";

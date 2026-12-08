@@ -17,7 +17,11 @@ typedef struct {
     int accent_index;       /* Legado / Fallback */
     char theme[32];         /* Tema visual (ex: "nuld", "torres", "ocaso") */
     int lang;               /* 0=pt-BR, 1=en, 2=es, 3=fr */
-    int video_mode;         /* 0=720p HD, 1=1080i, 2=480p, 3=480i NTSC, 4=576i PAL */
+    int video_mode;         /* 0..6 Component/HDMI/Auto, 7..19 VGA (ver gfx.h) */
+    int boot_video_pending; /* Rede de seguranca: 1 durante boot HD/VGA ate UI confirmar OK */
+    /* Ajustar Tela (overscan) por modo de video 0..19: deslocamento em px e tamanho em % (0 = 100) */
+    short scr_x[20], scr_y[20];
+    unsigned char scr_pct[20];
     int waves_bg;           /* 1=Ativado, 0=Desativado */
     int cover_download;     /* 1=Ativado (xlenore GitHub), 0=Desativado */
 

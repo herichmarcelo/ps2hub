@@ -4,6 +4,7 @@
 
 #include <kernel.h>
 #include <libpad.h>
+#include <unistd.h>
 #include <loadfile.h>
 #include <sifrpc.h>
 #include <string.h>
@@ -26,6 +27,21 @@ int pad_init(void)
 
     usb_pad_mgr_init();
     return s_ready ? 0 : -1;
+}
+
+/* Logo apos padPortOpen o controle ainda esta em negociacao (padGetState != STABLE por varios
+ * quadros) e padRead nao devolve botoes. Espera ficar pronto (ate max_ms) antes de ler o
+ * atalho de boot (SELECT). Sem controle conectado, desiste apos max_ms. */
+void pad_wait_ready(int max_ms)
+{
+    if (!s_ready)
+        return;
+    for (int waited = 0; waited < max_ms; waited += 20) {
+        int state = padGetState(0, 0);
+        if (state == PAD_STATE_STABLE || state == PAD_STATE_FINDCTP1)
+            break;
+        usleep(20000);
+    }
 }
 
 void pad_shutdown(void)

@@ -88,7 +88,8 @@ static const float s_circ_dy[34] = {
 };
 
 static int hint_btn(int x, int key_icon, const char *key_text, const char *label) {
-    int y = 658;
+    int gh = gfx_h();
+    int y = (gh < 600) ? (gh - 34) : 658;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -248,8 +249,47 @@ static void build_playlist_from_dir(const char *selected_path) {
 }
 
 static void load_m3u_playlist(const char *m3u_path) {
-    FILE *fp = fopen(m3u_path, "r");
-    if (!fp) return;
+    char *m3u_buf = NULL;
+    size_t m3u_len = 0;
+
+    if (strncmp(m3u_path, "smb:", 4) == 0) {
+        SmbStreamFile *sf = smb_manager_stream_open(m3u_path);
+        if (!sf) return;
+        uint64_t sz = smb_manager_stream_size(sf);
+        if (sz > 0 && sz <= 256 * 1024) {
+            m3u_buf = (char *)malloc((size_t)sz + 1);
+            if (m3u_buf) {
+                size_t got = 0;
+                while (got < (size_t)sz) {
+                    int n = smb_manager_stream_read(sf, m3u_buf + got, (size_t)sz - got);
+                    if (n <= 0) break;
+                    got += (size_t)n;
+                }
+                m3u_buf[got] = '\0';
+                m3u_len = got;
+            }
+        }
+        smb_manager_stream_close(sf);
+    } else {
+        FILE *fp = fopen(m3u_path, "r");
+        if (!fp) return;
+        fseek(fp, 0, SEEK_END);
+        long sz = ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        if (sz > 0 && sz <= 256 * 1024) {
+            m3u_buf = (char *)malloc((size_t)sz + 1);
+            if (m3u_buf) {
+                m3u_len = fread(m3u_buf, 1, (size_t)sz, fp);
+                m3u_buf[m3u_len] = '\0';
+            }
+        }
+        fclose(fp);
+    }
+
+    if (!m3u_buf || m3u_len == 0) {
+        if (m3u_buf) free(m3u_buf);
+        return;
+    }
 
     char base_dir[512];
     snprintf(base_dir, sizeof(base_dir), "%s", m3u_path);
@@ -259,25 +299,47 @@ static void load_m3u_playlist(const char *m3u_path) {
     s_pl_count = 0;
     s_pl_idx = -1;
 
-    char line[512];
-    while (fgets(line, sizeof(line), fp) && s_pl_count < HMS_MAX_PLAYLIST) {
+    char *p = m3u_buf;
+    while (*p && s_pl_count < HMS_MAX_PLAYLIST) {
+        char *eol = strpbrk(p, "\r\n");
+        if (eol) *eol = '\0';
+
+        char line[512];
+        snprintf(line, sizeof(line), "%s", p);
         size_t len = strlen(line);
-        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' ')) {
+        while (len > 0 && (line[len - 1] == ' ' || line[len - 1] == '\t')) {
             line[--len] = '\0';
         }
-        if (len == 0 || line[0] == '#') continue;
+        if (len > 0 && line[0] != '#') {
+            if (strchr(line, ':') != NULL) {
+                snprintf(s_playlist[s_pl_count], sizeof(s_playlist[s_pl_count]), "%s", line);
+            } else {
+                join_path(s_playlist[s_pl_count], sizeof(s_playlist[s_pl_count]), base_dir, line);
+            }
+            if (hms_is_media_file(s_playlist[s_pl_count])) {
+                s_pl_count++;
+            } else {
+                size_t plen = strlen(s_playlist[s_pl_count]);
+                unsigned char b0 = plen >= 4 ? (unsigned char)s_playlist[s_pl_count][plen - 4] : 0;
+                unsigned char b1 = plen >= 3 ? (unsigned char)s_playlist[s_pl_count][plen - 3] : 0;
+                unsigned char b2 = plen >= 2 ? (unsigned char)s_playlist[s_pl_count][plen - 2] : 0;
+                unsigned char b3 = plen >= 1 ? (unsigned char)s_playlist[s_pl_count][plen - 1] : 0;
+                log_warn("HMS M3U: linha nao reconhecida '%s' (len=%u, tail=%02X%02X%02X%02X, fmt=%d)",
+                         s_playlist[s_pl_count], (unsigned)plen, b0, b1, b2, b3,
+                         (int)hms_detect_format(s_playlist[s_pl_count]));
+            }
+        }
 
-        if (strchr(line, ':') != NULL) {
-            snprintf(s_playlist[s_pl_count], sizeof(s_playlist[s_pl_count]), "%s", line);
-        } else {
-            join_path(s_playlist[s_pl_count], sizeof(s_playlist[s_pl_count]), base_dir, line);
-        }
-        if (hms_is_media_file(s_playlist[s_pl_count])) {
-            s_pl_count++;
-        }
+        if (!eol) break;
+        p = eol + 1;
+        while (*p == '\r' || *p == '\n') p++;
     }
-    fclose(fp);
+    free(m3u_buf);
 
+    log_info("HMS M3U: '%s' carregada com %d faixas (len=%u)", m3u_path, s_pl_count, (unsigned)m3u_len);
+    if (s_pl_count == 0) {
+        log_warn("HMS M3U: 0 faixas detectadas! Verificar formato/extensoes de '%s'", m3u_path);
+    }
     if (s_pl_count > 0) {
         s_pl_idx = 0;
         s_eof_handled = 0;
@@ -499,7 +561,6 @@ void hms_update(float dt) {
                 sound_play(SFX_CONFIRM, 85);
                 load_m3u_playlist(it->full_path);
             } else {
-                sound_play(SFX_CONFIRM, 85);
                 build_playlist_from_dir(it->full_path);
                 s_eof_handled = 0;
                 hms_engine_play(it->full_path);
@@ -525,29 +586,37 @@ void hms_draw(void) {
     hms_engine_get_status(&st);
     int is_curved = theme_is_curved();
 
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 56;
+    int header_h = compact ? 84 : 100;
+    int footer_y = compact ? (gh - 48) : 646;
+
     /* Modo Tela Cheia (Video ou Visualizador) */
     if (s_fullscreen && st.active) {
-        gfx_rect(0, 0, GFX_W, GFX_H, 0x040508);
+        gfx_rect(0, 0, gw, gh, 0x040508);
         if (st.is_video) {
-            hms_engine_draw_video(0, 0, GFX_W, GFX_H);
+            hms_engine_draw_video(0, 0, gw, gh);
         } else {
             /* Visualizador Tela Cheia para Audio */
             gfx_alpha(0x35);
-            gfx_glow(GFX_W / 2 - 220, 120, 440, 280, ACID, 0x26C6DA);
+            gfx_glow(gw / 2 - 220, 120, 440, 280, ACID, 0x26C6DA);
             gfx_alpha(0x80);
 
             int tw = gfx_text_width(&gfx_font_title, st.title);
-            gfx_text(&gfx_font_title, (GFX_W - tw) / 2, 110, st.title, TEXT);
+            gfx_text(&gfx_font_title, (gw - tw) / 2, gh * 110 / GFX_H, st.title, TEXT);
             int aw = gfx_text_width(&gfx_font_ui, st.artist);
-            gfx_text(&gfx_font_ui, (GFX_W - aw) / 2, 162, st.artist, ACID);
+            gfx_text(&gfx_font_ui, (gw - aw) / 2, gh * 162 / GFX_H, st.artist, ACID);
 
-            int bar_w = 46;
-            int gap = 14;
+            int bar_w = compact ? 26 : 46;
+            int gap = compact ? 8 : 14;
             int total_w = 16 * bar_w + 15 * gap;
-            int sx = (GFX_W - total_w) / 2;
-            int base_y = 540;
+            int sx = (gw - total_w) / 2;
+            int base_y = gh - (compact ? 120 : 180);
+            int max_bh = compact ? 160 : 260;
             for (int b = 0; b < 16; b++) {
-                int bh = (int)(st.spectrum[b] * 260.0f);
+                int bh = (int)(st.spectrum[b] * (float)max_bh);
                 if (bh < 8) bh = 8;
                 int bx = sx + b * (bar_w + gap);
                 gfx_rrect(bx, base_y - bh, bar_w, bh, 6, 0x26C6DA, ACID);
@@ -556,22 +625,24 @@ void hms_draw(void) {
 
         if (s_osd_timer > 0.0f || st.paused) {
             gfx_alpha(0x70);
-            gfx_rrect(64, GFX_H - 96, GFX_W - 128, 72, 12, PANEL, BG);
+            gfx_rrect(margin, gh - 96, gw - margin * 2, 72, 12, PANEL, BG);
             gfx_alpha(0x80);
-            gfx_text(&gfx_font_ui, 88, GFX_H - 84, st.title, TEXT);
+            gfx_text(&gfx_font_ui, margin + 24, gh - 84, st.title, TEXT);
 
             char t_el[16], t_tot[16], tline[48];
             fmt_time(t_el, sizeof(t_el), st.elapsed_sec);
             fmt_time(t_tot, sizeof(t_tot), st.total_sec);
             snprintf(tline, sizeof(tline), "%s / %s  %s", t_el, t_tot, st.paused ? "[PAUSADO]" : "[TOCANDO]");
-            gfx_text(&gfx_font_mono, 88, GFX_H - 54, tline, ACID);
+            gfx_text(&gfx_font_mono, margin + 24, gh - 54, tline, ACID);
 
-            int bar_x = 340, bar_y = GFX_H - 48, bar_w = GFX_W - 430;
-            gfx_rrect(bar_x, bar_y, bar_w, 8, 4, EDGE, EDGE);
-            if (st.total_sec > 0) {
-                int fill = (st.elapsed_sec * bar_w) / st.total_sec;
-                if (fill > bar_w) fill = bar_w;
-                if (fill > 0) gfx_rrect(bar_x, bar_y, fill, 8, 4, ACID, 0x26C6DA);
+            int bar_x = margin + 276, bar_y = gh - 48, bar_w = gw - margin * 2 - 300;
+            if (bar_w > 60) {
+                gfx_rrect(bar_x, bar_y, bar_w, 8, 4, EDGE, EDGE);
+                if (st.total_sec > 0) {
+                    int fill = (st.elapsed_sec * bar_w) / st.total_sec;
+                    if (fill > bar_w) fill = bar_w;
+                    if (fill > 0) gfx_rrect(bar_x, bar_y, fill, 8, 4, ACID, 0x26C6DA);
+                }
             }
         }
         return;
@@ -580,38 +651,46 @@ void hms_draw(void) {
     theme_draw_bg();
 
     /* Header */
-    splash_mark(82.0f, 56.0f, 24.0f);
-    gfx_text(&gfx_font_title, 118, 28, "HMS  Hub Media System", TEXT);
-    gfx_text(&gfx_font_mono, 118, 70, "MP3  •  OGG  •  WAV  •  AVI  •  MPEG  •  M3U", TEXT2);
+    splash_mark(compact ? (float)(margin + 16) : 82.0f,
+                compact ? 42.0f : 56.0f,
+                compact ? 16.0f : 24.0f);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 118, compact ? 10 : 28, compact ? "HMS Media" : "HMS  Hub Media System", TEXT);
+    if (!compact) {
+        gfx_text(&gfx_font_mono, 118, 70, "MP3  •  OGG  •  WAV  •  AVI  •  MPEG  •  M3U", TEXT2);
+    }
 
     /* Seletor de dispositivos (L1 / R1) no topo direito */
-    int dx = 760;
-    gfx_rrect(dx, 36, 36, 26, 6, PANEL, PANEL);
-    gfx_text(&gfx_font_mono, dx + 8, 41, "L1", ACID);
+    int bw_dev = compact ? 44 : 62;
+    int dev_tot_w = 36 + 8 + HMS_DEV_COUNT * (bw_dev + 6) + 36;
+    int dx = gw - margin - dev_tot_w;
+    int dy_dev = compact ? 48 : 36;
+    gfx_rrect(dx, dy_dev, 36, 26, 6, PANEL, PANEL);
+    gfx_text(&gfx_font_mono, dx + 8, dy_dev + 5, "L1", ACID);
     dx += 44;
 
     for (int i = 0; i < HMS_DEV_COUNT; i++) {
-        int bw = 62;
         int act = (i == s_dev_idx);
         if (act) {
-            if (is_curved) theme_halo(dx, 36, bw, 26, ACID, 13);
-            gfx_rrect(dx, 36, bw, 26, 13, ACID, ACID);
-            gfx_text(&gfx_font_mono, dx + (bw - gfx_text_width(&gfx_font_mono, s_dev_labels[i])) / 2,
-                     41, s_dev_labels[i], theme_accent_contrast_text());
+            if (is_curved) theme_halo(dx, dy_dev, bw_dev, 26, ACID, 13);
+            gfx_rrect(dx, dy_dev, bw_dev, 26, 13, ACID, ACID);
+            gfx_text(&gfx_font_mono, dx + (bw_dev - gfx_text_width(&gfx_font_mono, s_dev_labels[i])) / 2,
+                     dy_dev + 5, s_dev_labels[i], theme_accent_contrast_text());
         } else {
-            gfx_rrect(dx, 36, bw, 26, 13, PANEL, PANEL);
-            gfx_text(&gfx_font_mono, dx + (bw - gfx_text_width(&gfx_font_mono, s_dev_labels[i])) / 2,
-                     41, s_dev_labels[i], TEXT2);
+            gfx_rrect(dx, dy_dev, bw_dev, 26, 13, PANEL, PANEL);
+            gfx_text(&gfx_font_mono, dx + (bw_dev - gfx_text_width(&gfx_font_mono, s_dev_labels[i])) / 2,
+                     dy_dev + 5, s_dev_labels[i], TEXT2);
         }
-        dx += bw + 6;
+        dx += bw_dev + 6;
     }
-    gfx_rrect(dx, 36, 36, 26, 6, PANEL, PANEL);
-    gfx_text(&gfx_font_mono, dx + 8, 41, "R1", ACID);
+    gfx_rrect(dx, dy_dev, 36, 26, 6, PANEL, PANEL);
+    gfx_text(&gfx_font_mono, dx + 8, dy_dev + 5, "R1", ACID);
 
-    gfx_rect(56, 100, GFX_W - 112, 1, EDGE);
+    gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
     /* ─── Coluna Esquerda: Navegador de Midia ─── */
-    int lx = 56, ly = 114, lw = 520, lh = 532;
+    int lx = margin, ly = header_h + (compact ? 8 : 14);
+    int lw = compact ? ((gw - margin * 2 - 14) * 44 / 100) : 520;
+    int lh = compact ? (footer_y - ly - 8) : 532;
     if (is_curved) {
         gfx_alpha(0x65);
         gfx_rrect(lx, ly, lw, lh, 12, PANEL, BG);
@@ -626,7 +705,7 @@ void hms_draw(void) {
     gfx_rrect(lx + 1, ly + 1, lw - 2, 34, 10, ROW, PANEL);
     gfx_scissor(lx + 12, ly, lx + lw - 12, ly + 36);
     gfx_text(&gfx_font_mono, lx + 14, ly + 10, s_cur_dir, ACID);
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    gfx_scissor(0, 0, gw - 1, gh - 1);
 
     if (s_entry_count == 0) {
         if (strncmp(s_cur_dir, "smb:", 4) == 0 && !smb_manager_is_connected()) {
@@ -663,12 +742,13 @@ void hms_draw(void) {
 
             gfx_scissor(lx + 72, ry, lx + lw - 16, ry + row_h);
             gfx_text(&gfx_font_ui, lx + 72, ry + 7, it->name, sel ? TEXT : TEXT2);
-            gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+            gfx_scissor(0, 0, gw - 1, gh - 1);
         }
     }
 
     /* ─── Coluna Direita: Tocando Agora + Espectro / Video ─── */
-    int rx = 596, ry = 114, rw = 628, rh = 532;
+    int rx = compact ? (lx + lw + 14) : 596, ry = ly;
+    int rw = compact ? (gw - margin - rx) : 628, rh = lh;
     if (is_curved) {
         gfx_alpha(0x65);
         gfx_rrect(rx, ry, rw, rh, 12, PANEL, BG);
@@ -695,60 +775,75 @@ void hms_draw(void) {
 
     if (st.active && st.is_video) {
         /* Modo Player de Video */
-        gfx_rrect(rx + 16, ry + 46, rw - 32, 316, 8, 0x040508, 0x040508);
-        frame1(rx + 16, ry + 46, rw - 32, 316, EDGE);
-        hms_engine_draw_video(rx + 20, ry + 50, rw - 40, 308);
+        int vh = compact ? (rh - 140) : 316;
+        if (vh < 120) vh = 120;
+        gfx_rrect(rx + 16, ry + 46, rw - 32, vh, 8, 0x040508, 0x040508);
+        frame1(rx + 16, ry + 46, rw - 32, vh, EDGE);
+        hms_engine_draw_video(rx + 20, ry + 50, rw - 40, vh - 8);
 
-        if (st.paused) {
+        if (st.error_msg[0]) {
+            int ew = gfx_text_width(&gfx_font_mono, st.error_msg);
+            int ex = rx + (rw - ew) / 2;
+            if (ex < rx + 24) ex = rx + 24;
+            gfx_text(&gfx_font_mono, ex, ry + 46 + vh / 2, st.error_msg, 0xFF6B6B);
+        } else if (st.paused) {
             gfx_alpha(0x68);
-            gfx_rrect(rx + rw / 2 - 70, ry + 188, 140, 34, 10, BG, BG);
+            gfx_rrect(rx + rw / 2 - 70, ry + 46 + vh / 2 - 17, 140, 34, 10, BG, BG);
             gfx_alpha(0x80);
             int pw = gfx_text_width(&gfx_font_ui, "PAUSADO");
-            gfx_text(&gfx_font_ui, rx + (rw - pw) / 2, ry + 196, "PAUSADO", ACID);
+            gfx_text(&gfx_font_ui, rx + (rw - pw) / 2, ry + 46 + vh / 2 - 9, "PAUSADO", ACID);
         }
 
-        gfx_scissor(rx + 20, ry + 368, rx + rw - 20, ry + 418);
-        gfx_text(&gfx_font_ui, rx + 20, ry + 370, st.title, TEXT);
+        int vty = ry + 46 + vh + 6;
+        gfx_scissor(rx + 20, vty, rx + rw - 20, vty + 50);
+        gfx_text(&gfx_font_ui, rx + 20, vty + 2, st.title, TEXT);
         char vinfo[96];
         snprintf(vinfo, sizeof(vinfo), "%s  %dx%d  |  START: Tela Cheia",
                  st.format == HMS_FMT_AVI ? "AVI (MPEG4/XviD)" : "MPEG Video", st.video_w, st.video_h);
-        gfx_text(&gfx_font_mono, rx + 20, ry + 396, vinfo, ACID);
-        gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+        gfx_text(&gfx_font_mono, rx + 20, vty + 26, vinfo, ACID);
+        gfx_scissor(0, 0, gw - 1, gh - 1);
     } else {
         /* Card de Album / Metadados */
-        gfx_alpha(0x30);
-        gfx_glow(rx + 24, ry + 48, 128, 128, ACID, 0x26C6DA);
-        gfx_alpha(0x80);
-        gfx_rrect(rx + 24, ry + 52, 116, 116, 14, ROW, BG);
-        gfx_icon_scaled(UI_CAROUSEL_18, rx + 50, ry + 78, 64, 64, ACID, 0x26C6DA);
+        if (!compact) {
+            gfx_alpha(0x30);
+            gfx_glow(rx + 24, ry + 48, 128, 128, ACID, 0x26C6DA);
+            gfx_alpha(0x80);
+            gfx_rrect(rx + 24, ry + 52, 116, 116, 14, ROW, BG);
+            gfx_icon_scaled(UI_CAROUSEL_18, rx + 50, ry + 78, 64, 64, ACID, 0x26C6DA);
+        }
 
-        gfx_scissor(rx + 158, ry + 50, rx + rw - 20, ry + 185);
-        gfx_text(&gfx_font_ui, rx + 158, ry + 56, st.active ? st.title : "Selecione uma faixa ou video", TEXT);
-        gfx_text(&gfx_font_ui, rx + 158, ry + 86, st.active ? st.artist : "Navegue pelo painel esquerdo", ACID);
-        gfx_text(&gfx_font_mono, rx + 158, ry + 116, st.active ? st.album : "USB (mass:/) / MC / HDD / HOST", TEXT2);
+        int tx_meta = compact ? (rx + 18) : (rx + 158);
+        gfx_scissor(tx_meta, ry + 46, rx + rw - 16, ry + (compact ? 140 : 185));
+        gfx_text(&gfx_font_ui, tx_meta, ry + (compact ? 48 : 56), st.active ? st.title : "Selecione uma faixa ou video", TEXT);
+        gfx_text(&gfx_font_ui, tx_meta, ry + (compact ? 74 : 86), st.active ? st.artist : "Navegue pelo painel esquerdo", ACID);
+        if (!compact) {
+            gfx_text(&gfx_font_mono, tx_meta, ry + 116, st.active ? st.album : "USB (mass:/) / MC / HDD / HOST", TEXT2);
+        }
 
         if (st.active && st.sample_rate > 0) {
             char tech[96];
             snprintf(tech, sizeof(tech), "%d Hz  •  %s  •  %d kbps",
                      st.sample_rate, st.channels >= 2 ? "Stereo" : "Mono", st.bitrate_kbps);
-            gfx_text(&gfx_font_mono, rx + 158, ry + 144, tech, LABEL);
+            gfx_text(&gfx_font_mono, tx_meta, ry + (compact ? 102 : 144), tech, LABEL);
         }
-        gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+        gfx_scissor(0, 0, gw - 1, gh - 1);
 
         /* Espectro de Audio 16 Bandas em Tempo Real */
-        int sx = rx + 24, sy = ry + 190, sw = rw - 48, sh = 190;
-        gfx_rrect(sx, sy, sw, sh, 10, BG, BG);
-        int bar_w = 24;
-        int gap = (sw - 32 - 16 * bar_w) / 15;
-        if (gap < 4) gap = 4;
-        int bx0 = sx + 16;
-        int base_y = sy + sh - 18;
-        for (int b = 0; b < 16; b++) {
-            float v = st.active ? st.spectrum[b] : 0.04f;
-            int bh = (int)(v * (float)(sh - 40));
-            if (bh < 6) bh = 6;
-            int bx = bx0 + b * (bar_w + gap);
-            gfx_rrect(bx, base_y - bh, bar_w, bh, 4, 0x26C6DA, ACID);
+        int sx = rx + 18, sy = ry + (compact ? 132 : 190), sw = rw - 36, sh = compact ? (rh - 208) : 190;
+        if (sh > 48) {
+            gfx_rrect(sx, sy, sw, sh, 10, BG, BG);
+            int bar_w = compact ? 12 : 24;
+            int gap = (sw - 24 - 16 * bar_w) / 15;
+            if (gap < 2) gap = 2;
+            int bx0 = sx + 12;
+            int base_y = sy + sh - 12;
+            for (int b = 0; b < 16; b++) {
+                float v = st.active ? st.spectrum[b] : 0.04f;
+                int bh = (int)(v * (float)(sh - 28));
+                if (bh < 6) bh = 6;
+                int bx = bx0 + b * (bar_w + gap);
+                gfx_rrect(bx, base_y - bh, bar_w, bh, 4, 0x26C6DA, ACID);
+            }
         }
     }
 
@@ -757,38 +852,43 @@ void hms_draw(void) {
     fmt_time(t_el, sizeof(t_el), st.elapsed_sec);
     fmt_time(t_tot, sizeof(t_tot), st.total_sec);
 
-    int py = ry + 422;
-    gfx_text(&gfx_font_mono, rx + 24, py, t_el, TEXT);
+    int py = compact ? (ry + rh - 64) : (ry + 422);
+    gfx_text(&gfx_font_mono, rx + 20, py, t_el, TEXT);
     int tw = gfx_text_width(&gfx_font_mono, t_tot);
-    gfx_text(&gfx_font_mono, rx + rw - 24 - tw, py, t_tot, TEXT);
+    gfx_text(&gfx_font_mono, rx + rw - 20 - tw, py, t_tot, TEXT);
 
-    int pb_x = rx + 84, pb_w = rw - 168;
-    gfx_rrect(pb_x, py + 4, pb_w, 8, 4, EDGE, EDGE);
-    if (st.total_sec > 0) {
-        int fill = (st.elapsed_sec * pb_w) / st.total_sec;
-        if (fill > pb_w) fill = pb_w;
-        if (fill > 0) gfx_rrect(pb_x, py + 4, fill, 8, 4, ACID, 0x26C6DA);
+    int pb_x = rx + 80, pb_w = rw - 160;
+    if (pb_w > 40) {
+        gfx_rrect(pb_x, py + 4, pb_w, 8, 4, EDGE, EDGE);
+        if (st.total_sec > 0) {
+            int fill = (st.elapsed_sec * pb_w) / st.total_sec;
+            if (fill > pb_w) fill = pb_w;
+            if (fill > 0) gfx_rrect(pb_x, py + 4, fill, 8, 4, ACID, 0x26C6DA);
+        }
     }
 
     char pl_info[160];
+    int info_y = compact ? (ry + rh - 30) : (ry + 462);
     if (st.error_msg[0]) {
         snprintf(pl_info, sizeof(pl_info), "Erro: %.127s", st.error_msg);
-        gfx_text(&gfx_font_mono, rx + 24, ry + 462, pl_info, 0xFF5252);
+        gfx_text(&gfx_font_mono, rx + 20, info_y, pl_info, 0xFF5252);
     } else {
         snprintf(pl_info, sizeof(pl_info), "Faixa %d / %d  •  Vol %d%%  •  START: Tela Cheia",
                  s_pl_idx >= 0 ? s_pl_idx + 1 : 0, s_pl_count, st.volume);
-        gfx_text(&gfx_font_mono, rx + 24, ry + 462, pl_info, LABEL);
+        gfx_text(&gfx_font_mono, rx + 20, info_y, pl_info, LABEL);
     }
 
     /* Rodape padrao NULD */
     char cnt_buf[32];
     snprintf(cnt_buf, sizeof(cnt_buf), "%02d / %02d", s_entry_count > 0 ? s_sel + 1 : 0, s_entry_count);
-    gfx_text(&gfx_font_mono, 56, 663, cnt_buf, LABEL);
+    gfx_text(&gfx_font_mono, margin, compact ? (gh - 30) : 663, cnt_buf, LABEL);
 
-    int hrx = GFX_W - 56;
-    hrx = hint_btn(hrx, -1, "SELECT", "Repeat");
-    hrx = hint_btn(hrx, -1, "</>", "Seek");
-    hrx = hint_btn(hrx, -1, "L2/R2", "Faixa");
+    int hrx = gw - margin;
+    if (gw >= 900) {
+        hrx = hint_btn(hrx, -1, "SELECT", "Repeat");
+        hrx = hint_btn(hrx, -1, "</>", "Seek");
+        hrx = hint_btn(hrx, -1, "L2/R2", "Faixa");
+    }
     hrx = hint_btn(hrx, -1, "L1/R1", "Disp.");
     hrx = hint_btn(hrx, UI_CIRCLE_14, NULL, "Voltar");
     hrx = hint_btn(hrx, UI_SQUARE_14, NULL, "Pausar");

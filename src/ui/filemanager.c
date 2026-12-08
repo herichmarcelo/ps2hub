@@ -157,7 +157,11 @@ static int hint_at(int x, int y, int key_icon, const char *key_text, const char 
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    return hint_at(x, 652, key_icon, key_text, label, 28);
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int y = (gh < 600) ? (gh - 34) : 652;
+    int gap = (gw < 800) ? 12 : 28;
+    return hint_at(x, y, key_icon, key_text, label, gap);
 }
 
 static void kbd_insert_char(char c)
@@ -568,12 +572,12 @@ void filemanager_update(float dt)
     /* L2 e R2 ciclam dispositivos do painel ativo */
     if (pad_pressed(PAD_L2)) {
         sound_play(SFX_PANEL, 70);
-        int next_dev = (act->device_idx + 5) % 6;
+        int next_dev = (act->device_idx + 7) % 8;
         filer_switch_device(act, next_dev);
     }
     if (pad_pressed(PAD_R2)) {
         sound_play(SFX_PANEL, 70);
-        int next_dev = (act->device_idx + 1) % 6;
+        int next_dev = (act->device_idx + 1) % 8;
         filer_switch_device(act, next_dev);
     }
 
@@ -694,8 +698,10 @@ static void draw_header(void)
     } else {
         snprintf(status_str, sizeof(status_str), "v%s   IOP: 36.8MHz", APP_VERSION);
     }
+    int gw = gfx_w();
+    int margin = (gw < 1000) ? ((gw < 800) ? 16 : 36) : 64;
     int sw = gfx_text_width(&gfx_font_mono, status_str);
-    gfx_text(&gfx_font_mono, GFX_W - 64 - sw, 34, status_str, TEXT2);
+    gfx_text(&gfx_font_mono, gw - margin - sw, 34, status_str, TEXT2);
 }
 
 static void draw_file_badge(FileType type, int x, int y)
@@ -766,11 +772,15 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
     }
 
     /* Abas de dispositivos no topo */
-    const char *devs[6] = {"mc0:", "mc1:", "USB", "MX4SIO", "host:", "hdd0:"};
-    int tab_w = (pw - 24) / 6;
+    /* 8 abas; em telas estreitas (480i) usa nomes curtos para nao sobrepor */
+    static const char *devs_long[8]  = {"mc0:", "mc1:", "USB", "MX4SIO", "SMB", "hdd0:", "DEVS", "MMCE"};
+    static const char *devs_short[8] = {"MC0", "MC1", "USB", "MX4", "SMB", "HDD", "DEV", "MMC"};
+    int tab_w = (pw - 24) / 8;
     int tab_y = py + 12;
+    const gfx_font *tab_font = (tab_w < 64) ? &gfx_font_mono : &gfx_font_ui;
+    const char *const *devs = (tab_w < 56) ? devs_short : devs_long;
 
-    for (i = 0; i < 6; i++) {
+    for (i = 0; i < 8; i++) {
         int tx = px + 12 + i * (tab_w + 1);
         int is_sel_dev = (pane->device_idx == i);
 
@@ -779,25 +789,25 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
                 unsigned tab_bg = is_active ? ACID : 0xE8ECF6;
                 unsigned tab_fg = is_active ? theme_accent_contrast_text() : BG;
                 gfx_rrect(tx, tab_y, tab_w, 24, 11, tab_bg, tab_bg);
-                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
-                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], tab_fg);
+                int tw = gfx_text_width(tab_font, devs[i]);
+                gfx_text(tab_font, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], tab_fg);
             } else {
                 gfx_rrect(tx, tab_y, tab_w, 24, 11, EDGE, EDGE);
                 gfx_rrect(tx + 1, tab_y + 1, tab_w - 2, 22, 10, 0x080B10, 0x080B10);
-                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
-                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], TEXT2);
+                int tw = gfx_text_width(tab_font, devs[i]);
+                gfx_text(tab_font, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], TEXT2);
             }
         } else {
             if (is_sel_dev) {
                 unsigned tab_bg = is_active ? ACID : 0xE8ECF6;
                 unsigned tab_fg = BG;
                 gfx_rect(tx, tab_y, tab_w, 24, tab_bg);
-                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
-                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], tab_fg);
+                int tw = gfx_text_width(tab_font, devs[i]);
+                gfx_text(tab_font, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], tab_fg);
             } else {
                 frame1(tx, tab_y, tab_w, 24, EDGE);
-                int tw = gfx_text_width(&gfx_font_ui, devs[i]);
-                gfx_text(&gfx_font_ui, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], TEXT2);
+                int tw = gfx_text_width(tab_font, devs[i]);
+                gfx_text(tab_font, tx + (tab_w - tw) / 2, tab_y + 3, devs[i], TEXT2);
             }
         }
     }
@@ -806,7 +816,7 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
     int path_y = tab_y + 34;
     gfx_scissor(px + 10, path_y - 2, px + pw - 10, path_y + 24);
     gfx_text(&gfx_font_ui, px + 14, path_y, pane->current_path, 0xFFCA28);
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    gfx_scissor(0, 0, gfx_w() - 1, gfx_h() - 1);
 
     /* Linhas de arquivos */
     int list_y = path_y + 26;
@@ -931,9 +941,11 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
 
 static void draw_footer(void)
 {
-    int rx = GFX_W - 64;
-    rx = hint(rx, -1, "START", "Sair");
-    rx = hint(rx, -1, "L1/R1", "Trocar Lado");
+    int gw = gfx_w();
+    int margin = (gw < 1000) ? ((gw < 800) ? 16 : 36) : 64;
+    int rx = gw - margin;
+    if (gw >= 720) rx = hint(rx, -1, "START", "Sair");
+    rx = hint(rx, -1, "L1/R1", "Lado");
     rx = hint(rx, UI_CIRCLE_14, NULL, "Acoes");
     rx = hint(rx, UI_SQUARE_14, NULL, "Marcar");
     rx = hint(rx, UI_TRIANGLE_14, NULL, "Voltar");
@@ -942,15 +954,16 @@ static void draw_footer(void)
 
 static void draw_action_menu(void)
 {
-    int dw = 450;
-    int dh = 380;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    int gw = gfx_w(), gh = gfx_h();
+    int dw = (gw < 480) ? (gw - 24) : 450;
+    int dh = (gh < 420) ? (gh - 40) : 380;
+    int dx = (gw - dw) / 2;
+    int dy = (gh - dh) / 2;
     int i;
 
     /* Escurece fundo */
     gfx_alpha(0x60);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
     gfx_alpha(0x80);
 
     /* Caixa */
@@ -993,14 +1006,15 @@ static void draw_action_menu(void)
 
 static void draw_keyboard_modal(void)
 {
-    int dw = 780;
-    int dh = 410;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    int gw = gfx_w(), gh = gfx_h();
+    int dw = (gw < 804) ? (gw - 24) : 780;
+    int dh = (gh < 450) ? (gh - 40) : 410;
+    int dx = (gw - dw) / 2;
+    int dy = (gh - dh) / 2;
 
     /* Escurece fundo */
     gfx_alpha(0x60);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
     gfx_alpha(0x80);
 
     /* Caixa principal do OSK */
@@ -1044,10 +1058,10 @@ static void draw_keyboard_modal(void)
     gfx_text(&gfx_font_mono, ib_x + ib_w - 12 - cw, ib_y + 8, cnt_str, LABEL);
 
     /* Matriz de teclas (Linhas 0 a 3) */
-    int key_w = 48;
-    int key_h = 36;
-    int gap_x = 6;
-    int gap_y = 6;
+    int gap_x = (dw < 700) ? 4 : 6;
+    int gap_y = (dh < 370) ? 4 : 6;
+    int key_w = (dw < 700) ? ((dw - 24 - 12 * gap_x) / 13) : 48;
+    int key_h = (dh < 370) ? 30 : 36;
     int start_x = dx + (dw - (13 * key_w + 12 * gap_x)) / 2;
     int start_y = dy + 98;
 
@@ -1075,13 +1089,17 @@ static void draw_keyboard_modal(void)
 
     /* Linha 4: Botões de Ação Especiais */
     int btn_y = start_y + 4 * (key_h + gap_y) + 6;
+    int btn_gap = (dw < 700) ? 6 : 10;
     int total_btns_w = 0;
-    for (int i = 0; i < 6; i++) total_btns_w += s_kbd_btn_w[i];
-    total_btns_w += 5 * 10;
+    for (int i = 0; i < 6; i++) {
+        int bw = (dw < 700) ? (s_kbd_btn_w[i] * (dw - 40) / 700) : s_kbd_btn_w[i];
+        total_btns_w += bw;
+    }
+    total_btns_w += 5 * btn_gap;
     int btn_cur_x = dx + (dw - total_btns_w) / 2;
 
     for (int i = 0; i < 6; i++) {
-        int bw = s_kbd_btn_w[i];
+        int bw = (dw < 700) ? (s_kbd_btn_w[i] * (dw - 40) / 700) : s_kbd_btn_w[i];
         int is_sel = (s_kbd_row == 4 && s_kbd_col == i);
         const char *label = (i == 1) ? (s_kbd_shift ? "CAPS" : "caps") : s_kbd_btn_labels[i];
 
@@ -1134,15 +1152,16 @@ static void draw_keyboard_modal(void)
 
 static void draw_delete_modal(void)
 {
-    int dw = 560;
+    int gw = gfx_w(), gh = gfx_h();
+    int dw = (gw < 584) ? (gw - 24) : 560;
     int dh = 240;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    int dx = (gw - dw) / 2;
+    int dy = (gh - dh) / 2;
     FilePane *act = &s_panes[s_active_pane];
 
     /* Escurece fundo */
     gfx_alpha(0x60);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
     gfx_alpha(0x80);
 
     /* Caixa */
@@ -1201,14 +1220,15 @@ static void draw_delete_modal(void)
 
 static void draw_progress_modal(void)
 {
-    int dw = 600;
+    int gw = gfx_w(), gh = gfx_h();
+    int dw = (gw < 624) ? (gw - 24) : 600;
     int dh = 220;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    int dx = (gw - dw) / 2;
+    int dy = (gh - dh) / 2;
 
     /* Escurece fundo */
     gfx_alpha(0x70);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
     gfx_alpha(0x80);
 
     /* Caixa */
@@ -1261,14 +1281,15 @@ static void draw_progress_modal(void)
 
 static void draw_psu_restore_modal(void)
 {
-    int dw = 580;
+    int gw = gfx_w(), gh = gfx_h();
+    int dw = (gw < 604) ? (gw - 24) : 580;
     int dh = 270;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    int dx = (gw - dw) / 2;
+    int dy = (gh - dh) / 2;
 
     /* Escurece fundo */
     gfx_alpha(0x60);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
     gfx_alpha(0x80);
 
     /* Caixa */
@@ -1326,6 +1347,12 @@ static void draw_psu_restore_modal(void)
 
 void filemanager_draw(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 16 : 36) : 64;
+    int footer_y = compact ? (gh - 48) : 636;
+
     /* Fundo OLED profundo com grid 3D */
     splash_floor(0.0f, TEXT, 0x08);
 
@@ -1333,21 +1360,21 @@ void filemanager_draw(void)
     draw_header();
 
     /* 2. Dual-Pane Lado a Lado */
-    int gap = 32;
-    int total_w = GFX_W - 128;
+    int gap = compact ? 12 : 32;
+    int total_w = gw - margin * 2;
     int pane_w = (total_w - gap) / 2;
-    int top_y = 70;
-    int pane_h = 560;
+    int top_y = compact ? 58 : 70;
+    int pane_h = compact ? (footer_y - top_y - 6) : 560;
 
-    draw_pane(&s_panes[PANE_LEFT], 64, top_y, pane_w, pane_h, s_active_pane == PANE_LEFT);
-    draw_pane(&s_panes[PANE_RIGHT], 64 + pane_w + gap, top_y, pane_w, pane_h, s_active_pane == PANE_RIGHT);
+    draw_pane(&s_panes[PANE_LEFT], margin, top_y, pane_w, pane_h, s_active_pane == PANE_LEFT);
+    draw_pane(&s_panes[PANE_RIGHT], margin + pane_w + gap, top_y, pane_w, pane_h, s_active_pane == PANE_RIGHT);
 
     /* Barra inferior translúcida do tema Aurora */
     if (theme_has_footer_bar()) {
         gfx_alpha(0x70);
-        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
         gfx_alpha(0x80);
-        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+        gfx_line(0, footer_y, gw, footer_y, EDGE, 0.4f, 0.4f);
     }
 
     /* 3. Rodapé principal (quando não há modal aberto) */

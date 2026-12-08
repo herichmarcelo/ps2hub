@@ -13,7 +13,23 @@ typedef struct { const gfx_glyph *g; int line_h, asc; } gfx_font;
 // Archivo 700 at 125 % 38 px, Archivo 500 17 px, IBM Plex Mono 14 px, Michroma 60 px ("NULD" only) — font_data.c
 extern const gfx_font gfx_font_title, gfx_font_ui, gfx_font_mono, gfx_font_logo;
 
+#define GFX_VIDEO_MODE_COUNT 20
+#define GFX_VIDEO_IS_VGA(m) ((m) >= 7 && (m) < GFX_VIDEO_MODE_COUNT)
+#define GFX_VIDEO_IS_SD(m)  ((m) == 3 || (m) == 4 || (m) == 6)
+
 int gfx_init(void); // video mode, black screen, atlases, vsync semaphore; returns 0 if VRAM could not hold them
+int gfx_init_mode(int video_mode); // 0..6 Component/HDMI/Auto, 7..19 VGA (see gfx.c)
+void gfx_set_video_mode(int video_mode); // live switch between frames
+int gfx_get_video_mode(void);
+const char *gfx_video_mode_name(int video_mode);
+int gfx_w(void);     // largura logica ativa (1280 em 720p, 960 em 1080i, 640..720 em SD/EDTV)
+int gfx_h(void);     // altura logica ativa (720 em 720p, 540 em 1080i, 448..576 em SD/EDTV)
+int gfx_is_sd(void); // 1 quando largura < 1280 (SD/EDTV/1080i), 0 em 720p
+// Ajuste de tela (overscan) por modo de video: tamanho pct (GFX_ADJ_MIN_PCT..100) e deslocamento em pixels
+// a partir do centro. gfx_w()/gfx_h() passam a ser o tamanho da area visivel. Aplica na hora se for o modo atual.
+#define GFX_ADJ_MIN_PCT 80
+void gfx_screen_adjust_set(int video_mode, int x, int y, int pct);
+void gfx_screen_adjust_get(int video_mode, int *x, int *y, int *pct);
 void gfx_crt(int on); // 1 = 480i / 576i for CRTs (same 1280x720 coordinates, scaled), 0 = 720p; between frames
 // Uploads a texture into the VRAM pool. psm: GS_PSM_8 (clut = 256 ABGR words), GS_PSM_4 (clut = 16), GS_PSM_16
 // (clut = NULL). pix and clut must be 16-byte aligned. Returns 0, changing nothing, if it does not fit.

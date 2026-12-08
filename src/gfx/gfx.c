@@ -1,6 +1,8 @@
 // Render engine. Specs: openspec/specs/render-engine, cover-art; changes/phase-4-orbit-style. Mode: docs/phase0-results.md.
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
+#include <osd_config.h>
 #include "gfx.h"
 #include "ui_data.h"
 #include "hub_icons_data.h"
@@ -43,12 +45,66 @@ static int next_glyph(const gfx_font *f, const char **ps)
 	return -1;
 }
 
+static int out_w = GFX_W;
+static int out_h = GFX_H;
+
+/* Area visivel ajustavel (Configuracoes -> Ajustar Tela): TVs e conversores cortam as bordas
+ * (overscan) e deslocam a imagem. A interface e desenhada num retangulo view_w x view_h dentro
+ * do quadro out_w x out_h, deslocado por (view_x, view_y); fora dele fica preto.
+ * Ajuste guardado por modo de video: tamanho em % (GFX_ADJ_MIN_PCT..100) e posicao em pixels. */
+static int view_x = 0, view_y = 0, view_w = GFX_W, view_h = GFX_H;
+static signed short s_adj_x[GFX_VIDEO_MODE_COUNT], s_adj_y[GFX_VIDEO_MODE_COUNT];
+static unsigned char s_adj_pct[GFX_VIDEO_MODE_COUNT];
+static int cur_video_mode_for_view(void);
+
+/* 720p (modo 0): o HUB escreve o registro DISPLAY, entao a posicao e ajustada no proprio sinal de video
+ * (DX/DY, como a calibracao do modetest do NULD, feita num SCPH-75001 + adaptador HDMI). Cada console e
+ * adaptador desloca a imagem de um jeito; mover no sinal nao perde resolucao. Nos outros modos a posicao
+ * move a area desenhada dentro do quadro. */
+#define HWPOS_MAX_X 240
+#define HWPOS_MAX_Y 60
+static int hw_position_mode(int m) { return m == 0; }
+
+static void apply_view(void)
+{
+	int m = cur_video_mode_for_view();
+	int hw = hw_position_mode(m);
+	int pct = s_adj_pct[m] ? s_adj_pct[m] : 100;
+	if (pct < GFX_ADJ_MIN_PCT) pct = GFX_ADJ_MIN_PCT;
+	if (pct > 100) pct = 100;
+	view_w = (out_w * pct / 100) & ~1;
+	view_h = (out_h * pct / 100) & ~1;
+	int free_x = out_w - view_w, free_y = out_h - view_h;
+	view_x = free_x / 2 + (hw ? 0 : s_adj_x[m]);
+	view_y = free_y / 2 + (hw ? 0 : s_adj_y[m]);
+	view_x = view_x < 0 ? 0 : view_x > free_x ? free_x : view_x;
+	view_y = view_y < 0 ? 0 : view_y > free_y ? free_y : view_y;
+}
+
+static int is_sd_font_mode(void)
+{
+	return (out_w < 900 && out_h < 600);
+}
+
+extern const gfx_font gfx_font_title_sd, gfx_font_ui_sd, gfx_font_mono_sd, gfx_font_logo_sd;
+
+static const gfx_font *active_font_for(const gfx_font *f)
+{
+	if (!f || !is_sd_font_mode()) return f;
+	if (f == &gfx_font_title) return &gfx_font_title_sd;
+	if (f == &gfx_font_ui)    return &gfx_font_ui_sd;
+	if (f == &gfx_font_mono)  return &gfx_font_mono_sd;
+	if (f == &gfx_font_logo)  return &gfx_font_logo_sd;
+	return f;
+}
+
 int gfx_text_width(const gfx_font *f, const char *s)
 {
+	const gfx_font *af = active_font_for(f);
 	int w = 0;
 	while (*s && *s != '\n') {
-		int g = next_glyph(f, &s);
-		if (g >= 0) w += f->g[g].adv + tracking;
+		int g = next_glyph(af, &s);
+		if (g >= 0) w += af->g[g].adv + tracking;
 	}
 	return w > 0 ? w - tracking : 0;
 }
@@ -163,6 +219,10 @@ int main(void)
 
 extern const unsigned char font_atlas[];
 extern const int font_atlas_h;
+extern const unsigned char font_sd_atlas[];
+extern const int font_sd_atlas_h;
+static unsigned font_pal[16] __attribute__((aligned(16)));
+static int font_vram_ad = -1, font_vram_cl = -1, font_loaded_sd = -1;
 
 static framebuffer_t fb[2];
 static zbuffer_t z;
@@ -262,25 +322,120 @@ static int vsync_handler(int cause) // VBLANK_S: wake the render thread (gfx_fli
 
 // CRT (480i / 576i by the console's region): composite and RF show no 720p at all, only black. The buffers stay
 // 1280 wide (NTSC and PAL lines are 2560 VCK: MAGH x2) and every Y is scaled to out_h lines in xyz16.
-static int out_h = GFX_H;
+static int cur_video_mode = 6; /* 6 = Auto (NTSC 480i / PAL 576i mantendo proporcao 1280x720) */
+static int cur_video_mode_for_view(void) { return cur_video_mode; }
 
-static void set_mode(int crt) // graph_set_mode resets the GS: everything below is written again on every switch
+typedef struct {
+	int gs_mode;
+	int out_w;
+	int out_h;
+	int interlaced;
+	int ffmd;
+	int is_vga;
+	const char *name;
+} GfxModeDesc;
+
+static const GfxModeDesc s_gfx_modes[GFX_VIDEO_MODE_COUNT] = {
+	{ GRAPH_MODE_HDTV_720P,   1280, 720, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 0, "720p HD (1280x720 @ 60Hz)" },
+	{ GRAPH_MODE_HDTV_1080I,   960, 540, GRAPH_MODE_INTERLACED,    GRAPH_MODE_FIELD, 0, "1080i Full HD (1920x1080i @ 60Hz)" },
+	{ GRAPH_MODE_HDTV_480P,    720, 480, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 0, "480p Progressive (720x480 @ 60Hz)" },
+	{ GRAPH_MODE_NTSC,         640, 448, GRAPH_MODE_INTERLACED,    GRAPH_MODE_FIELD, 0, "480i Nativo NTSC (640x448 @ 60Hz)" },
+	{ GRAPH_MODE_PAL,          640, 512, GRAPH_MODE_INTERLACED,    GRAPH_MODE_FIELD, 0, "576i Nativo PAL (640x512 @ 50Hz)" },
+	{ GRAPH_MODE_HDTV_576P,    704, 576, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 0, "576p Progressive (704x576 @ 50Hz)" },
+	{ GRAPH_MODE_AUTO,         640, 448, GRAPH_MODE_INTERLACED,    GRAPH_MODE_FIELD, 0, "Auto (NTSC 480i / PAL 576i - 16:9)" },
+	{ GRAPH_MODE_VGA_640_60,   640, 480, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 640x480 @ 60Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_640_72,   640, 480, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 640x480 @ 72Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_640_75,   640, 480, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 640x480 @ 75Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_640_85,   640, 480, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 640x480 @ 85Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_800_56,   800, 600, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 800x600 @ 56Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_800_60,   800, 600, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 800x600 @ 60Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_800_72,   800, 600, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 800x600 @ 72Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_800_75,   800, 600, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 800x600 @ 75Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_800_85,   800, 600, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 800x600 @ 85Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_1024_60, 1024, 768, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 1024x768 @ 60Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_1024_70, 1024, 768, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 1024x768 @ 70Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_1024_75, 1024, 768, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 1024x768 @ 75Hz (SoG/RGB)" },
+	{ GRAPH_MODE_VGA_1024_85, 1024, 768, GRAPH_MODE_NONINTERLACED, GRAPH_MODE_FRAME, 1, "VGA 1024x768 @ 85Hz (SoG/RGB)" }
+};
+
+const char *gfx_video_mode_name(int video_mode)
 {
-	if (crt) {
-		int pal = graph_get_region() == GRAPH_MODE_PAL;
-		out_h = pal ? 512 : 448;
-		graph_set_mode(GRAPH_MODE_INTERLACED, pal ? GRAPH_MODE_PAL : GRAPH_MODE_NTSC, GRAPH_MODE_FIELD, GRAPH_ENABLE);
-		graph_set_screen(0, 0, GFX_W, out_h);
-	} else {
-		out_h = GFX_H;
-		graph_set_mode(GRAPH_MODE_NONINTERLACED, GRAPH_MODE_HDTV_720P, GRAPH_MODE_FRAME, GRAPH_DISABLE);
-		graph_set_screen(0, 0, GFX_W, GFX_H);
-		u64 d = GS_SET_DISPLAY(DISPLAY_DX, DISPLAY_DY, 0, 0, GFX_W - 1, GFX_H - 1); // native 1280x720: MAGH = MAGV = x1
+	if (video_mode < 0 || video_mode >= GFX_VIDEO_MODE_COUNT) video_mode = 6;
+	return s_gfx_modes[video_mode].name;
+}
+
+/* Saida de video do console (OSD) antes de o HUB altera-la. E restaurada em gfx_shutdown()
+ * para que o jogo/app iniciado depois use a saida escolhida no console (senao um cabo
+ * RGB/SCART receberia YPbPr e a imagem sairia verde/roxa). */
+static ConfigParam s_osd_orig;
+static int s_osd_changed = 0;
+
+static void osd_set_video_output(int value)
+{
+	ConfigParam osd;
+	GetOsdConfigParam(&osd);
+	if ((int)osd.videoOutput == value) return;
+	if (!s_osd_changed) {
+		s_osd_orig = osd;
+		s_osd_changed = 1;
+	}
+	osd.videoOutput = value;
+	SetOsdConfigParam(&osd);
+	printf("gfx: OSD videoOutput = %s\n", value ? "YPbPr" : "RGB/SoG");
+}
+
+static void ensure_sync_for_mode(int hw_mode)
+{
+	/* Modos progressivos/HDTV (720p=0, 1080i=1, 480p=2, 576p=5) exigem YPbPr; VGA (7..19) usa RGB/Sync-on-Green. */
+	if ((hw_mode >= 0 && hw_mode <= 2) || hw_mode == 5) {
+		osd_set_video_output(1);
+	} else if (GFX_VIDEO_IS_VGA(hw_mode)) {
+		osd_set_video_output(0);
+	}
+}
+
+static void set_mode_ex(int mode) // graph_set_mode resets the GS: everything below is written again on every switch
+{
+	if (mode < 0 || mode >= GFX_VIDEO_MODE_COUNT) mode = 6;
+	cur_video_mode = mode;
+	int hw_mode = mode;
+	if (hw_mode == 6) {
+		hw_mode = (graph_get_region() == GRAPH_MODE_PAL) ? 4 : 3;
+	}
+	ensure_sync_for_mode(hw_mode);
+
+	const GfxModeDesc *md = &s_gfx_modes[hw_mode];
+	out_w = md->out_w;
+	out_h = md->out_h;
+	apply_view();
+
+	if (hw_mode == 5) {
+		/* Em consoles NTSC, SetGsCrt(0x53) nao configura 576p; inicializa 480p (0x50) e aplica timings 576p (ref_SMS3.0) */
+		graph_set_mode(GRAPH_MODE_NONINTERLACED, GRAPH_MODE_HDTV_480P, GRAPH_MODE_FRAME, GRAPH_DISABLE);
+		*(volatile u64 *)0x12000010 = 0x00000017404B0504ULL | (1ULL << 25); /* SMODE1 (YPbPr, PLL reset) */
+		*(volatile u64 *)0x12000040 = 0x000402E02003C827ULL; /* SYNCH1 */
+		*(volatile u64 *)0x12000050 = 0x000000000019CA67ULL; /* SYNCH2 */
+		*(volatile u64 *)0x12000060 = 0x000000A902700005ULL; /* SYNCV */
+		*(volatile u64 *)0x12000020 = 0ULL;                  /* SMODE2 */
+		*(volatile u64 *)0x12000030 = 4ULL;                  /* SRFSH */
+		*(volatile u64 *)0x12000010 = 0x0000001740490504ULL | (1ULL << 25); /* SMODE1 (PLL active) */
+		graph_set_screen(0, 0, out_w, out_h);
+		u64 d = GS_SET_DISPLAY(184, 35, 1, 0, out_w * 2 - 1, out_h - 1);
 		*GS_REG_DISPLAY1 = d;
 		*GS_REG_DISPLAY2 = d;
+	} else {
+		graph_set_mode(md->interlaced, md->gs_mode, md->ffmd, GRAPH_DISABLE);
+		graph_set_screen(0, 0, out_w, out_h);
+		if (hw_mode == 0) {
+			// native 1280x720: MAGH = MAGV = x1; DX/DY + ajuste de posicao do usuario (Ajustar Tela)
+			u64 d = GS_SET_DISPLAY(DISPLAY_DX + s_adj_x[0], DISPLAY_DY + s_adj_y[0], 0, 0, GFX_W - 1, GFX_H - 1);
+			*GS_REG_DISPLAY1 = d;
+			*GS_REG_DISPLAY2 = d;
+		}
 	}
 	graph_set_bgcolor(0, 0, 0);
-	graph_set_framebuffer_filtered(fb[back ^ 1].address, GFX_W, GS_PSM_16, 0, 0);
+	graph_set_framebuffer(0, fb[back ^ 1].address, GFX_W, GS_PSM_16, 0, 0);
+	graph_set_framebuffer(1, fb[back ^ 1].address, GFX_W, GS_PSM_16, 0, 0);
 
 	// alpha test NOTEQUAL 0 and ALPHA = (Cs - Cd) * As + Cd come from draw_setup_environment (ps2sdk draw.c)
 	qword_t *e = draw_setup_environment(pk->data, 0, &fb[back], &z);
@@ -293,14 +448,118 @@ static void set_mode(int crt) // graph_set_mode resets the GS: everything below 
 	cur_filter = cur_dither = 0;
 }
 
-void gfx_crt(int on) // between frames, from the render thread
+static void upload_active_font_atlas(void)
 {
-	if ((out_h != GFX_H) == !!on) return;
-	set_mode(on);
+	if (font_vram_ad < 0 || font_vram_cl < 0) return;
+	int want_sd = is_sd_font_mode();
+	if (font_loaded_sd == want_sd) return;
+	const unsigned char *src = want_sd ? font_sd_atlas : font_atlas;
+	int h = want_sd ? font_sd_atlas_h : font_atlas_h;
+	upload(src, 512 * h / 2, 512, h, GS_PSM_4, font_vram_ad, 512);
+	font_tex0 = GS_SET_TEX0(font_vram_ad >> 6, 512 / 64, GS_PSM_4, 9, log2up(h), 1, 0, font_vram_cl >> 6, GS_PSM_32, 0, 0, 1);
+	font_loaded_sd = want_sd;
+	printf("gfx: Atlas de fonte ativo = %s (512x%d em 0x%x)\n", want_sd ? "SD 1:1" : "HD 720p", h, font_vram_ad);
+}
+
+static void clear_full_framebuffers(void)
+{
+	/* Limpa integralmente ambos os framebuffers (1280x768) para zerar lixo de VRAM fora de out_w x out_h */
+	for (int i = 0; i < 2; i++) {
+		q = draw_framebuffer(pk->data, 0, &fb[back]);
+		tag = q++;
+		qend = pk->data + PACKET_QW - 4;
+		PACK_GIFTAG(q, GS_SET_SCISSOR(0, GFX_W - 1, 0, 767), GS_REG_SCISSOR); q++;
+		PACK_GIFTAG(q, GIF_SET_PRIM(GS_PRIM_SPRITE, 0, 0, 0, 0, 0, 0, 0, 0), GIF_REG_PRIM); q++;
+		PACK_GIFTAG(q, GIF_SET_RGBAQ(0, 0, 0, 0x80, 0x3F800000), GIF_REG_RGBAQ); q++;
+		PACK_GIFTAG(q, GIF_SET_XYZ(2048 << 4, 2048 << 4, 0), GIF_REG_XYZ2); q++;
+		PACK_GIFTAG(q, GIF_SET_XYZ((2048 + GFX_W) << 4, (2048 + 768) << 4, 0), GIF_REG_XYZ2); q++;
+		gfx_end();
+		back ^= 1;
+	}
+}
+
+void gfx_set_video_mode(int video_mode)
+{
+	if (video_mode < 0 || video_mode >= GFX_VIDEO_MODE_COUNT) video_mode = 6;
+	if (video_mode == cur_video_mode) return;
+	set_mode_ex(video_mode);
+	upload_active_font_atlas();
+	clear_full_framebuffers();
 	graph_enable_output();
 }
 
-int gfx_init(void)
+int gfx_get_video_mode(void)
+{
+	return cur_video_mode;
+}
+
+int gfx_w(void)
+{
+	return view_w;
+}
+
+int gfx_h(void)
+{
+	return view_h;
+}
+
+void gfx_screen_adjust_get(int video_mode, int *x, int *y, int *pct)
+{
+	if (video_mode < 0 || video_mode >= GFX_VIDEO_MODE_COUNT) video_mode = 6;
+	if (x) *x = s_adj_x[video_mode];
+	if (y) *y = s_adj_y[video_mode];
+	if (pct) *pct = s_adj_pct[video_mode] ? s_adj_pct[video_mode] : 100;
+}
+
+void gfx_screen_adjust_set(int video_mode, int x, int y, int pct)
+{
+	if (video_mode < 0 || video_mode >= GFX_VIDEO_MODE_COUNT) return;
+	if (pct < GFX_ADJ_MIN_PCT) pct = GFX_ADJ_MIN_PCT;
+	if (pct > 100) pct = 100;
+	int hw = hw_position_mode(video_mode);
+	int mx = hw ? HWPOS_MAX_X : 400, my = hw ? HWPOS_MAX_Y : 300;
+	if (x < -mx) x = -mx;
+	if (x > mx) x = mx;
+	if (y < -my) y = -my;
+	if (y > my) y = my;
+	if (hw && y < -DISPLAY_DY) y = -DISPLAY_DY; // DY nao pode ficar negativo
+	s_adj_x[video_mode] = (signed short)x;
+	s_adj_y[video_mode] = (signed short)y;
+	s_adj_pct[video_mode] = (unsigned char)pct;
+	if (video_mode != cur_video_mode || !pk) return; // so aplica ao modo ativo (e depois do gfx_init)
+	int ox = view_x, oy = view_y, ow = view_w, oh = view_h;
+	apply_view();
+	if (hw) {
+		// move a imagem no sinal: reescreve DISPLAY1/2 (entre quadros, na thread de render)
+		u64 d = GS_SET_DISPLAY(DISPLAY_DX + x, DISPLAY_DY + y, 0, 0, GFX_W - 1, GFX_H - 1);
+		*GS_REG_DISPLAY1 = d;
+		*GS_REG_DISPLAY2 = d;
+	} else {
+		// guarda so o deslocamento que cabe na margem atual: apertar alem do limite nao acumula
+		int free_x = out_w - view_w, free_y = out_h - view_h;
+		s_adj_x[video_mode] = (signed short)(view_x - free_x / 2);
+		s_adj_y[video_mode] = (signed short)(view_y - free_y / 2);
+	}
+	if (ox != view_x || oy != view_y || ow != view_w || oh != view_h)
+		clear_full_framebuffers(); // a margem antiga ainda teria a imagem anterior
+}
+
+int gfx_is_sd(void)
+{
+	return out_w < GFX_W;
+}
+
+void gfx_crt(int on) // between frames, from the render thread
+{
+	if (on) {
+		int pal = graph_get_region() == GRAPH_MODE_PAL;
+		gfx_set_video_mode(pal ? 4 : 3);
+	} else {
+		gfx_set_video_mode(0);
+	}
+}
+
+int gfx_init_mode(int video_mode)
 {
 	pk = packet_init(PACKET_QW, PACKET_NORMAL);
 	dma_channel_initialize(DMA_CHANNEL_GIF, NULL, 0);
@@ -316,13 +575,9 @@ int gfx_init(void)
 	vram_hi = 1048576;                          // GS VRAM in words (ps2tek:110)
 	z = (zbuffer_t){ 0 };
 
-	set_mode(0);
-	for (int i = 0; i < 2; i++) { // black in both buffers before output starts: VRAM garbage looked like a crash
-		gfx_begin();
-		gfx_rect(0, 0, GFX_W, GFX_H, 0);
-		gfx_end();
-		back ^= 1;
-	}
+	set_mode_ex(video_mode);
+	upload_active_font_atlas();
+	clear_full_framebuffers();
 	graph_enable_output();
 
 	ee_sema_t sema = { .init_count = 0, .max_count = 1, .option = 0 };
@@ -331,12 +586,16 @@ int gfx_init(void)
 	EnableIntc(INTC_VBLANK_S);
 
 	slot = vram_alloc(SLOT_W / 64 * (SLOT_H / 64) * 2048, 0);
-	static unsigned pal[16] __attribute__((aligned(16))); // white, alpha ramp 0..0x80 (font.py, ui_art.py: index = alpha / 17)
-	for (int i = 0; i < 16; i++) pal[i] = (unsigned)(i * 0x80 / 15) << 24 | 0xFFFFFF;
+	for (int i = 0; i < 16; i++) font_pal[i] = (unsigned)(i * 0x80 / 15) << 24 | 0xFFFFFF;
+	/* Reserva um unico slot de 24576 words (512x384 PSM_4) compartilhado entre atlas HD e SD */
+	font_vram_ad = vram_alloc((512 / 128) * ((font_atlas_h + 127) / 128) * 2048, 0);
+	font_vram_cl = vram_alloc(16, 1);
+	if (slot < 0 || font_vram_ad < 0 || font_vram_cl < 0) return 0;
+	upload(font_pal, 16 * 4, 8, 2, GS_PSM_32, font_vram_cl, 64);
+	font_loaded_sd = -1;
+	upload_active_font_atlas();
 	gfx_tex t;
-	if (slot < 0 || !gfx_tex_upload(&t, font_atlas, 512, font_atlas_h, GS_PSM_4, pal)) return 0;
-	font_tex0 = t.tex0;
-	if (!gfx_tex_upload(&t, ui_atlas, UI_ATLAS_W, UI_ATLAS_H, GS_PSM_4, pal)) return 0;
+	if (!gfx_tex_upload(&t, ui_atlas, UI_ATLAS_W, UI_ATLAS_H, GS_PSM_4, font_pal)) return 0;
 	ui_tex0 = t.tex0;
 	hub_icons_vram_ad = vram_alloc((256 / 128) * (128 / 64) * 2048, 0); // 8192 words (suporta GS_PSM_8 e GS_PSM_4)
 	hub_icons_vram_cl = vram_alloc(256, 1);                              // 256 words
@@ -353,8 +612,18 @@ int gfx_init(void)
 	orb110_tex0 = orb56_tex0; // Reutiliza textura do orb56 para economizar 4096 words de VRAM
 	mesh_fb = vram_alloc(2048, 0); // optional: without it gfx_mesh draws nothing and the caller keeps its glyph
 	mesh_z = mesh_fb < 0 ? -1 : vram_alloc(2048, 0);
-	printf("gfx: VRAM words left %d, mesh target %d\n", vram_hi - vram_lo, mesh_z >= 0);
+	printf("gfx: VRAM audit mode=%d (%dx%d) lo=0x%x hi=0x%x free_words=%d mesh_z=%d\n",
+	       cur_video_mode, out_w, out_h, vram_lo, vram_hi, vram_hi - vram_lo, mesh_z >= 0);
+	if (vram_lo > vram_hi) {
+		printf("gfx: ERRO CRITICO DE VRAM - sobreposicao detectada!\n");
+		return 0;
+	}
 	return 1;
+}
+
+int gfx_init(void)
+{
+	return gfx_init_mode(3);
 }
 
 // ---- frame: one A+D block, PRIM written per primitive ----
@@ -365,7 +634,7 @@ void gfx_begin(void)
 	qend = pk->data + PACKET_QW - 4; // room for draw_finish
 	cur_tex0 = 0;
 	alpha = 0x80;
-	PACK_GIFTAG(q, GS_SET_SCISSOR(0, GFX_W - 1, 0, out_h - 1), GS_REG_SCISSOR); q++;
+	PACK_GIFTAG(q, GS_SET_SCISSOR(view_x, view_x + view_w - 1, view_y, view_y + view_h - 1), GS_REG_SCISSOR); q++;
 }
 
 void gfx_alpha(int a) { alpha = a; }
@@ -386,11 +655,15 @@ static unsigned half(unsigned rgb) // textured draws: MODULATE by 0x80 = x1, so 
 {
 	return ((rgb >> 16 & 255) + 1) >> 1 << 16 | ((rgb >> 8 & 255) + 1) >> 1 << 8 | ((rgb & 255) + 1) >> 1;
 }
-static void xyz16(int x16, int y16) // coordinates in 1/16 pixel
+static void xyz16_snap(int x16, int y16, int snap) // coordenadas 1:1 pixel-exact na resolucao ativa out_w x out_h
 {
-	y16 = y16 * out_h / GFX_H; // CRT: 720 -> 448 / 512 lines
-	PACK_GIFTAG(q, GIF_SET_XYZ(x16 + (2048 << 4), y16 + (2048 << 4), 0), GIF_REG_XYZ2); q++;
+	if (snap) {
+		x16 = (x16 + 8) & ~15;
+		y16 = (y16 + 8) & ~15;
+	}
+	PACK_GIFTAG(q, GIF_SET_XYZ(x16 + ((2048 + view_x) << 4), y16 + ((2048 + view_y) << 4), 0), GIF_REG_XYZ2); q++; // area visivel (Ajustar Tela)
 }
+static void xyz16(int x16, int y16) { xyz16_snap(x16, y16, 0); }
 static void uv16(int u16, int v16) { PACK_GIFTAG(q, GIF_SET_UV(u16, v16), GIF_REG_UV); q++; }
 static unsigned lerp(unsigned a, unsigned b, int t, int n) // colour a -> b at t / n
 {
@@ -511,9 +784,8 @@ void gfx_scissor(int x0, int y0, int x1, int y1)
 {
 	if (!room(1)) return;
 	x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0; // a box partly off screen: the register takes no negatives
-	x1 = x1 > GFX_W - 1 ? GFX_W - 1 : x1, y1 = y1 > GFX_H - 1 ? GFX_H - 1 : y1;
-	y0 = y0 * out_h / GFX_H, y1 = (y1 + 1) * out_h / GFX_H - 1; // CRT: in output lines, as xyz16
-	PACK_GIFTAG(q, GS_SET_SCISSOR(x0, x1, y0, y1), GS_REG_SCISSOR); q++;
+	x1 = x1 > view_w - 1 ? view_w - 1 : x1, y1 = y1 > view_h - 1 ? view_h - 1 : y1;
+	PACK_GIFTAG(q, GS_SET_SCISSOR(view_x + x0, view_x + x1, view_y + y0, view_y + y1), GS_REG_SCISSOR); q++;
 }
 
 // textured quad, screen rect in 1/16 px, texels (u, v)-(u2, v2) in 1/16, colour top -> bottom (true RGB), blended
@@ -521,17 +793,16 @@ static void tquad16(unsigned long long tex0, int x0, int y0, int x1, int y1, int
                     unsigned top, unsigned bottom, int linear)
 {
 	if (!tex0 || !room(16)) return;
-	linear |= out_h != GFX_H; // CRT: everything is scaled down, point sampling would drop rows of the glyphs
 	filter(linear);
 	if (!linear) // the console's GS samples point-filtered quads half a texel up: without this, the row above
 		u += 8, v += 8, u2 += 8, v2 += 8; // shows as a line over each glyph (test pattern row C, 2026-10-01)
 	if (tex0 != cur_tex0) { PACK_GIFTAG(q, tex0, GS_REG_TEX0); q++; cur_tex0 = tex0; }
 	top = half(top), bottom = half(bottom);
 	prim(GS_PRIM_TRIANGLE_STRIP, 1, 1, 1, 0);
-	rgba(top); uv16(u, v); xyz16(x0, y0);
-	rgba(bottom); uv16(u, v2); xyz16(x0, y1);
-	rgba(top); uv16(u2, v); xyz16(x1, y0);
-	rgba(bottom); uv16(u2, v2); xyz16(x1, y1);
+	rgba(top); uv16(u, v); xyz16_snap(x0, y0, !linear);
+	rgba(bottom); uv16(u, v2); xyz16_snap(x0, y1, !linear);
+	rgba(top); uv16(u2, v); xyz16_snap(x1, y0, !linear);
+	rgba(bottom); uv16(u2, v2); xyz16_snap(x1, y1, !linear);
 }
 
 void gfx_icon(int id, int x, int y, unsigned rgb)
@@ -631,7 +902,7 @@ static void flush(void) // send what is queued (DMA only) and open a new A+D blo
 void gfx_image(const void *pix, int w, int h, int x, int y, int dw, int dh)
 {
 	if (slot < 0 || w > SLOT_W) return;
-	int scaled = dw != w || dh != h;
+	int scaled = (dw != w || dh != h);
 	// TCC=0: alpha from the vertex. PATH3 keeps the order, so each band's upload cannot overwrite the slot before
 	// the previous band's quad is drawn (phase-2 design). DMA waits only.
 	unsigned long long tex0 = GS_SET_TEX0(slot >> 6, SLOT_W / 64, GS_PSM_16, log2up(SLOT_W), log2up(SLOT_H), 0, 0, 0,
@@ -726,10 +997,10 @@ int gfx_mesh(const unsigned short *tex, const gfx_vtx *v, int n, int x, int y)
 	ad(GS_SET_SCISSOR(0, 63, 0, 63), GS_REG_SCISSOR);
 	ad(GS_SET_FBA(0), GS_REG_FBA); // the environment's FBA = 1 would set A on the cleared texels too
 	ad(GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, ZTEST_METHOD_ALLPASS), GS_REG_TEST);
-	prim(GS_PRIM_SPRITE, 0, 0, 0, 0); // clear: colour 0, alpha 0 (A bit 0), Z 0
+	prim(GS_PRIM_SPRITE, 0, 0, 0, 0); // clear: colour 0, alpha 0 (A bit 0), Z 0 (1:1 64x64 offscreen)
 	rgba_a(0, 0);
-	xyz16(0, 0);
-	xyz16(64 << 4, 64 << 4);
+	PACK_GIFTAG(q, GIF_SET_XYZ(2048 << 4, 2048 << 4, 0), GIF_REG_XYZ2); q++;
+	PACK_GIFTAG(q, GIF_SET_XYZ((2048 + 64) << 4, (2048 + 64) << 4, 0), GIF_REG_XYZ2); q++;
 	ad(GS_SET_TEST(0, 0, 0, 0, 0, 0, 1, mesh_z >= 0 ? ZTEST_METHOD_GREATER_EQUAL : ZTEST_METHOD_ALLPASS), GS_REG_TEST);
 	if (tex) {
 		filter(1); // 128x128 texture on a ~56 px mesh: bilinear
@@ -748,7 +1019,7 @@ int gfx_mesh(const unsigned short *tex, const gfx_vtx *v, int n, int x, int y)
 	// back to the screen, as draw_setup_environment left it (z = {0}: ZBUF masked, Z test always)
 	ad(GS_SET_FRAME(fb[back].address >> 11, GFX_W >> 6, GS_PSM_16, 0), GS_REG_FRAME);
 	ad(GS_SET_ZBUF(0, 0, 1), GS_REG_ZBUF);
-	ad(GS_SET_SCISSOR(0, GFX_W - 1, 0, GFX_H - 1), GS_REG_SCISSOR);
+	ad(GS_SET_SCISSOR(view_x, view_x + view_w - 1, view_y, view_y + view_h - 1), GS_REG_SCISSOR);
 	ad(GS_SET_FBA(1), GS_REG_FBA);
 	ad(GS_SET_TEST(1, ATEST_METHOD_NOTEQUAL, 0, ATEST_KEEP_FRAMEBUFFER, 0, 0, 1, ZTEST_METHOD_ALLPASS), GS_REG_TEST);
 	ad(GS_SET_TEXFLUSH(1), GS_REG_TEXFLUSH); // the target was just written: drop cached texels
@@ -768,7 +1039,7 @@ void gfx_hstrip(const unsigned short *pix, int w, int h, int y) // w-wide strip 
 		band(pix + r0 * w, w, bh);
 		if (!room(2)) return;
 		PACK_GIFTAG(q, GS_SET_CLAMP(0, 1, 0, 0, 0, 0), GS_REG_CLAMP); q++; // U repeats every w texels
-		tquad16(tex0, 0, (y + r0) << 4, GFX_W << 4, (y + r0 + bh) << 4, 0, 0, GFX_W << 4, bh << 4, 0xFFFFFF, 0xFFFFFF, 0);
+		tquad16(tex0, 0, (y + r0) << 4, view_w << 4, (y + r0 + bh) << 4, 0, 0, view_w << 4, bh << 4, 0xFFFFFF, 0xFFFFFF, 0);
 		if (!room(1)) return;
 		PACK_GIFTAG(q, GS_SET_CLAMP(1, 1, 0, 0, 0, 0), GS_REG_CLAMP); q++;
 	}
@@ -776,19 +1047,20 @@ void gfx_hstrip(const unsigned short *pix, int w, int h, int y) // w-wide strip 
 
 static void text(const gfx_font *f, int x, int y, const char *s, unsigned rgb, int chrome)
 {
+	const gfx_font *af = active_font_for(f);
 	// chrome: canvas .chrome-text stops; white -> #E3EAF8 above the split, #9FADCB -> #F2F6FF below it
-	int split = y + f->asc * 55 / 100, bot = y + f->line_h;
+	int split = y + af->asc * 55 / 100, bot = y + af->line_h;
 	for (int x0 = x; *s;) {
-		if (*s == '\n') { x = x0; y += f->line_h; split += f->line_h; bot += f->line_h; s++; continue; }
-		int gi = next_glyph(f, &s);
+		if (*s == '\n') { x = x0; y += af->line_h; split += af->line_h; bot += af->line_h; s++; continue; }
+		int gi = next_glyph(af, &s);
 		if (gi < 0) continue;
-		const gfx_glyph *g = &f->g[gi];
-		int gy0 = y + g->yo, gy1 = gy0 + g->h, gx0 = x + g->xo, gx1 = gx0 + g->w;
+		const gfx_glyph *g = &af->g[gi];
 		if (!g->w) { x += g->adv + tracking; continue; }
-		if (!chrome)
+		int gx0 = x + g->xo, gy0 = y + g->yo, gx1 = gx0 + g->w, gy1 = gy0 + g->h;
+		if (!chrome) {
 			tquad16(font_tex0, gx0 << 4, gy0 << 4, gx1 << 4, gy1 << 4, g->u << 4, g->v << 4, (g->u + g->w) << 4,
 			        (g->v + g->h) << 4, rgb, rgb, 0);
-		else {
+		} else {
 			int top = split - y, all = bot - y;
 			unsigned ca = 0xFFFFFF, cb = 0xE3EAF8, cc = 0x9FADCB, cd = 0xF2F6FF;
 			#define AT(yy) ((yy) < split ? lerp(ca, cb, (yy) - y, top) : lerp(cc, cd, (yy) - split, all - top))
@@ -817,13 +1089,18 @@ void gfx_shutdown(void) // before launching another ELF: remove the vsync handle
 	DisableIntc(INTC_VBLANK_S);
 	if (vsync_handler_id >= 0) RemoveIntcHandler(INTC_VBLANK_S, vsync_handler_id);
 	vsync_handler_id = -1;
+	if (s_osd_changed) { // devolve ao proximo programa a saida de video configurada no console
+		SetOsdConfigParam(&s_osd_orig);
+		s_osd_changed = 0;
+	}
 }
 
 void gfx_flip(void)
 {
 	while (PollSema(vsync_sema) >= 0) {} // drop a vblank that already passed: wait for the next one
 	WaitSema(vsync_sema);
-	graph_set_framebuffer_filtered(fb[back].address, GFX_W, GS_PSM_16, 0, 0);
+	graph_set_framebuffer(0, fb[back].address, GFX_W, GS_PSM_16, 0, 0);
+	graph_set_framebuffer(1, fb[back].address, GFX_W, GS_PSM_16, 0, 0);
 	back ^= 1;
 }
 #endif

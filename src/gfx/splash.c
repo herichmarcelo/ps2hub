@@ -117,8 +117,9 @@ void splash_floor(float s, unsigned rgb, int amax)
 		theme_draw_bg();
 		return;
 	}
-	gfx_alpha(0x80), gfx_rect(0, 0, GFX_W, GFX_H, BG);
-	const float cx = 640, yh = 432, k = 288; // y = yh + k / z
+	int gw = gfx_w(), gh = gfx_h();
+	gfx_alpha(0x80), gfx_rect(0, 0, gw, gh, BG);
+	const float cx = gw * 0.5f, yh = gh * 0.6f, k = gh * 0.4f; // y = yh + k / z
 	float ph = fmodf(s * 0.9f, 1);
 	for (int i = 0; i < 16; i++) { // across, scrolling towards the viewer; far ones fade before they crowd
 		float z = i + 1 - ph;
@@ -126,11 +127,12 @@ void splash_floor(float s, unsigned rgb, int amax)
 		float y = yh + k / z, a = amax * (1 - (z - 1) / 9);
 		// a 1 px rect, not gfx_line: AA1 lines take their alpha from coverage, and a horizontal one has full
 		// coverage, so the depth fade was lost and the far lines crowded bright at the horizon (PCSX2, 2026-11-03)
-		if (a >= 2 && y < GFX_H) gfx_alpha((int)a), gfx_rect(0, (int)y, GFX_W, 1, rgb);
+		if (a >= 2 && y < gh) gfx_alpha((int)a), gfx_rect(0, (int)y, gw, 1, rgb);
 	}
 	gfx_alpha(0x80);
+	float spread = gw * 0.234f;
 	for (int i = -14; i <= 14; i++) // depth lines to the vanishing point
-		gfx_line(cx + 300.f * i / 0.6f, yh + k / 0.6f, cx + 300.f * i / 10, yh + k / 10, rgb, amax, 0);
+		gfx_line(cx + spread * i / 0.6f, yh + k / 0.6f, cx + spread * i / 10, yh + k / 10, rgb, amax, 0);
 }
 static void sphere(float s)
 {
@@ -152,8 +154,9 @@ static void sphere(float s)
 
 void splash_scan(void)
 {
+	int gw = gfx_w(), gh = gfx_h();
 	gfx_alpha(0x09);
-	for (int sy = 0; sy < GFX_H; sy += 3) gfx_rect(0, sy, GFX_W, 1, FG);
+	for (int sy = 0; sy < gh; sy += 3) gfx_rect(0, sy, gw, 1, FG);
 	gfx_alpha(0x80);
 }
 
@@ -172,43 +175,44 @@ void splash_draw(float s)
 	gfx_alpha(0x80);
 	splash_floor(s, ACID, 0x40);
 	sphere(s);
+	int gw = gfx_w(), gh = gfx_h();
 	int cut = in < 0.18f || in > 2.9f; // the glitch at both ends of each variant
 	if (!cut) variant(k, 0, s);
 	else {
 		static const signed char off[5] = {-10, 7, -4, 9, -6};
 		int f = (int)(s * 60), top = variant_top[k] - 10, h = (variant_bot[k] - variant_top[k] + 20) / 5;
-		gfx_scissor(0, 0, GFX_W - 1, top - 1), variant(k, 0, s);
+		gfx_scissor(0, 0, gw - 1, top - 1), variant(k, 0, s);
 		for (int b = 0; b < 5; b++) {
-			gfx_scissor(0, top + b * h, GFX_W - 1, top + (b + 1) * h - 1);
+			gfx_scissor(0, top + b * h, gw - 1, top + (b + 1) * h - 1);
 			variant(k, off[(b + f) % 5], s);
 		}
-		gfx_scissor(0, top + 5 * h, GFX_W - 1, GFX_H - 1), variant(k, 0, s);
-		gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
-		if (in < 0.05f) gfx_alpha(0x0C), gfx_rect(0, 0, GFX_W, GFX_H, FG), gfx_alpha(0x80); // a 3-frame flash on the cut in
+		gfx_scissor(0, top + 5 * h, gw - 1, gh - 1), variant(k, 0, s);
+		gfx_scissor(0, 0, gw - 1, gh - 1);
+		if (in < 0.05f) gfx_alpha(0x0C), gfx_rect(0, 0, gw, gh, FG), gfx_alpha(0x80); // a 3-frame flash on the cut in
 	}
 	// status line(s), centred under the logo, the last with a cursor
 	char line[200];
 	const char *p = msg;
-	int y = 486;
+	int y = gh * 486 / GFX_H;
 	for (int l = 0; l < 4 && *p; l++, y += 24) {
 		const char *e = strchr(p, '\n');
 		int n = e ? (int)(e - p) : (int)strlen(p);
 		snprintf(line, sizeof(line), "%.*s", n, p);
-		int w = gfx_text_width(&gfx_font_mono, line), x = 640 - w / 2;
+		int w = gfx_text_width(&gfx_font_mono, line), x = gw / 2 - w / 2;
 		gfx_alpha(0x80), gfx_rect(x - 12, y - 4, w + 24 + (e ? 0 : 14), 24, BG);
 		gfx_text(&gfx_font_mono, x, y, line, l ? MUTED : FG);
 		if (!e && !blink(s)) gfx_rect(x + w + 4, y, 8, 16, ACID);
 		p = e ? e + 1 : p + n;
 	}
 	// HUD corners and the edge labels
-	splash_hud(24, 24, GFX_W - 48, GFX_H - 48, 28);
+	splash_hud(24, 24, gw - 48, gh - 48, 28);
 	gfx_tracking(1);
 	char ver[24];
 	snprintf(ver, sizeof(ver), "NULD %s", splash_ver);
 	gfx_text(&gfx_font_mono, 64, 30, ver, MUTED);
 	const char *r = "EE R5900 · 294.912 MHz";
-	gfx_text(&gfx_font_mono, GFX_W - 64 - gfx_text_width(&gfx_font_mono, r), 30, r, MUTED);
-	gfx_text(&gfx_font_mono, GFX_W - 64 - gfx_text_width(&gfx_font_mono, "SCPH-75001"), GFX_H - 44, "SCPH-75001", MUTED);
+	gfx_text(&gfx_font_mono, gw - 64 - gfx_text_width(&gfx_font_mono, r), 30, r, MUTED);
+	gfx_text(&gfx_font_mono, gw - 64 - gfx_text_width(&gfx_font_mono, "SCPH-75001"), gh - 44, "SCPH-75001", MUTED);
 	gfx_tracking(0);
 	splash_scan();
 }
