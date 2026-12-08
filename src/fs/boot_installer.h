@@ -17,6 +17,11 @@ int boot_installer_is_installed(int port);
  * Retorna 1 em caso de sucesso, 0 em caso de falha. */
 int boot_installer_install(int port, int set_fmcb_autoboot, int set_fmcb_menu, char *out_msg, int msg_len);
 
+/* Instala o forwarder <dev_root>/BOOT/BOOT.ELF em qualquer dispositivo gravável
+ * (ex.: "mc0:", "mc1:", "mass0:", "mass1:", "mmce0:", "mmce1:").
+ * FMCB só é configurado quando dev_root é "mc0:" ou "mc1:". */
+int boot_installer_install_dev(const char *dev_root, int set_fmcb_autoboot, int set_fmcb_menu, char *out_msg, int msg_len);
+
 #ifdef __cplusplus
 }
 #endif

@@ -4,6 +4,7 @@
 #include "gfx/gfx.h"
 #include "gfx/splash.h"
 #include "gfx/theme.h"
+#include "gfx/ui_data.h"
 #include "input/pad.h"
 #include "sound/sound.h"
 #include "util/i18n.h"
@@ -32,20 +33,27 @@ static const char *s_lang_names[] = {
 };
 #define LANG_COUNT 3
 
-static const char *s_video_names[] = {
-    "720p HDTV (1280x720 @ 60Hz)",
-    "1080i HDTV (1920x1080 @ 60Hz)",
-    "480p EDTV (Componente / D-Terminal)",
-    "480i CRT (TV Tubo / Composto / RGB)"
-};
-#define VIDEO_COUNT 4
+#define VIDEO_COUNT GFX_VIDEO_MODE_COUNT
 
 static const char *s_mc_names[] = {
-    "Slot 1 (mc0:/BOOT/BOOT.ELF)",
-    "Slot 2 (mc1:/BOOT/BOOT.ELF)",
-    "Nao Instalar no Memory Card"
+    "Slot 1 MC / SD2PSXTD (mc0:/BOOT/BOOT.ELF)",
+    "Slot 2 MC (mc1:/BOOT/BOOT.ELF)",
+    "Mass 0 - USB / SD (mass0:/BOOT/BOOT.ELF)",
+    "Mass 1 - MX4SIO / USB (mass1:/BOOT/BOOT.ELF)",
+    "MMCE Slot 1 (mmce0:/BOOT/BOOT.ELF)",
+    "MMCE Slot 2 (mmce1:/BOOT/BOOT.ELF)",
+    "Nao Instalar"
 };
-#define MC_COUNT 3
+static const char *s_mc_devs[] = {
+    "mc0:",
+    "mc1:",
+    "mass0:",
+    "mass1:",
+    "mmce0:",
+    "mmce1:",
+    NULL
+};
+#define MC_COUNT 7
 
 static const char *s_fmcb_names[] = {
     "AutoBoot Direto (LK_Auto_E1 -> Hub)",
@@ -64,10 +72,10 @@ static const char *s_row_titles[] = {
 
 static const char *s_row_descs[] = {
     "Define a lingua de exibicao da interface, menus e descricoes.",
-    "Ajusta a saida de video. Selecione 480i para televisores de tubo CRT.",
-    "Grava o atalho mc0:/BOOT/BOOT.ELF (~280KB) para IGR (L1+L2+R1+R2+START+SELECT).",
-    "Configura a inicializacao automatica ao ligar o PlayStation 2 pelo FMCB.",
-    "Grava o atalho no cartao, salva as preferencias e inicia o PS2 HUB."
+    "Pre-visualizacao em tempo real! Use Esq/Dir para testar; SELECT volta para 480i.",
+    "Grava o atalho BOOT/BOOT.ELF (~280KB) para IGR. Em SD2PSXTD use mc0: (ou mmce0:).",
+    "Configura a inicializacao automatica ao ligar o PlayStation 2 pelo FMCB (mc0:/mc1:).",
+    "Grava o atalho no dispositivo, salva as preferencias e inicia o PS2 HUB."
 };
 
 void wizard_init(void)
@@ -95,16 +103,21 @@ static void wizard_finish(void)
 {
     s_is_finishing = 1;
 
-    /* Instala o forwarder no Memory Card se selecionado */
-    if (s_opt_mc < 2) {
-        char msg[96];
+    /* Instala o forwarder no dispositivo selecionado */
+    if (s_opt_mc >= 0 && s_opt_mc < MC_COUNT - 1 && s_mc_devs[s_opt_mc]) {
+        char msg[96] = {0};
         int autoboot = (s_opt_fmcb == 0);
         int menu = (s_opt_fmcb == 1);
-        int ok = boot_installer_install(s_opt_mc, autoboot, menu, msg, sizeof(msg));
+        int ok = boot_installer_install_dev(s_mc_devs[s_opt_mc], autoboot, menu, msg, sizeof(msg));
         if (ok) {
             snprintf(s_status_msg, sizeof(s_status_msg), "%s", msg);
         } else {
-            snprintf(s_status_msg, sizeof(s_status_msg), "Aviso: MC ausente. Continuando...");
+            /* Mostra o motivo real (antes era sempre "ausente", mesmo com o dispositivo presente) */
+            if (msg[0])
+                snprintf(s_status_msg, sizeof(s_status_msg), "Aviso: %s", msg);
+            else
+                snprintf(s_status_msg, sizeof(s_status_msg), "Aviso: falha ao gravar em %s", s_mc_devs[s_opt_mc]);
+            log_warn("Wizard: BOOT.ELF nao gravado em %s: %s", s_mc_devs[s_opt_mc], msg);
         }
     } else {
         snprintf(s_status_msg, sizeof(s_status_msg), "Configuracoes salvas! Iniciando...");
@@ -115,8 +128,9 @@ static void wizard_finish(void)
     if (cfg) {
         cfg->lang = s_opt_lang;
         cfg->video_mode = s_opt_video;
+        gfx_set_video_mode(cfg->video_mode);
         cfg->wizard_completed = 1;
-        cfg->boot_mc_installed = (s_opt_mc < 2) ? 1 : 0;
+        cfg->boot_mc_installed = (s_opt_mc < MC_COUNT - 1) ? 1 : 0;
         ini_save(cfg);
     }
 
@@ -164,6 +178,13 @@ void wizard_update(float dt)
         return;
     }
 
+    /* SELECT: atalho de seguranca para retornar imediatamente ao 480i */
+    if (pad_pressed(PAD_SELECT)) {
+        s_opt_video = 3;
+        gfx_set_video_mode(s_opt_video);
+        sound_play(SFX_PANEL, 70);
+    }
+
     /* Alteração horizontal */
     if (pad_pressed(PAD_LEFT)) {
         switch (s_sel_row) {
@@ -173,6 +194,7 @@ void wizard_update(float dt)
             break;
         case 1:
             s_opt_video = (s_opt_video + VIDEO_COUNT - 1) % VIDEO_COUNT;
+            gfx_set_video_mode(s_opt_video);
             break;
         case 2:
             s_opt_mc = (s_opt_mc + MC_COUNT - 1) % MC_COUNT;
@@ -194,6 +216,7 @@ void wizard_update(float dt)
             break;
         case 1:
             s_opt_video = (s_opt_video + 1) % VIDEO_COUNT;
+            gfx_set_video_mode(s_opt_video);
             break;
         case 2:
             s_opt_mc = (s_opt_mc + 1) % MC_COUNT;
@@ -213,27 +236,57 @@ void wizard_update(float dt)
     }
 }
 
+/* Atalho do rodape no padrao das outras telas (icone PlayStation ou tecla em moldura + texto).
+ * Desenha da esquerda para a direita e devolve o x seguinte. */
+static int wiz_hint(int x, int y, int key_icon, const char *key_text, const char *label)
+{
+    if (key_icon >= 0) {
+        theme_draw_ps_hint_icon(key_icon, (float)(x + 13), (float)(y + 12), LABEL, ACID);
+        x += 30;
+    } else {
+        int kw = gfx_text_width(&gfx_font_mono, key_text) + 14;
+        gfx_rect(x, y, kw, 1, LABEL);
+        gfx_rect(x, y + 23, kw, 1, LABEL);
+        gfx_rect(x, y, 1, 24, LABEL);
+        gfx_rect(x + kw - 1, y, 1, 24, LABEL);
+        gfx_text(&gfx_font_mono, x + 7, y + 3, key_text, ACID);
+        x += kw + 8;
+    }
+    gfx_text(&gfx_font_ui, x, y + 2, label, TEXT);
+    return x + gfx_text_width(&gfx_font_ui, label) + 24;
+}
+
 void wizard_draw(void)
 {
+    int gw = gfx_w(), gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+
     /* Fundo seguindo o tema ativo */
     splash_floor(s_time / 3.0f, TEXT, 0x12);
 
     /* Cabeçalho */
-    gfx_rect(0, 0, GFX_W, 78, PANEL);
-    gfx_line(0, 78, GFX_W, 78, EDGE, 0x80, 0x80);
+    int hdr_h = compact ? 54 : 78;
+    int mx = compact ? 20 : 48;
+    gfx_rect(0, 0, gw, hdr_h, PANEL);
+    gfx_line(0, hdr_h, gw, hdr_h, EDGE, 0x80, 0x80);
 
     /* Linha de acento no topo */
-    gfx_line(0, 0, GFX_W, 0, ACID, 0x80, 0x80);
+    gfx_line(0, 0, gw, 0, ACID, 0x80, 0x80);
 
     /* Ícone / Título */
-    gfx_text(&gfx_font_ui, 48, 18, "PS2 HUB  |  ASSISTENTE DE CONFIGURACAO INICIAL", ACID);
-    gfx_text(&gfx_font_mono, 48, 44, "Configuracao rapida de hardware, video e atalho de Memory Card", LABEL);
+    gfx_text(&gfx_font_ui, mx, compact ? 10 : 18, "PS2 HUB  |  ASSISTENTE INICIAL", ACID);
+    if (!compact) {
+        gfx_text(&gfx_font_mono, mx, 44, "Configuracao rapida de hardware, video e atalho de Memory Card", LABEL);
+    } else {
+        gfx_text(&gfx_font_mono, mx, 32, "Video ao vivo | SELECT = 480i", LABEL);
+    }
 
     /* Card Central */
-    int card_x = 180;
-    int card_y = 100;
-    int card_w = 920;
-    int card_h = 430;
+    int card_x = compact ? 20 : 180;
+    int card_y = compact ? 64 : 100;
+    int card_w = gw - card_x * 2;
+    int row_h = compact ? 48 : 66;
+    int card_h = compact ? (24 + 5 * row_h) : 430;
 
     if (theme_is_curved()) {
         gfx_rrect(card_x, card_y, card_w, card_h, 12, EDGE, EDGE);
@@ -247,77 +300,100 @@ void wizard_draw(void)
     }
 
     /* Linhas de Opções */
-    int row_y = card_y + 20;
-    int row_h = 66;
+    int row_y = card_y + (compact ? 12 : 20);
 
     for (int i = 0; i < 5; i++) {
         int ry = row_y + (i * row_h);
         int is_sel = (i == s_sel_row);
 
         if (is_sel) {
-            gfx_rect(card_x + 12, ry, card_w - 24, row_h - 8, ROW);
+            gfx_rect(card_x + 10, ry, card_w - 20, row_h - 6, ROW);
             /* Barra de destaque lateral */
-            gfx_rect(card_x + 12, ry, 4, row_h - 8, ACID);
+            gfx_rect(card_x + 10, ry, 4, row_h - 6, ACID);
         }
 
-        /* Título da Opção */
-        gfx_text(&gfx_font_ui, card_x + 28, ry + 16, s_row_titles[i], is_sel ? TEXT : LABEL);
+        /* Título da Opção (em 480i/576i fica numa linha e o valor na linha de baixo) */
+        int ty = ry + (compact ? 3 : 16);
+        gfx_text(&gfx_font_ui, card_x + (compact ? 20 : 28), ty, s_row_titles[i], is_sel ? TEXT : LABEL);
 
         /* Valor da Opção */
         char val_buf[80] = {0};
         switch (i) {
         case 0:
-            snprintf(val_buf, sizeof(val_buf), "%s  %s  %s", is_sel ? "<" : " ", s_lang_names[s_opt_lang], is_sel ? ">" : " ");
+            snprintf(val_buf, sizeof(val_buf), "%s %s %s", is_sel ? "<" : " ", s_lang_names[s_opt_lang], is_sel ? ">" : " ");
             break;
         case 1:
-            snprintf(val_buf, sizeof(val_buf), "%s  %s  %s", is_sel ? "<" : " ", s_video_names[s_opt_video], is_sel ? ">" : " ");
+            snprintf(val_buf, sizeof(val_buf), "%s %s %s %s",
+                     is_sel ? "<" : " ",
+                     GFX_VIDEO_IS_VGA(s_opt_video) ? "[VGA/SoG]" : "[Comp/HDMI]",
+                     gfx_video_mode_name(s_opt_video),
+                     is_sel ? ">" : " ");
             break;
         case 2:
-            snprintf(val_buf, sizeof(val_buf), "%s  %s  %s", is_sel ? "<" : " ", s_mc_names[s_opt_mc], is_sel ? ">" : " ");
+            snprintf(val_buf, sizeof(val_buf), "%s %s %s", is_sel ? "<" : " ", s_mc_names[s_opt_mc], is_sel ? ">" : " ");
             break;
         case 3:
-            snprintf(val_buf, sizeof(val_buf), "%s  %s  %s", is_sel ? "<" : " ", s_fmcb_names[s_opt_fmcb], is_sel ? ">" : " ");
+            snprintf(val_buf, sizeof(val_buf), "%s %s %s", is_sel ? "<" : " ", s_fmcb_names[s_opt_fmcb], is_sel ? ">" : " ");
             break;
         case 4:
-            snprintf(val_buf, sizeof(val_buf), "[ X ]  SALVAR E INICIAR O PS2 HUB");
+            snprintf(val_buf, sizeof(val_buf), "[X] SALVAR E INICIAR");
             break;
         }
 
-        if (i == 4) {
-            /* Botão de conclusão alinhado dinamicamente à direita */
+        int pad_r = compact ? 16 : 28;
+        if (compact) {
+            /* valor na segunda linha, recortado na largura do card */
+            int vx = card_x + 40, vy = ry + 22;
+            gfx_scissor(card_x + 12, ry, card_x + card_w - 14, ry + row_h - 7);
+            if (i == 4)
+                gfx_text(&gfx_font_ui, vx, vy, val_buf, is_sel ? ACID : TEXT);
+            else
+                gfx_text(&gfx_font_mono, vx, vy, val_buf, is_sel ? ACID : LABEL);
+            gfx_scissor(0, 0, gw - 1, gh - 1);
+        } else if (i == 4) {
             int vw = gfx_text_width(&gfx_font_ui, val_buf);
-            gfx_text(&gfx_font_ui, card_x + card_w - 28 - vw, ry + 16, val_buf, is_sel ? ACID : TEXT);
+            gfx_text(&gfx_font_ui, card_x + card_w - pad_r - vw, ty, val_buf, is_sel ? ACID : TEXT);
         } else {
             int vw = gfx_text_width(&gfx_font_mono, val_buf);
-            gfx_text(&gfx_font_mono, card_x + card_w - 28 - vw, ry + 18, val_buf, is_sel ? ACID : LABEL);
+            gfx_text(&gfx_font_mono, card_x + card_w - pad_r - vw, ry + (compact ? 12 : 18), val_buf, is_sel ? ACID : LABEL);
         }
     }
 
     /* Card de Dicas / Informação da Opção Selecionada */
-    int info_y = 548;
-    int info_h = 88;
-    if (theme_is_curved()) {
-        gfx_rrect(card_x, info_y, card_w, info_h, 10, EDGE, EDGE);
-        gfx_rrect(card_x + 1, info_y + 1, card_w - 2, info_h - 2, 9, PANEL, PANEL);
-    } else {
-        gfx_rect(card_x, info_y, card_w, info_h, PANEL);
-        gfx_rect(card_x, info_y, card_w, 1, EDGE);
-        gfx_rect(card_x, info_y + info_h - 1, card_w, 1, EDGE);
-        gfx_rect(card_x, info_y, 1, info_h, EDGE);
-        gfx_rect(card_x + card_w - 1, info_y, 1, info_h, EDGE);
+    int info_y = card_y + card_h + (compact ? 10 : 18);
+    int info_h = compact ? (gh - info_y - 36) : 88;
+    if (info_h > 48) {
+        if (theme_is_curved()) {
+            gfx_rrect(card_x, info_y, card_w, info_h, 10, EDGE, EDGE);
+            gfx_rrect(card_x + 1, info_y + 1, card_w - 2, info_h - 2, 9, PANEL, PANEL);
+        } else {
+            gfx_rect(card_x, info_y, card_w, info_h, PANEL);
+            gfx_rect(card_x, info_y, card_w, 1, EDGE);
+            gfx_rect(card_x, info_y + info_h - 1, card_w, 1, EDGE);
+            gfx_rect(card_x, info_y, 1, info_h, EDGE);
+            gfx_rect(card_x + card_w - 1, info_y, 1, info_h, EDGE);
+        }
+
+        if (!compact) {
+            gfx_text(&gfx_font_mono, card_x + 24, info_y + 14, "DETALHES DA CONFIGURACAO:", ACID);
+            gfx_text(&gfx_font_ui, card_x + 24, info_y + 36, s_row_descs[s_sel_row], TEXT);
+        } else {
+            gfx_scissor(card_x + 12, info_y + 6, card_x + card_w - 12, info_y + info_h - 6);
+            gfx_text(&gfx_font_mono, card_x + 14, info_y + 12, s_row_descs[s_sel_row], TEXT);
+            gfx_scissor(0, 0, gw - 1, gh - 1);
+        }
     }
 
-    gfx_text(&gfx_font_mono, card_x + 24, info_y + 14, "DETALHES DA CONFIGURACAO:", ACID);
-    gfx_text(&gfx_font_ui, card_x + 24, info_y + 36, s_row_descs[s_sel_row], TEXT);
-
-    if (s_sel_row == 2 || s_sel_row == 4) {
-        gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
-                 "[IGR Padrao]: Segure L1+L2+R1+R2+START+SELECT nos jogos para retornar instantaneamente!",
-                 LABEL);
-    } else {
-        gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
-                 "Utilize as setas Direita / Esquerda para alternar as opcoes.",
-                 LABEL);
+    if (!compact && info_h > 70) {
+        if (s_sel_row == 2 || s_sel_row == 4) {
+            gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
+                     "[IGR Padrao]: Segure L1+L2+R1+R2+START+SELECT nos jogos para retornar instantaneamente!",
+                     LABEL);
+        } else {
+            gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
+                     "Utilize as setas Direita / Esquerda para alternar as opcoes.",
+                     LABEL);
+        }
     }
 
     /* Mensagem de Status se estiver finalizando */
@@ -328,10 +404,18 @@ void wizard_draw(void)
     }
 
     /* Rodapé com atalhos de controle */
-    gfx_rect(0, 672, GFX_W, 48, PANEL);
-    gfx_line(0, 672, GFX_W, 672, EDGE, 0x80, 0x80);
+    int foot_h = compact ? 30 : 48;
+    int foot_y = gh - foot_h;
+    gfx_rect(0, foot_y, gw, foot_h, PANEL);
+    gfx_line(0, foot_y, gw, foot_y, EDGE, 0x80, 0x80);
 
-    gfx_text(&gfx_font_mono, 48, 688,
-             "[D-Pad] Navegar e Alterar    [X / START] Confirmar    [Triangulo] Pular Assistente",
-             LABEL);
+    int hy = foot_y + (compact ? 3 : 12);
+    int hx = mx;
+    hx = wiz_hint(hx, hy, -1, "D-Pad", "Alterar");
+    hx = wiz_hint(hx, hy, UI_CROSS_14, NULL, "Salvar");
+    if (compact)
+        hx = wiz_hint(hx, hy, -1, "SELECT", "480i");
+    else
+        hx = wiz_hint(hx, hy, UI_TRIANGLE_14, NULL, "Pular Assistente");
+    (void)hx;
 }
