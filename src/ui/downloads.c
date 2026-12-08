@@ -284,7 +284,8 @@ static void frame1(int x, int y, int w, int h, unsigned rgb)
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    const int y = 652;
+    int gh = gfx_h();
+    const int y = (gh < 600) ? (gh - 34) : 652;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -358,27 +359,36 @@ void downloads_update(float dt)
 
 void downloads_draw(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int header_h = compact ? 84 : 124;
+    int footer_y = compact ? (gh - 48) : 638;
+
     /* 1. Fundo NULD: Limpeza completa do framebuffer com OLED profundo */
     gfx_alpha(0x80);
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_scissor(0, 0, gw - 1, gh - 1);
+    gfx_rect(0, 0, gw, gh, BG);
     splash_floor(s_frame / 120.0f, TEXT, 0x12);
-    splash_mark(92.0f, 73.0f, 24.0f);
+    splash_mark(compact ? (float)(margin + 16) : 92.0f,
+                compact ? 42.0f : 73.0f,
+                compact ? 16.0f : 24.0f);
 
     /* 2. Header */
-    gfx_text(&gfx_font_title, 140, 34, "Meus Downloads", TEXT);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, "Meus Downloads", TEXT);
 
     char header_info[96];
     snprintf(header_info, sizeof(header_info), "Fila: %d item(ns)  |  Interface eth0", s_queue_count);
-    gfx_text(&gfx_font_mono, 140, 86, header_info, LABEL);
+    gfx_text(&gfx_font_mono, compact ? (margin + 42) : 140, compact ? 48 : 86, header_info, LABEL);
 
-    gfx_rect(64, 124, GFX_W - 128, 1, EDGE);
+    gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
     /* 3. Lista de Downloads ou Mensagem de Vazio */
-    int list_x = 64;
-    int list_y = 150;
-    int list_w = GFX_W - 128;
-    int item_h = 96;
+    int list_x = margin;
+    int list_y = header_h + (compact ? 12 : 26);
+    int list_w = gw - margin * 2;
+    int item_h = compact ? 80 : 96;
 
     if (s_queue_count == 0) {
         int empty_box_h = 240;
@@ -463,17 +473,20 @@ void downloads_draw(void)
 
     /* 4. Rodapé */
     gfx_alpha(0x80);
-    gfx_rect(64, 638, 1152, 1, EDGE);
-    int rx = GFX_W - 64;
+    gfx_rect(margin, footer_y, gw - margin * 2, 1, EDGE);
+    int rx = gw - margin;
     int is_cur_downloading = (s_queue_count > 0 && s_queue[s_sel].state == DL_DOWNLOADING);
     rx = hint(rx, UI_CIRCLE_14, NULL, is_cur_downloading ? "Cancelar Download" : (s_from_store ? "Voltar a Loja" : "Voltar ao Hub"));
     if (s_queue_count > 0) {
         rx = hint(rx, UI_CROSS_14, NULL, "Pausar / Retomar");
         (void)rx;
 
-        int dpad_kw = gfx_text_width(&gfx_font_mono, "D-Pad") + 16;
-        frame1(64, 653, dpad_kw, 24, LABEL);
-        gfx_text(&gfx_font_mono, 72, 657, "D-Pad", ACID);
-        gfx_text(&gfx_font_ui, 64 + dpad_kw + 10, 655, "Navegar", TEXT2);
+        if (gw >= 720) {
+            int dpad_kw = gfx_text_width(&gfx_font_mono, "D-Pad") + 16;
+            int dy = footer_y + 15;
+            frame1(margin, dy, dpad_kw, 24, LABEL);
+            gfx_text(&gfx_font_mono, margin + 8, dy + 4, "D-Pad", ACID);
+            gfx_text(&gfx_font_ui, margin + dpad_kw + 10, dy + 2, "Navegar", TEXT2);
+        }
     }
 }

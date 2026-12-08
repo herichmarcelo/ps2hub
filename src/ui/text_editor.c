@@ -803,7 +803,9 @@ static void draw_header(void)
     gfx_text(&gfx_font_ui, badge_x + badge_w + 14, 24, disp_trunc, TEXT);
 
     /* Indicador de Status (SALVO / MODIFICADO) centralizado na caixa */
-    int st_x = GFX_W - 200;
+    int gw = gfx_w();
+    int margin = (gw < 1000) ? 20 : 64;
+    int st_x = gw - margin - 136;
     int st_w = 136;
     if (s_modified) {
         const char *st_lbl = "* MODIFICADO";
@@ -820,15 +822,21 @@ static void draw_header(void)
     }
 
     /* Linha Divisora Horizontal Padrão NULD (y = 56) */
-    gfx_rect(64, 56, GFX_W - 128, 1, EDGE);
+    gfx_rect(margin, 56, gw - margin * 2, 1, EDGE);
 }
 
 static void draw_text_area(void)
 {
-    const int box_x = 64;
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? 20 : 64;
+    int kb_h = compact ? 156 : 216;
+    int footer_y = compact ? (gh - 48) : 642;
+    const int box_x = margin;
     const int box_y = 64;
-    const int box_w = GFX_W - 128; // 1152
-    const int box_h = 328;
+    const int box_w = gw - margin * 2;
+    const int box_h = compact ? (footer_y - kb_h - 14 - box_y) : 328;
     const int gutter_w = 56;
 
     /* Painel Elevado de Fundo */
@@ -912,7 +920,7 @@ static void draw_text_area(void)
     }
 
     /* Restaura o Scissor Completo */
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    gfx_scissor(0, 0, gw - 1, gh - 1);
 
     /* Barra de Scroll Lateral */
     if (s_line_count > VISIBLE_ROWS) {
@@ -930,10 +938,15 @@ static void draw_text_area(void)
 
 static void draw_keyboard_panel(void)
 {
-    const int kb_x = 64;
-    const int kb_y = 404;
-    const int kb_w = GFX_W - 128; // 1152
-    const int kb_h = 216;
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? 20 : 64;
+    int footer_y = compact ? (gh - 48) : 642;
+    const int kb_h = compact ? 156 : 216;
+    const int kb_x = margin;
+    const int kb_y = compact ? (footer_y - kb_h - 6) : 404;
+    const int kb_w = gw - margin * 2;
 
     /* Painel do Teclado Virtual NULD */
     gfx_rect(kb_x, kb_y, kb_w, kb_h, PANEL);
@@ -969,12 +982,12 @@ static void draw_keyboard_panel(void)
         int cur_x = in_x + tag_w + gfx_text_width(&gfx_font_mono, prefix);
         gfx_rect(cur_x, in_y + 4, 2, 20, ACID);
     }
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    gfx_scissor(0, 0, gw - 1, gh - 1);
 
     /* ─── 2. Matriz QWERTY de Caracteres ─── */
-    const int key_w = 44;
-    const int key_h = 34;
-    const int key_gap = 5;
+    const int key_gap = (kb_w < 700) ? 3 : 5;
+    const int key_w = (kb_w < 700) ? ((kb_w - 32 - 13 * key_gap) / 14) : 44;
+    const int key_h = compact ? 22 : 34;
     const int kx_start = kb_x + 16;
     const int ky_start = in_y + in_h + 8;
 
@@ -1035,7 +1048,8 @@ static void draw_keyboard_panel(void)
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    const int y = 654;
+    int gh = gfx_h();
+    const int y = (gh < 600) ? (gh - 34) : 654;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -1055,28 +1069,39 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
 
 static void draw_footer(void)
 {
-    /* Linha divisora superior do rodapé (y = 642) */
-    gfx_rect(64, 642, GFX_W - 128, 1, EDGE);
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? 20 : 64;
+    int footer_y = compact ? (gh - 48) : 642;
 
-    int rx = GFX_W - 64;
+    /* Linha divisora superior do rodapé */
+    gfx_rect(margin, footer_y, gw - margin * 2, 1, EDGE);
+
+    int rx = gw - margin;
     rx = hint(rx, UI_CIRCLE_14, NULL, "Sair");
-    rx = hint(rx, -1, "L1/R1", "Linha");
-    rx = hint(rx, UI_TRIANGLE_14, NULL, "Apagar");
+    if (gw >= 800) {
+        rx = hint(rx, -1, "L1/R1", "Linha");
+        rx = hint(rx, UI_TRIANGLE_14, NULL, "Apagar");
+    }
     rx = hint(rx, UI_SQUARE_14, NULL, "Espaco");
-    rx = hint(rx, -1, "SELECT", "Modo");
+    if (gw >= 720) {
+        rx = hint(rx, -1, "SELECT", "Modo");
+    }
     rx = hint(rx, -1, "START", "Salvar");
     hint(rx, UI_CROSS_14, NULL, "Digitar");
 }
 
 static void draw_exit_confirm_modal(void)
 {
-    int dw = 580;
+    int gw = gfx_w(), gh = gfx_h();
+    int dw = (gw < 604) ? (gw - 24) : 580;
     int dh = 240;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    int dx = (gw - dw) / 2;
+    int dy = (gh - dh) / 2;
 
     gfx_alpha(0x70);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
     gfx_alpha(0x80);
 
     gfx_rect(dx, dy, dw, dh, PANEL);
@@ -1134,9 +1159,13 @@ static void draw_exit_confirm_modal(void)
 
 void text_editor_draw(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int footer_y = (gh < 600) ? (gh - 48) : 642;
+
     /* Garante Alpha e Scissor corretos desde o início do frame */
     gfx_alpha(0x80);
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    gfx_scissor(0, 0, gw - 1, gh - 1);
 
     /* Fundo OLED NULD Profundo com Perspectiva 3D */
     splash_floor(s_anim_time / 4.0f, TEXT, 0x10);
@@ -1154,8 +1183,8 @@ void text_editor_draw(void)
     /* Toast de Notificação */
     if (s_toast_timer > 0 && s_toast[0]) {
         int tw = gfx_text_width(&gfx_font_ui, s_toast) + 40;
-        int tx = (GFX_W - tw) / 2;
-        int ty = 580;
+        int tx = (gw - tw) / 2;
+        int ty = footer_y - 48;
         gfx_alpha(0x95);
         gfx_rect(tx, ty, tw, 36, BG);
         frame2(tx, ty, tw, 36, ACID);

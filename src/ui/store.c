@@ -207,7 +207,8 @@ static void frame2(int x, int y, int w, int h, unsigned rgb)
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    const int y = 652;
+    int gh = gfx_h();
+    const int y = (gh < 600) ? (gh - 34) : 652;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -1477,13 +1478,20 @@ void store_draw(void)
     }
     splash_mark(92.0f, 73.0f, 24.0f);
 
-    gfx_text(&gfx_font_title, 140, 34, "Loja PS2 HUB", TEXT);
-    gfx_text(&gfx_font_ui, 140, 78, "Homebrews, Jogos e Utilitarios para PlayStation 2", TEXT2);
-    gfx_rect(64, 124, GFX_W - 128, 1, EDGE);
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? 20 : 64;
+    int header_h = compact ? 84 : 124;
+    int footer_y = compact ? (gh - 48) : 640;
 
-    int cw = 680, ch = 220;
-    int cx = (GFX_W - cw) / 2;
-    int cy = 240;
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, "Loja PS2 HUB", TEXT);
+    gfx_text(&gfx_font_ui, compact ? (margin + 42) : 140, compact ? 48 : 78, "Homebrews, Jogos e Utilitarios para PlayStation 2", TEXT2);
+    gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
+
+    int cw = (gw < 720) ? (gw - 40) : 680, ch = compact ? 180 : 220;
+    int cx = (gw - cw) / 2;
+    int cy = header_h + (footer_y - header_h - ch) / 2;
     gfx_alpha(0x76);
     gfx_rect(cx, cy, cw, ch, PANEL);
     gfx_alpha(0x80);
@@ -1494,22 +1502,23 @@ void store_draw(void)
     const char *t2 = "A Loja PS2 HUB estara disponivel em uma proxima atualizacao.";
     int w1 = gfx_text_width(&gfx_font_title, t1);
     int w2 = gfx_text_width(&gfx_font_ui, t2);
-    gfx_text(&gfx_font_title, cx + (cw - w1) / 2, cy + 44, t1, ACID);
-    gfx_text(&gfx_font_ui,    cx + (cw - w2) / 2, cy + 104, t2, TEXT);
+    gfx_text(&gfx_font_title, cx + (cw - w1) / 2, cy + (compact ? 26 : 44), t1, ACID);
+    gfx_text(&gfx_font_ui,    cx + (cw - w2) / 2, cy + (compact ? 78 : 104), t2, TEXT);
 
     const char *btn_lbl = "Pressione X para retornar ao menu";
     int bw = gfx_text_width(&gfx_font_mono, btn_lbl);
     int bx = cx + (cw - (bw + 34)) / 2;
-    theme_draw_ps_hint_icon(UI_CROSS_14, (float)(bx + 13), (float)(cy + 162), LABEL, ACID);
-    gfx_text(&gfx_font_mono, bx + 34, cy + 155, btn_lbl, TEXT2);
+    int by_btn = cy + (compact ? 128 : 155);
+    theme_draw_ps_hint_icon(UI_CROSS_14, (float)(bx + 13), (float)(by_btn + 7), LABEL, ACID);
+    gfx_text(&gfx_font_mono, bx + 34, by_btn, btn_lbl, TEXT2);
 
     if (theme_has_footer_bar()) {
         gfx_alpha(0x70);
-        gfx_rect(0, 640, GFX_W, 80, BG);
+        gfx_rect(0, footer_y, gw, gh - footer_y, BG);
         gfx_alpha(0x80);
-        gfx_rect(0, 640, GFX_W, 1, EDGE);
+        gfx_rect(0, footer_y, gw, 1, EDGE);
     }
-    hint(1216, UI_CROSS_14, NULL, "Voltar");
+    hint(gw - margin, UI_CROSS_14, NULL, "Voltar");
 }
 
 static void store_draw_legacy(void)
@@ -1532,8 +1541,10 @@ static void store_draw_legacy(void)
     } else {
         snprintf(items_status_buf, sizeof(items_status_buf), "%d itens", s_items_count);
     }
+    int gw = gfx_w();
+    int gh = gfx_h();
     int isw = gfx_text_width(&gfx_font_mono, items_status_buf);
-    gfx_text(&gfx_font_mono, GFX_W - 64 - isw, 42, items_status_buf, ACID);
+    gfx_text(&gfx_font_mono, gw - 64 - isw, 42, items_status_buf, ACID);
 
     /* Subtítulo ou status de carregamento discreto */
     if (s_cmd_busy && s_pending_cmd == CMD_STORE_FETCH_PAGE) {
@@ -1545,7 +1556,7 @@ static void store_draw_legacy(void)
     }
 
     /* Linha divisória horizontal superior */
-    gfx_rect(64, 124, GFX_W - 128, 1, EDGE);
+    gfx_rect(64, 124, gw - 128, 1, EDGE);
 
     /* 3. PAINEL ESQUERDO: BARRA LATERAL DE CATEGORIAS (240px de largura) */
     int side_x = 64;
@@ -1582,7 +1593,7 @@ static void store_draw_legacy(void)
     /* 4. PAINEL DIREITO: GRADE DE ITENS (GRID VIEW) */
     int grid_area_x = GRID_X0;
     int grid_area_y = GRID_Y0;
-    int grid_area_w = GFX_W - 64 - GRID_X0;
+    int grid_area_w = gw - 64 - GRID_X0;
     int grid_area_h = 460;
 
     /* A) SE FOR A CATEGORIA DOWNLOADS */
@@ -1694,7 +1705,7 @@ static void store_draw_legacy(void)
                     for (int d = -thumb_h; d < thumb_w; d += 12) {
                         gfx_line((float)(thumb_x + d), (float)(thumb_y + thumb_h), (float)(thumb_x + d + thumb_h), (float)thumb_y, TEXT, 0x06, 0x06);
                     }
-                    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+                    gfx_scissor(0, 0, gw - 1, gh - 1);
                     gfx_alpha(0x80);
 
                     gfx_icon_scaled(s_categories[s_cat_idx].icon_id, thumb_x + (thumb_w - 32) / 2, thumb_y + (thumb_h - 32) / 2, 32, 32, is_tile_sel ? ACID : LABEL, is_tile_sel ? ACID : LABEL);
@@ -1761,12 +1772,12 @@ static void store_draw_legacy(void)
     /* 5. MODAL DE DETALHES */
     if (s_detail_open && s_detail_item) {
         gfx_alpha(0xA8);
-        gfx_rect(0, 0, GFX_W, GFX_H, 0x020306);
+        gfx_rect(0, 0, gw, gh, 0x020306);
 
-        int mod_w = 840;
-        int mod_h = 472;
-        int mod_x = (GFX_W - mod_w) / 2;
-        int mod_y = (GFX_H - mod_h) / 2;
+        int mod_w = (gw < 880) ? (gw - 32) : 840;
+        int mod_h = (gh < 520) ? (gh - 48) : 472;
+        int mod_x = (gw - mod_w) / 2;
+        int mod_y = (gh - mod_h) / 2;
 
         gfx_alpha(0x95);
         gfx_rect(mod_x, mod_y, mod_w, mod_h, 0x0A0D14);
@@ -1846,7 +1857,7 @@ static void store_draw_legacy(void)
     /* 6. NOTIFICAÇÃO TOAST */
     if (s_toast_cnt > 0) {
         int tw_box = gfx_text_width(&gfx_font_ui, s_toast) + 48;
-        int tx_pos = (GFX_W - tw_box) / 2;
+        int tx_pos = (gw - tw_box) / 2;
         gfx_alpha(0x90);
         gfx_rect(tx_pos, 592, tw_box, 36, 0x141822);
         frame2(tx_pos, 592, tw_box, 36, ACID);
@@ -1888,7 +1899,7 @@ static void store_draw_legacy(void)
 
     /* 8. RODAPÉ DE NAVEGAÇÃO */
     gfx_alpha(0x80);
-    int rx = GFX_W - 64;
+    int rx = gw - 64;
     if (s_detail_open) {
         rx = hint(rx, UI_CROSS_14, NULL, "Baixar Pacote");
         rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");

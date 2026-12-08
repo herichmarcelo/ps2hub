@@ -496,7 +496,8 @@ static void frame2(int x, int y, int w, int h, unsigned rgb)
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    const int y = 652;
+    int gh = gfx_h();
+    const int y = (gh < 600) ? (gh - 34) : 652;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -983,11 +984,13 @@ static void draw_hdd_osk(void)
 {
     int dw = 780;
     int dh = 400;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    if (dw > gfx_w() - 24) dw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int dx = (gfx_w() - dw) / 2;
+    if (dh > gfx_h() - 24) dh = gfx_h() - 24;
+    const int dy = (gfx_h() - dh) / 2;
 
     gfx_alpha(0x60);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
     gfx_alpha(0x80);
 
     gfx_rect(dx, dy, dw, dh, PANEL);
@@ -1076,11 +1079,13 @@ static void draw_hdd_size_selector(void)
 {
     int sw = 640;
     int sh = 280;
-    int sx = (GFX_W - sw) / 2;
-    int sy = (GFX_H - sh) / 2;
+    if (sw > gfx_w() - 24) sw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int sx = (gfx_w() - sw) / 2;
+    if (sh > gfx_h() - 24) sh = gfx_h() - 24;
+    const int sy = (gfx_h() - sh) / 2;
 
     gfx_alpha(0x60);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
     gfx_alpha(0x80);
 
     gfx_rect(sx, sy, sw, sh, PANEL);
@@ -1130,11 +1135,13 @@ static void draw_hdd_confirm(void)
 {
     int mw = 680;
     int mh = 220;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     unsigned border_col = (s_hdd_flow == HDD_FLOW_REMOVE || s_hdd_flow == HDD_FLOW_FORMAT) ? 0xFF5252 : ACID;
@@ -1167,8 +1174,10 @@ static void draw_hdd_view(void)
     if (st == HDD_STATE_LOADING) {
         int cw = 580;
         int ch = 180;
-        int cx = (GFX_W - cw) / 2;
-        int cy = (GFX_H - ch) / 2;
+        if (cw > gfx_w() - 24) cw = gfx_w() - 24; /* cabe em 480i/576i */
+        const int cx = (gfx_w() - cw) / 2;
+        if (ch > gfx_h() - 24) ch = gfx_h() - 24;
+        const int cy = (gfx_h() - ch) / 2;
 
         gfx_rect(cx, cy, cw, ch, PANEL);
         frame2(cx, cy, cw, ch, ACID);
@@ -1184,8 +1193,10 @@ static void draw_hdd_view(void)
     if (st == HDD_STATE_NO_DISK || st == HDD_STATE_ERROR) {
         int cw = 640;
         int ch = 220;
-        int cx = (GFX_W - cw) / 2;
-        int cy = (GFX_H - ch) / 2;
+        if (cw > gfx_w() - 24) cw = gfx_w() - 24; /* cabe em 480i/576i */
+        const int cx = (gfx_w() - cw) / 2;
+        if (ch > gfx_h() - 24) ch = gfx_h() - 24;
+        const int cy = (gfx_h() - ch) / 2;
 
         gfx_rect(cx, cy, cw, ch, PANEL);
         frame2(cx, cy, cw, ch, 0xFF5252);
@@ -1208,8 +1219,10 @@ static void draw_hdd_view(void)
     if (st == HDD_STATE_UNFORMATTED) {
         int cw = 660;
         int ch = 240;
-        int cx = (GFX_W - cw) / 2;
-        int cy = (GFX_H - ch) / 2;
+        if (cw > gfx_w() - 24) cw = gfx_w() - 24; /* cabe em 480i/576i */
+        const int cx = (gfx_w() - cw) / 2;
+        if (ch > gfx_h() - 24) ch = gfx_h() - 24;
+        const int cy = (gfx_h() - ch) / 2;
 
         gfx_rect(cx, cy, cw, ch, PANEL);
         frame2(cx, cy, cw, ch, 0xF59E0B);
@@ -1485,11 +1498,17 @@ static void draw_hdd_view(void)
 
 static void draw_toasts_and_footer_hdd(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int footer_y = compact ? (gh - 48) : 636;
+
     /* Toast de Notificacao */
     if (s_toast_timer > 0 && s_toast[0]) {
         int tw2 = gfx_text_width(&gfx_font_ui, s_toast) + 40;
-        int tx2 = (GFX_W - tw2) / 2;
-        int ty2 = 630;
+        int tx2 = (gw - tw2) / 2;
+        int ty2 = footer_y - 42;
         gfx_alpha(0x95);
         gfx_rect(tx2, ty2, tw2, 34, BG);
         frame2(tx2, ty2, tw2, 34, ACID);
@@ -1499,14 +1518,14 @@ static void draw_toasts_and_footer_hdd(void)
     /* Barra Dock Inferior Aurora */
     if (theme_has_footer_bar()) {
         gfx_alpha(0x70);
-        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
         gfx_alpha(0x80);
-        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+        gfx_line(0, footer_y, gw, footer_y, EDGE, 0.4f, 0.4f);
     }
 
     /* Rodape de Dicas */
     if (s_hdd_modal == HDD_MODAL_OSK) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Cancelar");
         rx = hint(rx, -1, "L2/R2", "Caps");
         rx = hint(rx, UI_TRIANGLE_14, NULL, "Apagar");
@@ -1514,24 +1533,24 @@ static void draw_toasts_and_footer_hdd(void)
         rx = hint(rx, -1, "START", "OK");
         hint(rx, UI_CROSS_14, NULL, "Digitar");
     } else if (s_hdd_modal == HDD_MODAL_SIZE) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Cancelar");
         rx = hint(rx, UI_CROSS_14, NULL, "Confirmar");
         rx = hint(rx, -1, "L2/R2", "+/-10GB");
         rx = hint(rx, -1, "L1/R1", "+/-1GB");
         hint(rx, -1, "<-/->", "+/-128MB");
     } else if (s_hdd_modal == HDD_MODAL_CONFIRM) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Cancelar");
         hint(rx, UI_CROSS_14, NULL, "Confirmar");
     } else {
         if (s_hdd_panel == 0) {
-            int rx = GFX_W - 64;
+            int rx = gw - margin;
             rx = hint(rx, -1, "L1/R1", "Abas");
             rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");
             hint(rx, UI_CROSS_14, NULL, "Acoes");
         } else {
-            int rx = GFX_W - 64;
+            int rx = gw - margin;
             rx = hint(rx, -1, "L1/R1", "Abas");
             rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");
             hint(rx, UI_CROSS_14, NULL, "Executar");
@@ -2694,11 +2713,13 @@ static void draw_vmc_actions_modal(void)
 {
     int mw = 680;
     int mh = 470;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     frame2(mx, my, mw, mh, ACID);
@@ -2762,11 +2783,13 @@ static void draw_vmc_transfer_save_modal(void)
 {
     int mw = 680;
     int mh = 360;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     frame2(mx, my, mw, mh, ACID);
@@ -2835,11 +2858,13 @@ static void draw_vmc_full_ops_modal(void)
 {
     int mw = 740;
     int mh = 540;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     frame2(mx, my, mw, mh, ACID);
@@ -2918,11 +2943,13 @@ static void draw_vmc_confirm_format_modal(void)
 {
     int mw = 680;
     int mh = 230;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     unsigned border_col = 0xFF5252;
@@ -2955,11 +2982,13 @@ static void draw_vmc_confirm_delete_modal(void)
 {
     int mw = 680;
     int mh = 230;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     unsigned border_col = 0xFF5252;
@@ -2992,11 +3021,13 @@ static void draw_vmc_import_modal(void)
 {
     int mw = 680;
     int mh = 330;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     frame2(mx, my, mw, mh, ACID);
@@ -3050,11 +3081,13 @@ static void draw_vmc_diagnostic_modal(void)
 {
     int mw = 720;
     int mh = 430;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x95);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     unsigned border_col = (s_diagnostic_report.health_percent >= 90) ? ACID :
@@ -3156,11 +3189,13 @@ static void draw_vmc_rename_modal(void)
 {
     int dw = 740;
     int dh = 340;
-    int dx = (GFX_W - dw) / 2;
-    int dy = (GFX_H - dh) / 2;
+    if (dw > gfx_w() - 24) dw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int dx = (gfx_w() - dw) / 2;
+    if (dh > gfx_h() - 24) dh = gfx_h() - 24;
+    const int dy = (gfx_h() - dh) / 2;
 
     gfx_alpha(0x95);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(dx, dy, dw, dh, PANEL);
     frame2(dx, dy, dw, dh, ACID);
@@ -3255,11 +3290,13 @@ static void draw_vmc_transfer_all_modal(void)
 {
     int mw = 680;
     int mh = 360;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x90);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     frame2(mx, my, mw, mh, 0xA78BFA);
@@ -3328,11 +3365,13 @@ static void draw_vmc_verify_backup_modal(void)
 {
     int mw = 740;
     int mh = 440;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
+    const int mx = (gfx_w() - mw) / 2;
+    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
+    const int my = (gfx_h() - mh) / 2;
 
     gfx_alpha(0x95);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
 
     gfx_rect(mx, my, mw, mh, PANEL);
     unsigned border_col = s_verify_report.is_identical ? 0x4ADE80 : 0xF87171;
@@ -3467,11 +3506,17 @@ static void draw_vmc_view(void)
 
 static void draw_toasts_and_footer_vmc(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int footer_y = compact ? (gh - 48) : 636;
+
     /* Toast de Notificacao */
     if (s_toast_timer > 0 && s_toast[0]) {
         int tw2 = gfx_text_width(&gfx_font_ui, s_toast) + 40;
-        int tx2 = (GFX_W - tw2) / 2;
-        int ty2 = 630;
+        int tx2 = (gw - tw2) / 2;
+        int ty2 = footer_y - 42;
         gfx_alpha(0x95);
         gfx_rect(tx2, ty2, tw2, 34, BG);
         frame2(tx2, ty2, tw2, 34, ACID);
@@ -3481,35 +3526,35 @@ static void draw_toasts_and_footer_vmc(void)
     /* Barra Dock Inferior Aurora */
     if (theme_has_footer_bar()) {
         gfx_alpha(0x70);
-        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
         gfx_alpha(0x80);
-        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+        gfx_line(0, footer_y, gw, footer_y, EDGE, 0.4f, 0.4f);
     }
 
     /* Rodape com dicas de comandos e icones oficiais do sistema */
     if (s_vmc_modal == VMC_MODAL_ACTIONS || s_vmc_modal == VMC_MODAL_IMPORT || s_vmc_modal == VMC_MODAL_TRANSFER_SAVE || s_vmc_modal == VMC_MODAL_TRANSFER_ALL) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");
         hint(rx, UI_CROSS_14, NULL, "Confirmar");
     } else if (s_vmc_modal == VMC_MODAL_VERIFY_BACKUP) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");
         hint(rx, -1, "<-/->", "Alternar Slot");
     } else if (s_vmc_modal == VMC_MODAL_FULL_OPS) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Cancelar");
         rx = hint(rx, UI_CROSS_14, NULL, "Executar");
         hint(rx, -1, "<-/->", "Capacidade");
     } else if (s_vmc_modal == VMC_MODAL_CONFIRM_DELETE || s_vmc_modal == VMC_MODAL_CONFIRM_FORMAT) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Cancelar");
         hint(rx, UI_CROSS_14, NULL, "Confirmar");
     } else if (s_vmc_modal == VMC_MODAL_DIAGNOSTIC) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Fechar");
         hint(rx, UI_CROSS_14, NULL, "Fechar");
     } else if (s_vmc_modal == VMC_MODAL_RENAME) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, UI_CIRCLE_14, NULL, "Cancelar");
         rx = hint(rx, -1, "L2/R2", "Caps");
         rx = hint(rx, UI_TRIANGLE_14, NULL, "Apagar");
@@ -3517,13 +3562,13 @@ static void draw_toasts_and_footer_vmc(void)
         rx = hint(rx, -1, "START", "Salvar");
         hint(rx, UI_CROSS_14, NULL, "Digitar");
     } else if (s_vmc_subview == VMC_SUBVIEW_SAVES) {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, -1, "L1/R1", "Abas");
         rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");
         rx = hint(rx, UI_SQUARE_14, NULL, "Importar");
         hint(rx, UI_CROSS_14, NULL, "Acoes");
     } else {
-        int rx = GFX_W - 64;
+        int rx = gw - margin;
         rx = hint(rx, -1, "L1/R1", "Abas");
         rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");
         rx = hint(rx, UI_SQUARE_14, NULL, "Re-escanear");
@@ -3745,64 +3790,76 @@ void utilities_draw(void)
         return;
     }
 
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int header_h = compact ? 84 : 138;
+    int footer_y = compact ? (gh - 48) : 636;
+
     /* 1. FUNDO NULD: OLED profundo (BG) com perspective floor 3D animado */
     splash_floor(s_time_sec / 3.0f, TEXT, 0x12);
-    splash_mark(92.0f, 73.0f, 24.0f);
+    splash_mark(compact ? (float)(margin + 16) : 92.0f,
+                compact ? 42.0f : 73.0f,
+                compact ? 16.0f : 24.0f);
 
     /* 2. HEADER NULD */
     gfx_alpha(0x80);
-    gfx_text(&gfx_font_title, 140, 34, i18n("utils.title"), TEXT);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, i18n("utils.title"), TEXT);
 
     /* Abas de categorias navegáveis com L1 / R1 */
-    int tab_x = 140;
-    int l1_w = gfx_text_width(&gfx_font_mono, "L1") + 12;
+    int tab_x = compact ? (margin + 42) : 140;
+    int tab_y = compact ? 48 : 86;
+    int tab_gap = compact ? 4 : 8;
+    int tab_pad = compact ? 12 : 20;
+    int l1_w = gfx_text_width(&gfx_font_mono, "L1") + (compact ? 8 : 12);
     if (theme_is_curved()) {
-        gfx_rrect(tab_x, 86, l1_w, 26, 6, (s_active_tab > 0) ? LABEL : EDGE, (s_active_tab > 0) ? LABEL : EDGE);
-        gfx_rrect(tab_x + 1, 87, l1_w - 2, 24, 5, PANEL, PANEL);
+        gfx_rrect(tab_x, tab_y, l1_w, 26, 6, (s_active_tab > 0) ? LABEL : EDGE, (s_active_tab > 0) ? LABEL : EDGE);
+        gfx_rrect(tab_x + 1, tab_y + 1, l1_w - 2, 24, 5, PANEL, PANEL);
     } else {
-        frame1(tab_x, 86, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
+        frame1(tab_x, tab_y, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
     }
-    gfx_text(&gfx_font_mono, tab_x + 6, 91, "L1", (s_active_tab > 0) ? ACID : DIM);
-    tab_x += l1_w + 8;
+    gfx_text(&gfx_font_mono, tab_x + (compact ? 4 : 6), tab_y + 5, "L1", (s_active_tab > 0) ? ACID : DIM);
+    tab_x += l1_w + tab_gap;
 
     for (int t = 0; t < UTILS_TAB_COUNT; t++) {
         const char *tname = i18n(s_tab_keys[t]);
-        int tw = gfx_text_width(&gfx_font_ui, tname) + 20;
+        int tw = gfx_text_width(&gfx_font_ui, tname) + tab_pad;
         int is_act_tab = (t == s_active_tab);
 
         if (is_act_tab) {
             if (theme_is_curved()) {
-                gfx_rrect(tab_x, 86, tw, 26, 13, ACID, ACID);
+                gfx_rrect(tab_x, tab_y, tw, 26, 13, ACID, ACID);
             } else {
-                gfx_rect(tab_x, 86, tw, 26, ACID);
+                gfx_rect(tab_x, tab_y, tw, 26, ACID);
             }
-            gfx_text(&gfx_font_ui, tab_x + 10, 90, tname, theme_accent_contrast_text());
+            gfx_text(&gfx_font_ui, tab_x + tab_pad / 2, tab_y + 4, tname, theme_accent_contrast_text());
         } else {
             if (theme_is_curved()) {
-                gfx_rrect(tab_x, 86, tw, 26, 13, PANEL, PANEL);
+                gfx_rrect(tab_x, tab_y, tw, 26, 13, PANEL, PANEL);
                 gfx_alpha(0x80);
-                gfx_rrect(tab_x, 86, tw, 26, 13, EDGE, EDGE);
-                gfx_rrect(tab_x + 1, 87, tw - 2, 24, 12, PANEL, PANEL);
+                gfx_rrect(tab_x, tab_y, tw, 26, 13, EDGE, EDGE);
+                gfx_rrect(tab_x + 1, tab_y + 1, tw - 2, 24, 12, PANEL, PANEL);
             } else {
-                gfx_rect(tab_x, 86, tw, 26, PANEL);
-                frame1(tab_x, 86, tw, 26, EDGE);
+                gfx_rect(tab_x, tab_y, tw, 26, PANEL);
+                frame1(tab_x, tab_y, tw, 26, EDGE);
             }
-            gfx_text(&gfx_font_ui, tab_x + 10, 90, tname, TEXT2);
+            gfx_text(&gfx_font_ui, tab_x + tab_pad / 2, tab_y + 4, tname, TEXT2);
         }
-        tab_x += tw + 8;
+        tab_x += tw + tab_gap;
     }
 
-    int r1_w = gfx_text_width(&gfx_font_mono, "R1") + 12;
+    int r1_w = gfx_text_width(&gfx_font_mono, "R1") + (compact ? 8 : 12);
     if (theme_is_curved()) {
-        gfx_rrect(tab_x, 86, r1_w, 26, 6, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
-        gfx_rrect(tab_x + 1, 87, r1_w - 2, 24, 5, PANEL, PANEL);
+        gfx_rrect(tab_x, tab_y, r1_w, 26, 6, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
+        gfx_rrect(tab_x + 1, tab_y + 1, r1_w - 2, 24, 5, PANEL, PANEL);
     } else {
-        frame1(tab_x, 86, r1_w, 26, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
+        frame1(tab_x, tab_y, r1_w, 26, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
     }
-    gfx_text(&gfx_font_mono, tab_x + 6, 91, "R1", (s_active_tab < UTILS_TAB_COUNT - 1) ? ACID : DIM);
+    gfx_text(&gfx_font_mono, tab_x + (compact ? 4 : 6), tab_y + 5, "R1", (s_active_tab < UTILS_TAB_COUNT - 1) ? ACID : DIM);
 
-    /* Linha divisora horizontal padrão NULD (y = 138) */
-    gfx_rect(64, 138, GFX_W - 128, 1, EDGE);
+    /* Linha divisora horizontal padrão NULD */
+    gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
     if (s_active_tab == 2) {
         draw_hdd_view();
@@ -3816,13 +3873,16 @@ void utilities_draw(void)
     }
 
     /* 3. COLUNA ESQUERDA: LISTA DE FERRAMENTAS / OPERAÇÕES */
-    int list_x = 64;
-    int list_y = 154;
-    int list_w = 720;
-    int row_h  = 84;
+    int has_det = (gw >= 880);
+    int list_x = margin;
+    int list_y = header_h + (compact ? 10 : 16);
+    int list_w = has_det ? (compact ? 500 : 720) : (gw - margin * 2);
+    int row_h  = compact ? 62 : 84;
+    int row_gap = compact ? 6 : 10;
 
     int count = get_current_count();
-    int max_visible = 5;
+    int max_visible = compact ? ((footer_y - list_y - 4) / (row_h + row_gap)) : 5;
+    if (max_visible < 3) max_visible = 3;
     int top_row = 0;
     if (s_sel_row >= max_visible) {
         top_row = s_sel_row - max_visible + 1;
@@ -3833,7 +3893,7 @@ void utilities_draw(void)
         UtilItem *r = get_current_item(i);
         if (!r) continue;
 
-        int iy = list_y + v * (row_h + 10);
+        int iy = list_y + v * (row_h + row_gap);
         int is_sel = (i == s_sel_row);
 
         /* Fundo do card em painel NULD ou Estética Curva Aurora */
@@ -3861,7 +3921,7 @@ void utilities_draw(void)
             for (int d = -row_h; d < list_w; d += 16) {
                 gfx_line(list_x + d, iy + row_h, list_x + d + row_h, iy, stripe_col, stripe_a, stripe_a);
             }
-            gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+            gfx_scissor(0, 0, gw - 1, gh - 1);
 
             if (is_sel) {
                 frame2(list_x, iy, list_w, row_h, ACID);
@@ -3872,11 +3932,14 @@ void utilities_draw(void)
         }
 
         /* Rótulo e subrótulo */
-        gfx_text(&gfx_font_ui, list_x + 22, iy + 14, r->label, is_sel ? TEXT : TEXT2);
+        int lbl_y = compact ? (iy + 8) : (iy + 14);
+        int sub_y = compact ? (iy + 34) : (iy + 46);
+        int val_y = compact ? (iy + 21) : (iy + 28);
+        gfx_text(&gfx_font_ui, list_x + 22, lbl_y, r->label, is_sel ? TEXT : TEXT2);
 
         char sub_short[64];
         snprintf(sub_short, sizeof(sub_short), "%.56s", r->sublabel);
-        gfx_text(&gfx_font_mono, list_x + 22, iy + 46, sub_short, LABEL);
+        gfx_text(&gfx_font_mono, list_x + 22, sub_y, sub_short, LABEL);
 
         /* Valor / Opção ou Tag de Ação */
         const char *val_str = r->options[r->val_idx];
@@ -3885,22 +3948,23 @@ void utilities_draw(void)
 
         if (is_sel) {
             if (r->val_count > 1) {
-                gfx_text(&gfx_font_mono, val_x - 18, iy + 28, "<", ACID);
-                gfx_text(&gfx_font_mono, val_x,      iy + 28, val_str, ACID);
-                gfx_text(&gfx_font_mono, val_x + val_w + 8, iy + 28, ">", ACID);
+                gfx_text(&gfx_font_mono, val_x - 18, val_y, "<", ACID);
+                gfx_text(&gfx_font_mono, val_x,      val_y, val_str, ACID);
+                gfx_text(&gfx_font_mono, val_x + val_w + 8, val_y, ">", ACID);
             } else {
-                gfx_text(&gfx_font_mono, val_x, iy + 28, val_str, ACID);
+                gfx_text(&gfx_font_mono, val_x, val_y, val_str, ACID);
             }
         } else {
-            gfx_text(&gfx_font_mono, val_x, iy + 28, val_str, TEXT2);
+            gfx_text(&gfx_font_mono, val_x, val_y, val_str, TEXT2);
         }
     }
 
-    /* 4. COLUNA DIREITA: PAINEL TÉCNICO DETALHADO (IDÊNTICO AO CONFIGURAÇÕES) */
-    int det_x = 810;
+    /* 4. COLUNA DIREITA: PAINEL TÉCNICO DETALHADO (apenas quando ha largura >= 880px) */
+    if (has_det) {
+    int det_x = compact ? (list_x + list_w + 18) : 810;
     int det_y = list_y;
-    int det_w = GFX_W - 64 - det_x;
-    int det_h = 480;
+    int det_w = gw - margin - det_x;
+    int det_h = compact ? (footer_y - list_y - 8) : 480;
     int det_top_h = 36;
 
     if (theme_is_curved()) {
@@ -4049,16 +4113,17 @@ void utilities_draw(void)
             if (l4[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 66, l4, TEXT2);
         }
     }
+    } /* if (has_det) */
 
     /* 5. MODAL DE CONFIRMAÇÃO */
     if (s_modal_open) {
-        int mw = 680;
+        int mw = (gw < 704) ? (gw - 24) : 680;
         int mh = 220;
-        int mx = (GFX_W - mw) / 2;
-        int my = (GFX_H - mh) / 2;
+        int mx = (gw - mw) / 2;
+        int my = (gh - mh) / 2;
 
         gfx_alpha(0x90);
-        gfx_rect(0, 0, GFX_W, GFX_H, BG);
+        gfx_rect(0, 0, gw, gh, BG);
 
         gfx_rect(mx, my, mw, mh, PANEL);
         frame2(mx, my, mw, mh, ACID);
@@ -4086,8 +4151,8 @@ void utilities_draw(void)
     /* 6. TOAST DE NOTIFICAÇÃO */
     if (s_toast_timer > 0 && s_toast[0]) {
         int tw2 = gfx_text_width(&gfx_font_ui, s_toast) + 40;
-        int tx2 = (GFX_W - tw2) / 2;
-        int ty2 = 630;
+        int tx2 = (gw - tw2) / 2;
+        int ty2 = footer_y - 42;
         gfx_alpha(0x95);
         gfx_rect(tx2, ty2, tw2, 34, BG);
         frame2(tx2, ty2, tw2, 34, ACID);
@@ -4097,13 +4162,13 @@ void utilities_draw(void)
     /* 7. BARRA DOCK INFERIOR AURORA */
     if (theme_has_footer_bar()) {
         gfx_alpha(0x70);
-        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
         gfx_alpha(0x80);
-        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+        gfx_line(0, footer_y, gw, footer_y, EDGE, 0.4f, 0.4f);
     }
 
     /* 8. RODAPÉ DE HINTS */
-    int rx = GFX_W - 64;
+    int rx = gw - margin;
     rx = hint(rx, -1, "L1/R1", "Abas");
     rx = hint(rx, UI_CIRCLE_14, NULL, "Voltar");
     if (s_active_tab == 1) {

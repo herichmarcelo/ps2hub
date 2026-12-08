@@ -142,15 +142,27 @@ static void draw_hub_card(int index, float rel_pos)
     if (k < 0.0f) k = 0.0f;
     if (k > 1.0f) k = 1.0f;
 
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    float focus_w = compact ? (gw < 800 ? 132.0f : 190.0f) : (float)CARD_FOCUS_W;
+    float focus_h = compact ? (gh < 500 ? 160.0f : 226.0f) : (float)CARD_FOCUS_H;
+    float side_w  = compact ? (focus_w * 0.75f) : (float)CARD_SIDE_W;
+    float side_h  = compact ? (focus_h * 0.78f) : (float)CARD_SIDE_H;
+    float spacing = compact ? (focus_w + 12.0f) : CARD_SPACING;
+    int header_h  = compact ? 84 : 138;
+    int footer_y  = compact ? (gh - 64) : 636;
+    int card_cy   = compact ? (header_h + (footer_y - header_h) / 2 - 14) : CARD_CY;
+
     /* Centro horizontal relativo ao scroll suave */
-    float cx = 640.0f + rel_pos * CARD_SPACING;
-    if (cx < -220.0f || cx > (float)GFX_W + 220.0f)
+    float cx = (float)gw * 0.5f + rel_pos * spacing;
+    if (cx < -220.0f || cx > (float)gw + 220.0f)
         return;
 
-    float w = CARD_SIDE_W + k * (CARD_FOCUS_W - CARD_SIDE_W);
-    float h = CARD_SIDE_H + k * (CARD_FOCUS_H - CARD_SIDE_H);
+    float w = side_w + k * (focus_w - side_w);
+    float h = side_h + k * (focus_h - side_h);
     /* cy fixo no eixo Y — apenas o card central sobe levemente (sem oscilação) */
-    float cy = (float)CARD_CY - k * 6.0f;
+    float cy = (float)card_cy - k * (compact ? 4.0f : 6.0f);
 
     /* roundf() elimina o jitter de ±1px causado por truncamento de float→int */
     int rx = (int)roundf(cx - w * 0.5f);
@@ -176,6 +188,7 @@ static void draw_hub_card(int index, float rel_pos)
 
         /* Ícone proporcional e nítido (experiência HD nativa) */
         int base_focus = theme_hub_icon_size();
+        if (compact) base_focus = (int)(base_focus * (gw < 800 ? 0.48f : 0.65f));
         int base_side = (int)(base_focus * 0.72f);
         float icon_sz = (float)base_side + k * (float)(base_focus - base_side);
         /* roundf + par: elimina jitter de ícone oscilando 1px por frame */
@@ -234,7 +247,7 @@ static void draw_hub_card(int index, float rel_pos)
     for (int d = -rh; d < rw; d += 16) {
         gfx_line((float)(rx + d), (float)(ry + rh), (float)(rx + d + rh), (float)ry, stripe_col, stripe_a, stripe_a);
     }
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
+    gfx_scissor(0, 0, gw - 1, gh - 1);
     gfx_alpha(card_alpha);
 
     /* Barra de Topo do Card — altura arredondada para evitar jitter de borda */
@@ -278,10 +291,11 @@ static void draw_hub_card(int index, float rel_pos)
     }
 
     /* Ícone vetorial/rasterizado no miolo da caixa */
-    float icon_sz = theme_is_sly_cooper() ? (58.0f + k * 22.0f) : (52.0f + k * 18.0f);
+    float icon_sz = compact ? (36.0f + k * 14.0f)
+                            : (theme_is_sly_cooper() ? (58.0f + k * 22.0f) : (52.0f + k * 18.0f));
     int isz = (int)roundf(icon_sz) & ~1;
     int ic_x = rx + (rw - isz) / 2;
-    int ic_y = ry + top_bar_h + 14 + (rh - top_bar_h - 66 - isz) / 2;
+    int ic_y = ry + top_bar_h + (compact ? 8 : 14) + (rh - top_bar_h - (compact ? 48 : 66) - isz) / 2;
     unsigned ic_col = (focus_t > 0.5f) ? ACID : LABEL;
 
     gfx_hub_icon(index, ic_x, ic_y, isz, ic_col);
@@ -359,6 +373,16 @@ void hub_update(float dt)
 
 void hub_draw(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 24 : 40) : 64;
+    int header_h = compact ? 84 : 138;
+    int footer_y = compact ? (gh - 64) : 636;
+    int footer_text_y = compact ? (gh - 42) : 658;
+    float focus_h = compact ? (gh < 500 ? 160.0f : 226.0f) : (float)CARD_FOCUS_H;
+    int card_cy = compact ? (header_h + (footer_y - header_h) / 2 - 14) : CARD_CY;
+
     /* 1. FUNDO NULD: OLED profundo (BG) com perspective floor 3D animado */
     if (theme_is_dragonball() || theme_is_techstep_layout() || theme_has_bg_image() || theme_has_animated_bg()) {
         theme_draw_bg();
@@ -367,32 +391,43 @@ void hub_draw(void)
     }
 
     /* 2. HEADER NULD: Emblema circular com corte acid (splash_mark) + Título + Badges */
-    splash_mark(92.0f, 73.0f, 24.0f);
-
-    gfx_text(&gfx_font_title, 140, 34, "PS2 HUB", TEXT);
-
-    int bx = 140;
-    bx = tag(bx, "SISTEMA", -1, EDGE, TEXT2, 0);
-    bx = tag(bx, "NULD & wLE", -1, EDGE, ACID, 0);
-    bx = tag(bx, "720p", UI_CHIP_18, EDGE, TEXT, 0);
-    (void)bx;
+    const char *res_lbl = (gh == 448) ? "480i" :
+                          (gh == 512) ? "576i" :
+                          (gh == 480) ? "480p" :
+                          (gh == 576) ? "576p" :
+                          (gh == 540) ? "1080i" : "720p";
+    if (compact) {
+        splash_mark((float)(margin + 16), 42.0f, 16.0f);
+        gfx_text(&gfx_font_title, margin + 44, 16, "PS2 HUB", TEXT);
+        int bx = margin + 44;
+        bx = tag(bx, res_lbl, UI_CHIP_18, EDGE, TEXT, 0);
+        (void)bx;
+    } else {
+        splash_mark(92.0f, 73.0f, 24.0f);
+        gfx_text(&gfx_font_title, 140, 34, "PS2 HUB", TEXT);
+        int bx = 140;
+        bx = tag(bx, "SISTEMA", -1, EDGE, TEXT2, 0);
+        bx = tag(bx, "NULD & wLE", -1, EDGE, ACID, 0);
+        bx = tag(bx, res_lbl, UI_CHIP_18, EDGE, TEXT, 0);
+        (void)bx;
+    }
 
     /* Status do sistema à direita (relógio RTC real com fallback seguro) */
     char status_str[48];
     time_t now_t = time(NULL);
     struct tm *tm_now = (now_t != (time_t)-1) ? localtime(&now_t) : NULL;
     if (tm_now && tm_now->tm_year >= 100) {
-        snprintf(status_str, sizeof(status_str), "%02d:%02d:%02d   IOP: 36.8MHz",
+        snprintf(status_str, sizeof(status_str), compact ? "%02d:%02d:%02d" : "%02d:%02d:%02d   IOP: 36.8MHz",
                  tm_now->tm_hour, tm_now->tm_min, tm_now->tm_sec);
     } else {
-        snprintf(status_str, sizeof(status_str), "v%s   IOP: 36.8MHz", APP_VERSION);
+        snprintf(status_str, sizeof(status_str), compact ? "v%s" : "v%s   IOP: 36.8MHz", APP_VERSION);
     }
     int sw = gfx_text_width(&gfx_font_mono, status_str);
-    gfx_text(&gfx_font_mono, GFX_W - 64 - sw, 34, status_str, TEXT2);
+    gfx_text(&gfx_font_mono, gw - margin - sw, compact ? 22 : 34, status_str, TEXT2);
 
-    /* Linha divisora horizontal padrão NULD (y = 138) */
+    /* Linha divisora horizontal padrão NULD */
     if (!theme_is_techstep_layout()) {
-        gfx_rect(64, 138, GFX_W - 128, 1, EDGE);
+        gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
     }
 
     /* 3. CARROSSEL NULD: Ordenação por profundidade dinâmica (Depth Sorting)
@@ -420,9 +455,9 @@ void hub_draw(void)
     }
 
     /* 4. PAGINAÇÃO NULD (Pílula em ACID para o item ativo, retângulos discretos para os demais) */
-    float dots_y = CARD_CY + (CARD_FOCUS_H / 2.0f) + 24.0f;
+    float dots_y = (float)card_cy + (focus_h / 2.0f) + (compact ? 14.0f : 24.0f);
     float dots_total_w = (NUM_ITEMS - 1) * (18.0f + 8.0f) + 38.0f;
-    float dot_x = (GFX_W - dots_total_w) / 2.0f;
+    float dot_x = ((float)gw - dots_total_w) / 2.0f;
 
     for (int i = 0; i < NUM_ITEMS; i++) {
         if (i == s_selected) {
@@ -449,25 +484,25 @@ void hub_draw(void)
     /* 5. SUBTÍTULO DINÂMICO CENTRALIZADO DO ITEM SELECIONADO */
     const char *sub = i18n(s_hub_keys[s_selected][1]);
     int sub_w = gfx_text_width(&gfx_font_ui, sub);
-    gfx_text(&gfx_font_ui, (GFX_W - sub_w) / 2, (int)dots_y + 18, sub,
+    gfx_text(&gfx_font_ui, (gw - sub_w) / 2, (int)dots_y + (compact ? 12 : 18), sub,
              theme_is_techstep_layout() ? PANEL : TEXT);
 
     /* 6. DOCK BAR AURORA (Caso o tema possua barra inferior translúcida) */
     if (theme_has_footer_bar()) {
         gfx_alpha(0x70);
-        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
         gfx_alpha(0x80);
-        gfx_line(0, 636, GFX_W, 636, EDGE, 0.4f, 0.4f);
+        gfx_line(0, footer_y, gw, footer_y, EDGE, 0.4f, 0.4f);
     }
 
     /* 7. RODAPÉ DE NAVEGAÇÃO NULD / wLaunchELF Modern */
     /* Contador de posição à esquerda (01 / 06) */
     char counter_str[32];
     snprintf(counter_str, sizeof(counter_str), "%02d / %02d", s_selected + 1, NUM_ITEMS);
-    gfx_text(&gfx_font_mono, 64, 658, counter_str, LABEL);
+    gfx_text(&gfx_font_mono, margin, footer_text_y, counter_str, LABEL);
 
     /* Dicas de botões à direita com círculos PlayStation */
-    int rx = GFX_W - 64;
+    int rx = gw - margin;
     rx = hint(rx, -1, "L1/R1", i18n("hint.navigate"));
     hint(rx, UI_CROSS_14, NULL, i18n("hint.open"));
 }

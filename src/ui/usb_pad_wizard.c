@@ -711,7 +711,8 @@ static const float s_wiz_circ_dy[34] = {
 
 static int wiz_hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    const int y = 652;
+    int gh = gfx_h();
+    const int y = (gh < 600) ? (gh - 34) : 652;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -746,13 +747,22 @@ void usb_pad_wizard_draw(void)
     if (!s_wiz.active)
         return;
 
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int header_h = compact ? 80 : 116;
+    int footer_y = compact ? (gh - 48) : 636;
+
     /* 1. Fundo do sistema e logo NULD */
     splash_floor(0.0f, TEXT, 0x12);
-    splash_mark(92.0f, 73.0f, 24.0f);
+    splash_mark(compact ? (float)(margin + 16) : 92.0f,
+                compact ? 40.0f : 73.0f,
+                compact ? 16.0f : 24.0f);
 
-    /* 2. Cabeçalho alinhado com margem x=140 */
+    /* 2. Cabeçalho alinhado */
     gfx_alpha(0x80);
-    gfx_text(&gfx_font_title, 140, 34, "Mapeador de Controles USB (USB Pad Setup)", TEXT);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 10 : 34, "Mapeador de Controles USB", TEXT);
 
     const char *status_sub = "Assistente de Calibracao e Mapeamento de Controles USB HID";
     if (s_wiz.state == WIZ_STATE_WAIT_DEVICE)
@@ -768,12 +778,14 @@ void usb_pad_wizard_draw(void)
     else if (s_wiz.state == WIZ_STATE_ERROR)
         status_sub = "Ocorreu um erro durante a gravacao!";
 
-    gfx_text(&gfx_font_mono, 140, 86, status_sub, ACID);
-    gfx_rect(64, 116, GFX_W - 128, 1, EDGE);
+    gfx_text(&gfx_font_mono, compact ? (margin + 42) : 140, compact ? 48 : 86, status_sub, ACID);
+    gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
-    /* 3. Layout e desenho do controle DualShock 2 (ajustado para y=126..530) */
+    /* 3. Layout e desenho do controle DualShock 2 */
+    int ban_y = compact ? (footer_y - 68) : 538;
+    int ban_h = compact ? 62 : 80;
     padart_layout_t L;
-    pad_art_layout(90, 126, 1190, 530, 160, 23, &L);
+    pad_art_layout(margin + 12, header_h + 8, gw - margin - 12, ban_y - 6, compact ? 100 : 160, 23, &L);
 
     /* Linhas-guia (leaders) inativas */
     for (int i = 0; i < PA_F_COUNT; i++) {
@@ -825,13 +837,15 @@ void usb_pad_wizard_draw(void)
                  known ? (on ? ACCENT : TEXT2) : DIM);
     }
 
-    /* 4. Painel de Instruções / Banner de Status (y = 538..618) */
+    /* 4. Painel de Instruções / Banner de Status */
+    int ban_x = margin + 12;
+    int ban_w = gw - (margin + 12) * 2;
     if (theme_is_curved()) {
-        gfx_rrect(90, 538, 1100, 80, 8, EDGE, EDGE);
-        gfx_rrect(91, 539, 1098, 78, 7, PANEL, PANEL);
+        gfx_rrect(ban_x, ban_y, ban_w, ban_h, 8, EDGE, EDGE);
+        gfx_rrect(ban_x + 1, ban_y + 1, ban_w - 2, ban_h - 2, 7, PANEL, PANEL);
     } else {
-        gfx_rect(90, 538, 1100, 80, PANEL);
-        wiz_frame1(90, 538, 1100, 80, EDGE);
+        gfx_rect(ban_x, ban_y, ban_w, ban_h, PANEL);
+        wiz_frame1(ban_x, ban_y, ban_w, ban_h, EDGE);
     }
 
     char line1[1024] = {0};
@@ -864,20 +878,22 @@ void usb_pad_wizard_draw(void)
         snprintf(line2, sizeof(line2), "Pressione [X] ou [CIRCULO] para fechar.");
     }
 
-    gfx_text(&gfx_font_ui, 110, 550, line1, TEXT);
-    gfx_text(&gfx_font_ui, 110, 580, line2, ACCENT);
+    gfx_text(&gfx_font_ui, ban_x + 16, ban_y + (compact ? 8 : 12), line1, TEXT);
+    gfx_text(&gfx_font_ui, ban_x + 16, ban_y + (compact ? 34 : 42), line2, ACCENT);
 
     /* 5. Barra Dock Inferior Padrão NULD */
     gfx_alpha(0x70);
-    gfx_rect(0, 636, GFX_W, 84, PANEL);
+    gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
     gfx_alpha(0x80);
-    gfx_rect(0, 636, GFX_W, 1, EDGE);
+    gfx_rect(0, footer_y, gw, 1, EDGE);
 
     /* 6. Rodapé com Botões e Badges Padrão PS2 HUB */
-    int dpad_w = gfx_text_width(&gfx_font_mono, "D-Pad") + 16 + 10 + gfx_text_width(&gfx_font_ui, "Navegar");
-    wiz_hint(64 + dpad_w, -1, "D-Pad", "Navegar");
+    if (gw >= 720) {
+        int dpad_w = gfx_text_width(&gfx_font_mono, "D-Pad") + 16 + 10 + gfx_text_width(&gfx_font_ui, "Navegar");
+        wiz_hint(margin + dpad_w, -1, "D-Pad", "Navegar");
+    }
 
-    int rx = GFX_W - 64;
+    int rx = gw - margin;
     if (s_wiz.state == WIZ_STATE_TEST_LIVE) {
         rx = wiz_hint(rx, UI_CIRCLE_14, NULL, "Cancelar");
         rx = wiz_hint(rx, UI_TRIANGLE_14, NULL, "Recalibrar");

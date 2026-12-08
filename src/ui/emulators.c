@@ -69,7 +69,8 @@ static const float s_circ_dy[34] = {
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    const int y = 652;
+    int gh = gfx_h();
+    const int y = (gh < 600) ? (gh - 34) : 652;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -179,37 +180,50 @@ void emulators_update(float dt)
 
 void emulators_draw(void)
 {
+    int gw = gfx_w();
+    int gh = gfx_h();
+    int compact = (gw < 1000 || gh < 600);
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int header_h = compact ? 84 : 110;
+    int footer_y = compact ? (gh - 48) : 636;
+
     /* 1. FUNDO NULD: Limpeza completa do framebuffer com OLED profundo e perspective floor 3D */
     gfx_alpha(0x80);
-    gfx_scissor(0, 0, GFX_W - 1, GFX_H - 1);
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_scissor(0, 0, gw - 1, gh - 1);
+    gfx_rect(0, 0, gw, gh, BG);
     splash_floor(s_time_sec / 3.0f, TEXT, 0x12);
 
     /* 2. Header Superior Padrão NULD */
-    splash_mark(92.0f, 73.0f, 24.0f);
-    gfx_text(&gfx_font_title, 140, 34, "Central de Emuladores", TEXT);
-    gfx_text(&gfx_font_mono, 140, 86, "RETRO GAMING & NATIVE CORES", LABEL);
+    splash_mark(compact ? (float)(margin + 16) : 92.0f,
+                compact ? 42.0f : 73.0f,
+                compact ? 16.0f : 24.0f);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, "Central de Emuladores", TEXT);
+    gfx_text(&gfx_font_mono, compact ? (margin + 42) : 140, compact ? 48 : 86, "RETRO GAMING & NATIVE CORES", LABEL);
 
     /* Tag de Status de Armazenamento / Consoles */
     int total = emu_get_console_count();
     char st_tag[48];
     snprintf(st_tag, sizeof(st_tag), "%d CONSOLES", total);
     int tag_w = gfx_text_width(&gfx_font_mono, st_tag) + 20;
+    int tag_x = gw - margin - tag_w;
+    int tag_y = compact ? 18 : 52;
     if (theme_is_curved()) {
-        gfx_rrect(1000, 52, tag_w, 24, 12, ACID, ACID);
-        gfx_rrect(1001, 53, tag_w - 2, 22, 11, PANEL, PANEL);
+        gfx_rrect(tag_x, tag_y, tag_w, 24, 12, ACID, ACID);
+        gfx_rrect(tag_x + 1, tag_y + 1, tag_w - 2, 22, 11, PANEL, PANEL);
     } else {
-        gfx_rect(1000, 52, tag_w, 24, PANEL);
-        frame1(1000, 52, tag_w, 24, EDGE);
+        gfx_rect(tag_x, tag_y, tag_w, 24, PANEL);
+        frame1(tag_x, tag_y, tag_w, 24, EDGE);
     }
-    gfx_text(&gfx_font_mono, 1010, 56, st_tag, ACID);
+    gfx_text(&gfx_font_mono, tag_x + 10, tag_y + 4, st_tag, ACID);
 
     /* Linha divisória de topo */
-    gfx_rect(64, 110, 1152, 1, EDGE);
+    gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
     /* 2. Coluna Esquerda: Lista de Consoles Disponíveis */
-    const int lx = 64, ly = 136, lw = 560;
-    const int item_h = 76;
+    int has_right = (gw >= 880);
+    const int lx = margin, ly = header_h + (compact ? 12 : 26);
+    const int lw = has_right ? ((gw - margin * 2 - 24) / 2) : (gw - margin * 2);
+    const int item_h = compact ? 58 : 76;
 
     if (total == 0) {
         gfx_rect(lx, ly, lw, 120, PANEL);
@@ -278,7 +292,8 @@ void emulators_draw(void)
     }
 
     /* 3. Coluna Direita: Painel Técnico Detalhado */
-    const int rx = 656, ry = 136, rw = 560, rh = 470;
+    if (has_right) {
+    const int rx = lx + lw + 24, ry = ly, rw = gw - margin - rx, rh = compact ? (footer_y - ry - 10) : 470;
     if (theme_is_curved()) {
         gfx_alpha(0x60);
         gfx_rrect(rx, ry, rw, rh, 14, PANEL, PANEL);
@@ -405,17 +420,18 @@ void emulators_draw(void)
             gfx_text(&gfx_font_mono, rx + 36, ry + 418, "O emulador abrira a ROM diretamente sem telas intermediarias.", LABEL);
         }
     }
+    } /* if (has_right) */
 
     /* 4. Rodapé de Navegação */
     if (theme_has_footer_bar()) {
         gfx_alpha(0x60);
-        gfx_rect(0, 636, GFX_W, 84, PANEL);
+        gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
         gfx_alpha(0x80);
-        gfx_rect(0, 636, GFX_W, 1, EDGE);
+        gfx_rect(0, footer_y, gw, 1, EDGE);
     } else {
-        gfx_rect(64, 638, 1152, 1, EDGE);
+        gfx_rect(margin, footer_y + 2, gw - margin * 2, 1, EDGE);
     }
-    int hx = 1216;
+    int hx = gw - margin;
     hx = hint(hx, UI_CIRCLE_14, NULL, i18n("hint.back"));
     hx = hint(hx, UI_CROSS_14,  NULL, "Abrir Console");
     hx = hint(hx, UI_TRIANGLE_14, NULL, "Re-escanear");
