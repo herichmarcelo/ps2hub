@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 72" width="1280" height="72" role="img" aria-label="PS2 HUB">
+  <rect width="1280" height="72" rx="16" fill="#0C0E12"/>
+  <rect x="0" y="0" width="1280" height="3" fill="#C8FF2E"/>
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="22" font-weight="800">
+    <text x="640" y="45" text-anchor="middle"><tspan fill="#E6E8EC">PS2</tspan><tspan fill="#C8FF2E" dx="6">HUB</tspan><tspan fill="#8A919C" font-weight="400" font-size="18" dx="16">feito em C, para o console de verdade</tspan></text>
+  </g>
+</svg>

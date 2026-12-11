@@ -1,143 +1,155 @@
-# PS2 HUB
+<p align="center">
+  <img src="docs/img/banner.svg" alt="PS2 HUB: central de jogos, apps e mídia para PlayStation 2" width="100%">
+</p>
 
-![Versão](https://img.shields.io/badge/versão-1.0.42-C8FF2E?style=flat-square&labelColor=0C0E12)
-![Plataforma](https://img.shields.io/badge/PlayStation_2-EE_%2F_IOP-29B6F6?style=flat-square&labelColor=0C0E12)
-![Resolução](https://img.shields.io/badge/UI-720p_HD_(1280×720)-00E5FF?style=flat-square&labelColor=0C0E12)
-![Licença](https://img.shields.io/badge/licença-GPL--3.0-4ADE80?style=flat-square&labelColor=0C0E12)
+<p align="center">
+  <a href="https://github.com/herichmarcelo/ps2hub/releases"><img alt="Versão" src="https://img.shields.io/github/v/release/herichmarcelo/ps2hub?include_prereleases&label=vers%C3%A3o&style=flat-square&color=C8FF2E&labelColor=0C0E12"></a>
+  <img alt="PlayStation 2" src="https://img.shields.io/badge/PlayStation_2-EE_%2B_IOP-7CF5D6?style=flat-square&labelColor=0C0E12">
+  <img alt="Feito em C" src="https://img.shields.io/badge/C-ps2sdk-A9B0BA?style=flat-square&labelColor=0C0E12">
+  <img alt="Interface" src="https://img.shields.io/badge/interface-720p_%7C_480p-FFB454?style=flat-square&labelColor=0C0E12">
+  <a href="LICENSE"><img alt="Licença" src="https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-6BFF96?style=flat-square&labelColor=0C0E12"></a>
+</p>
 
-**PS2 HUB** é um frontend homebrew completo em C (`ps2sdk`) para PlayStation 2 com interface **720p HD** inspirada no conceito visual **NULD**, reunindo inicialização de jogos PS2 (**Neutrino** / **OPL**), PS1 (**POPStarter** / **Ember**), emuladores retro, gerenciador de arquivos Dual-Pane (**wLaunchELF Modern**), loja homebrew via HTTPS/HTTP e gerenciador de Memory Card / VMC / HDD.
+<p align="center">
+  <b>Um só lugar para abrir jogos de PS2 e PS1, emuladores, arquivos e mídia, direto no console.</b><br>
+  Motor gráfico próprio, direto no GS, sem gsKit. Interface em 720p, com opção de menu em 480p.
+</p>
 
-> **Aviso Legal:** Este projeto **não** inclui BIOS, ISOs comerciais, `neutrino.elf`, `POPSTARTER.ELF` ou `POPS_IOX.PAK`. O usuário deve fornecer seus próprios arquivos legais.
+<p align="center">
+  <a href="#telas">Telas</a> ·
+  <a href="#recursos">Recursos</a> ·
+  <a href="#instalação">Instalação</a> ·
+  <a href="#controles">Controles</a> ·
+  <a href="#compilar">Compilar</a> ·
+  <a href="https://github.com/herichmarcelo/ps2hub/releases"><b>Baixar</b></a>
+</p>
 
----
+> [!WARNING]
+> **A 1.0.90 é uma versão de teste.** Sair do jogo pelos seis botões (L1+L2+R1+R2+START+SELECT) ainda trava no
+> SCPH-90001. O andamento está no [CHANGELOG](CHANGELOG.md).
 
-## Principais Recursos
+> [!NOTE]
+> O PS2 HUB não traz BIOS, jogos nem os arquivos do POPS da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`). Use só os
+> seus próprios arquivos.
 
-- **Interface 720p HD (1280×720) com Motor Gráfico Próprio:** renderização direta via GS (`CT16`, PATH3 DMA) sem dependência de `gsKit`, com carrossel fluido, grade de capas e lista detalhada.
-- **Sistema de Temas (12 nativos + customizados):** inclui `NULD`, `Torres`, `Aurora` (fundo procedural animado), `Cristal`, `Liquid`, `Onda`, `Orbit`, `Techstep`, `Wireframe`, `Neuro`, `Fosforo`, `Papel` e suporte a temas em `THEMES/` (incluindo o tema **Sly Cooper** com ícones HD dedicados).
-- **Jogos PS2 via Neutrino & OPL:**
-  - Leitura de ISOs/ZSOs em USB (`mass:`/`mass0:`), MX4SIO (`mass1:`), HDD interno (`APA/PFS/+OPL`) e rede (`SMB2/3` / `UDPBD`).
-  - **SYS-LOAD OPL SMB Launcher (`SYS-LOAD/opl/OPNPS2LD.ELF`):** lançador headless minimalista baseado em **RiptOPL** (AFL 3.0) dedicado ao boot direto por argumento via **SMB2** (com fallback para SMBv1). O `PS2 HUB` sincroniza `conf_network.cfg` já com o IP estático ativo obtido pelo HUB para subida instantânea sem renegociar DHCP. *(Nota: ISOs em `mass:` via OPL ainda requerem verificação/implementação.)*
-  - **GSM integrado via Neutrino (`-gsm=<v>[:<c>]`):** escolha modos de saída (`480p/576p fp2`, `240p/288p fp1`, `1080i x1/x2/x3`) e compatibilidade (`1/2/3`) globalmente em *Configurações* ou por jogo no *Menu de Triângulo* (`nuld/gsm.ini` / `SYS-CONF/gsm.ini`).
-  - **VMC (Virtual Memory Card):** criação e gerenciamento automático por jogo ou compartilhado.
-  - **IGR + Menu In-Game:** atalho `L1+L2+R1+R2+START+SELECT` com retorno direto ao PS2 HUB via `mc0:/BOOT/BOOT.ELF`.
-- **Capas no Formato `.c16` (`COVER/`):**
-  - Download automático ou manual (Menu de Triângulo) com conversão direta para `.c16` (`256×368` + `_s.c16` `184×264`) na pasta `COVER/`.
-  - Ferramenta PC em lote incluída: [`tools/c16_tool.py`](tools/c16_tool.py).
-- **Ícones de Save 3D sob Demanda (`ICONS/`):**
-  - Baixa índice (`index.txt`) e modelos compactos `.i3d` do GitHub em segundo plano (timeout estrito de 8 s, cache limitado a 64 arquivos / 4 MB) e renderiza em 3D na GS ao lado da capa.
-  - Conversor PC incluído: [`tools/build_save_icons.py`](tools/build_save_icons.py).
-- **Emuladores & PS1:** suporte a **POPStarter** / **Ember** (`.VCD`), **SNESticle** (SNES) e Mega Drive com boxarts.
-- **wLaunchELF Modern (Dual-Pane):** gerenciador de arquivos para `mc0:`, `mc1:`, USB, MX4SIO, `host:` e `hdd0:`, com editor de texto integrado e restaurador/extrator `.PSU`.
-- **Utilidades & Controles USB HID:** Central de ferramentas nativas acessível pelo Hub (`Utilidades`):
-  - **Memory Card Manager (Annihilator):** formatação rápida e completa (zero-fill/bad blocks, 8 MB a 128 MB), desformatação (unformat) de fábrica, criação/restauração de imagens `.raw` via USB e diagnóstico de MagicGate, páginas e clusters.
-  - **PS2 HDD Manager (APA / PFS):** diagnóstico ATA/DEV9, inspeção, criação, renomeação e expansão de partições APA (`__common`, `+OPL`, etc.), verificação de integridade (`fsck` PFS) e formatação de MBR APA.
-  - **VMC Manager (Virtual Memory Card):** detecção de VMCs Raw/ECC/PS1 (8 MB a 64 MB) no USB (`mass:`) e rede SMB, contagem/auditoria de saves, transferência bidirecional `VMC <-> MC Físico` e importação/exportação `.PSU`.
-  - **Mapeador de Controles USB (`USB Pad Setup`):** calibração automática de ruído e deadzone, mapeamento visual guiado dos 20 botões/eixos, pré-configuração XInput/Xbox e gravação de perfis em `PADS/*.pad`.
-  - **HMS — Hub Media System:** player multimídia nativo para áudio (`MP3`, `OGG Vorbis`, `WAV`, playlists `M3U`, tags ID3 e espectro de 16 bandas) e vídeo (`MPEG-1 / MPEG-2` `.mpg`/`.vob` via IPU por hardware).
+## Telas
 
----
+<table>
+  <tr>
+    <td width="50%"><img src="https://github.com/user-attachments/assets/cebbe12f-10c8-4348-a2aa-77ddb07bd1e0" alt="Tela do PS2 HUB"></td>
+    <td width="50%"><img src="https://github.com/user-attachments/assets/cff8d63b-a3a3-495b-9281-7e448556bb57" alt="Tela do PS2 HUB"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="https://github.com/user-attachments/assets/7f4697fc-c687-4eec-b6a0-66421b5d0172" alt="Tela do PS2 HUB"></td>
+    <td width="50%"><img src="https://github.com/user-attachments/assets/2d5e1435-3134-4a0e-9876-9c54b00b5cda" alt="Tela do PS2 HUB"></td>
+  </tr>
+</table>
 
-## Estrutura de Pastas no Pendrive (`mass:/`)
+## Recursos
+
+| | |
+|---|---|
+| **Jogos de PS2** | Pelo Neutrino ou pelo OPL. Lê ISO e ZSO do pendrive, do MMCE, do MX4SIO, do HD interno (APA/PFS) e da rede (SMB2/3, UDPBD). Modo de vídeo (GSM) geral ou por jogo, e memory card virtual (VMC) por jogo ou compartilhado. |
+| **Jogos de PS1** | POPStarter e Ember (`.VCD`). |
+| **Emuladores** | SNESticle (SNES) e Mega Drive, com capas. |
+| **Capas** | Baixa e converte para `.c16` na pasta `COVER/`. Para converter no PC, em lote: [`tools/c16_tool.py`](tools/c16_tool.py). |
+| **Temas** | 12 temas próprios (NULD, Torres, Aurora, Cristal, Liquid, Onda, Orbit, Techstep, Wireframe, Neuro, Fósforo e Papel) e temas da comunidade em `THEMES/`. |
+| **Arquivos** | Gerenciador em dois painéis, no estilo do wLaunchELF, para memory card, USB, MX4SIO, MMCE, `host:` e HD, com editor de texto e `.PSU`. |
+| **Utilidades** | Memory Card Manager, HDD Manager (APA/PFS), VMC Manager e mapeador de controles USB (perfis em `PADS/`). |
+| **Mídia** | HMS: MP3, OGG, WAV, playlists M3U e vídeo MPEG-1/2 decodificado pelo IPU. |
+| **Loja** | Apps homebrew baixados por HTTPS/HTTP. |
+| **Saves em 3D** | Baixa os ícones `.i3d` e mostra o save girando ao lado da capa. |
+| **Voltar ao HUB** | L1+L2+R1+R2+START+SELECT durante o jogo. **Em teste:** ainda trava no SCPH-90001. |
+
+## Instalação
+
+1. Baixe o `ps2hub-<versão>.zip` em [Releases](https://github.com/herichmarcelo/ps2hub/releases).
+2. Extraia tudo na raiz do pendrive ou do cartão do MMCE.
+3. Abra o `launcher.elf` pelo seu inicializador (FMCB, PS2BBL, wLaunchELF...). Na primeira vez de cada versão, o HUB grava
+   o `mc0:/BOOT/BOOT.ELF`, que é usado na volta do jogo.
+4. Coloque os jogos de PS2 em `DVD/` e `CD/`, e as capas em `COVER/`.
+
+**Para atualizar a partir da 1.0.89**, basta copiar o `launcher.elf` novo por cima do antigo. O HUB troca sozinho o
+`ee_core.elf` do Neutrino.
+
+<details>
+<summary><b>Pastas no pendrive</b></summary>
 
 ```text
 mass:/
-├── launcher.elf             # Executável principal do PS2 HUB
+├── launcher.elf             # o PS2 HUB
 ├── BOOT/
-│   └── BOOT.ELF             # Forwarder leve para mc0:/BOOT/BOOT.ELF (IGR / FMCB)
+│   └── BOOT.ELF             # inicializador: acha o HUB no MMCE, no USB ou no MX4SIO
 ├── SYS-CONF/
-│   ├── launcher.ini         # Configurações gerais, rede, GSM global e SaveIcons
-│   ├── gsm.ini              # Overrides GSM por jogo (opcional)
-│   └── lang_en.lng          # Traduções adicionais
+│   ├── launcher.ini         # configurações gerais, rede, GSM e ícones de save
+│   ├── gsm.ini              # GSM por jogo (opcional)
+│   └── lang_en.lng          # traduções
 ├── SYS-LOAD/
-│   ├── neutrino/            # neutrino.elf + modules/ + config/
-│   ├── opl/                 # OPNPS2LD.ELF (opcional, motor alternativo)
-│   ├── pops/                # POPSTARTER.ELF, POPS.ELF, IOPRP252.IMG, POPS_IOX.PAK
-│   └── snesticle/           # Emulador SNES (.ELF)
-├── DVD/                     # ISOs/ZSOs de PS2 (>700MB)
-├── CD/                      # ISOs de PS2 (CD)
-├── COVER/                   # Capas .c16 (<ID>.c16 e <ID>_s.c16)
-├── ICONS/                   # Cache de ícones de save 3D (.i3d + index.txt)
-├── THEMES/                  # Temas customizados da comunidade (ex: THEMES/slycooper/)
-├── PADS/                    # Perfis de controles USB HID
-└── VMC/                     # Memory Cards Virtuais (.bin)
+│   ├── neutrino/            # neutrino.elf, modules/ e config/
+│   ├── opl/                 # OPNPS2LD.ELF (opcional)
+│   ├── pops/                # arquivos do POPStarter (não vêm no pacote)
+│   └── snesticle/           # emulador de SNES
+├── DVD/                     # jogos de PS2 em DVD (ISO/ZSO)
+├── CD/                      # jogos de PS2 em CD
+├── COVER/                   # capas .c16 (<ID>.c16 e <ID>_s.c16)
+├── ICONS/                   # ícones de save 3D (.i3d + index.txt)
+├── THEMES/                  # temas da comunidade
+├── PADS/                    # perfis de controles USB
+└── VMC/                     # memory cards virtuais (.bin)
 ```
+</details>
 
----
+## Controles
 
-## Controles Principais
-
-| Botão | Hub Principal | Meus Jogos | Gerenciador de Arquivos (Dual-Pane) | Configurações / Loja |
+| Botão | Hub | Meus Jogos | Arquivos (dois painéis) | Configurações / Loja |
 |---|---|---|---|---|
-| **D-Pad** | Navegar no carrossel | Navegar capas/lista | Navegar arquivos do painel ativo | Navegar opções / itens |
-| **L1 / R1** | Navegar no carrossel | Filtrar (`ALL / PS2 / PS1 / APPS`) | Alternar painel Esquerdo / Direito | Trocar aba / categoria |
-| **L2 / R2** | — | — | Trocar dispositivo (`mc0:`, `USB`, `hdd0:`, etc.) | — |
-| **✕ (Cruz)** | Abrir seção | Iniciar jogo | Abrir pasta / Executar `.ELF` | Selecionar / Editar / Baixar |
-| **△ (Triângulo)** | — | **Opções do jogo (GSM, Motor, GC, Capa)** | Subir diretório | Sincronizar / Ação secundária |
-| **□ (Quadrado)** | — | Alternar vista (Carrossel / Grade / Lista) | Marcar / Desmarcar itens | — |
-| **○ (Círculo)** | — | Voltar ao Hub | Abrir Menu de Ações (Copiar, Mover, Excluir) | Voltar ao Hub |
-| **SELECT** | Overlay de log | Overlay de log | Overlay de log | Overlay de log |
+| **Direcional** | Navegar no carrossel | Navegar nas capas ou na lista | Navegar no painel ativo | Navegar nas opções |
+| **L1 / R1** | Navegar no carrossel | Filtrar (`ALL / PS2 / PS1 / APPS`) | Trocar de painel | Trocar de aba |
+| **L2 / R2** | — | — | Trocar de dispositivo | — |
+| **✕** | Abrir seção | Abrir o jogo | Abrir pasta ou `.ELF` | Selecionar / baixar |
+| **△** | — | Opções do jogo (GSM, motor, capa) | Subir uma pasta | Ação secundária |
+| **□** | — | Trocar a vista (carrossel, grade, lista) | Marcar itens | — |
+| **○** | — | Voltar ao Hub | Menu de ações (copiar, mover, excluir) | Voltar ao Hub |
+| **SELECT** | Log na tela | Log na tela | Log na tela | Log na tela |
 
----
+## Compilar
 
-## Compilação (Docker `ps2dev`)
+O projeto compila no Docker, com a imagem `ps2hub-builder` (ps2dev / ps2sdk).
 
-O projeto compila dentro do container Docker `ps2hub-builder` (`ps2dev/ps2sdk`):
-
-### Debug (`debug/launcher.elf`)
 ```powershell
-# Windows (PowerShell)
-.\scripts\build.ps1 debug
-```
-```bash
-# Linux / macOS
-./scripts/build.sh debug
+.\scripts\build.ps1 debug     # debug/launcher.elf
+.\scripts\build.ps1 release   # Release/<versão>/ com launcher.elf, BOOT/BOOT.ELF, SHA256SUMS.txt e o .zip
 ```
 
-### Release (`Release/<VERSION>/ps2hub-<VERSION>.zip`)
-1. Defina a versão em `VERSION` (ex: `1.0.42`) e atualize `CHANGELOG.md`.
-2. Execute:
-   ```powershell
-   .\scripts\build.ps1 release
-   ```
-   Gera `launcher.elf` e `BOOT/BOOT.ELF` otimizados (`-O2 --strip-all`), `SHA256SUMS.txt` e o pacote `.zip` pronto para USB.
+No Linux e no macOS: `./scripts/build.sh debug` ou `release`. Antes de gerar uma versão, atualize `VERSION` e
+`CHANGELOG.md`.
 
----
+<details>
+<summary><b>Ferramentas de PC e documentação</b></summary>
 
-## Ferramentas de PC (`tools/`)
+**Ferramentas (`tools/`)**
+- Capas PNG/JPG para `.c16`, em lote: `python tools/c16_tool.py batch C:\minhas_capas E:\COVER`
+- Saves do PS2 (`icon.sys` + `.ico`/`.icn`) para `.i3d`: `python tools/build_save_icons.py C:\meus_saves C:\repo_icons`
 
-- **Converter capas PNG/JPG para `.c16` em lote (`COVER/`):**
-  ```powershell
-  python tools/c16_tool.py batch C:\minhas_capas E:\COVER
-  ```
-- **Converter saves PS2 (`icon.sys` + `.ico`/`.icn`) para `.i3d` + `index.txt`:**
-  ```powershell
-  python tools/build_save_icons.py C:\meus_saves C:\repo_github_icons
-  ```
+**Documentação (`docs/`)**
+- [`CHANGELOG.md`](CHANGELOG.md): o que muda em cada versão.
+- [`docs/sources.md`](docs/sources.md): a fonte de cada fato usado nas correções.
+- [`docs/guia_capas_c16.md`](docs/guia_capas_c16.md): formato `.c16` e pasta `COVER/`.
+- [`docs/guia_gsm_icones3d_c16.md`](docs/guia_gsm_icones3d_c16.md): GSM pelo Neutrino e ícones de save 3D.
+- [`docs/manual_criacao_temas_e_icones.md`](docs/manual_criacao_temas_e_icones.md): como criar temas e ícones.
+- [`docs/suporte_controles_usb_hid.md`](docs/suporte_controles_usb_hid.md): controles USB e o mapeador.
+- [`docs/hms_player_v1_41.md`](docs/hms_player_v1_41.md): o HMS (Hub Media System).
+- [`docs/OPL_SMB_LAUNCHER.md`](docs/OPL_SMB_LAUNCHER.md): o lançador OPL por SMB2.
+</details>
 
----
+## Créditos e licença
 
-## Documentação Adicional
+Feito sobre o trabalho da comunidade do PS2: **ps2homebrew / PS2SDK / wLaunchELF**, **Neutrino**, **OPL**, **RiptOPL
+(NathanNeurotic)**, **higorhgon**, **NULD (danielnuld)** e **xlenore**.
 
-- [`docs/guia_capas_c16.md`](docs/guia_capas_c16.md) — Especificação do formato `.c16`, nomenclatura em `COVER/` e uso do `c16_tool.py`.
-- [`docs/guia_gsm_icones3d_c16.md`](docs/guia_gsm_icones3d_c16.md) — Arquitetura do GSM via Neutrino, Ícones de Save 3D (`.i3d`) e timeout de rede.
-- [`docs/manual_criacao_temas_e_icones.md`](docs/manual_criacao_temas_e_icones.md) — Como criar temas customizados e atlas de ícones para o Hub.
-- [`docs/suporte_controles_usb_hid.md`](docs/suporte_controles_usb_hid.md) — Suporte a controles USB HID e mapeador visual.
-- [`docs/hms_player_v1_41.md`](docs/hms_player_v1_41.md) — Documentação do HMS (Hub Media System).
-- [`docs/OPL_SMB_LAUNCHER.md`](docs/OPL_SMB_LAUNCHER.md) — Arquitetura, contrato `argv`, fluxo EE/IOP/`ee_core` e histórico de depuração do lançador OPL SMB2 (`sysload-opl-launcher`).
-- [`docs/relatorio_correcoes_auditoria.md`](docs/relatorio_correcoes_auditoria.md) — Histórico de auditoria e correções técnicas.
+Licença **GPL-3.0** ([LICENSE](LICENSE)). O `sysload-opl-launcher` mantém a licença original dele, **AFL-3.0**, e o
+Neutrino segue a dele.
 
----
-<img width="1911" height="1045" alt="image" src="https://github.com/user-attachments/assets/cebbe12f-10c8-4348-a2aa-77ddb07bd1e0" />
-<img width="1902" height="1046" alt="image" src="https://github.com/user-attachments/assets/cff8d63b-a3a3-495b-9281-7e448556bb57" />
-<img width="1903" height="1041" alt="image" src="https://github.com/user-attachments/assets/7f4697fc-c687-4eec-b6a0-66421b5d0172" />
-<img width="1908" height="1047" alt="image" src="https://github.com/user-attachments/assets/2d5e1435-3134-4a0e-9876-9c54b00b5cda" />
-
-
-
-
-## Créditos e Licença
-
-Baseado em ideias, drivers e referências da comunidade PS2: **ps2homebrew / PS2SDK / wLaunchELF**, **Neutrino**, **OPL**, **RiptOPL (`NathanNeurotic`)**, **higorhgon**, **NULD (`danielnuld`)** e **xlenore**.
-
-Distribuído sob a licença **GNU General Public License v3.0 (GPL-3.0)** (o submódulo/fork `sysload-opl-launcher` mantém sua licença original **AFL 3.0**).
+<p align="center">
+  <img src="docs/img/rodape.svg" alt="PS2 HUB" width="100%">
+</p>

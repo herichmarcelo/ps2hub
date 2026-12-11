@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="PS2 HUB: central de jogos, apps e mídia para PlayStation 2">
+  <!-- Cores do tema NULD do proprio HUB (src/gfx/theme.c): grafite 0C0E12 / 161A21 / 2A303A, texto E6E8EC / A9B0BA, destaque C8FF2E -->
+  <defs>
+    <linearGradient id="fundo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0C0E12"/>
+      <stop offset="1" stop-color="#161A21"/>
+    </linearGradient>
+    <pattern id="grade" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#1A1D23" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="luz" cx="0.78" cy="0.45" r="0.45">
+      <stop offset="0" stop-color="#C8FF2E" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#C8FF2E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="capa" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A303A"/>
+      <stop offset="1" stop-color="#161A21"/>
+    </linearGradient>
+    <filter id="brilho" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="10"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="360" rx="24" fill="url(#fundo)"/>
+  <rect width="1280" height="360" rx="24" fill="url(#grade)" opacity="0.7"/>
+  <rect width="1280" height="360" rx="24" fill="url(#luz)"/>
+
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif">
+    <text x="84" y="188" font-size="128" font-weight="800" letter-spacing="-3">
+      <tspan fill="#E6E8EC">PS2</tspan><tspan fill="#C8FF2E" dx="22">HUB</tspan>
+    </text>
+    <rect x="90" y="214" width="96" height="6" rx="3" fill="#C8FF2E"/>
+    <text x="90" y="262" font-size="28" fill="#A9B0BA">Central de jogos, apps e mídia para PlayStation 2</text>
+    <text x="90" y="304" font-size="16" fill="#8A919C" letter-spacing="2">NEUTRINO · OPL · POPSTARTER · USB · MMCE · MX4SIO · SMB</text>
+  </g>
+
+  <!-- carrossel de capas, como na tela de jogos do HUB -->
+  <g transform="translate(830 52)">
+    <rect x="0" y="44" width="118" height="168" rx="12" fill="url(#capa)" stroke="#2A303A" stroke-width="2" opacity="0.75"/>
+    <rect x="312" y="44" width="118" height="168" rx="12" fill="url(#capa)" stroke="#2A303A" stroke-width="2" opacity="0.75"/>
+    <rect x="136" y="8" width="158" height="226" rx="16" fill="#C8FF2E" opacity="0.35" filter="url(#brilho)"/>
+    <rect x="136" y="8" width="158" height="226" rx="16" fill="url(#capa)" stroke="#C8FF2E" stroke-width="4"/>
+    <circle cx="215" cy="104" r="46" fill="none" stroke="#4A515C" stroke-width="10"/>
+    <circle cx="215" cy="104" r="12" fill="#4A515C"/>
+    <rect x="160" y="176" width="110" height="10" rx="5" fill="#A9B0BA"/>
+    <rect x="160" y="196" width="70" height="8" rx="4" fill="#4A515C"/>
+    <circle cx="59" cy="128" r="22" fill="none" stroke="#2A303A" stroke-width="7"/>
+    <circle cx="371" cy="128" r="22" fill="none" stroke="#2A303A" stroke-width="7"/>
+    <rect x="175" y="256" width="80" height="6" rx="3" fill="#C8FF2E"/>
+    <circle cx="151" cy="259" r="3" fill="#4A515C"/>
+    <circle cx="279" cy="259" r="3" fill="#4A515C"/>
+  </g>
+</svg>
