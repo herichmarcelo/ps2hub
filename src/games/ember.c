@@ -1,6 +1,8 @@
 #include "games/ember.h"
+#include "games/launch.h"
 #include "loader.h"
-#include "fs/boot_installer.h"
+#include "net/net_manager.h"
+#include "net/smb_manager.h"
 #include "sound/sound.h"
 #include "gfx/gfx.h"
 #include "util/log.h"
@@ -228,6 +230,10 @@ int ember_launch(const GameItem *game)
     log_info("Executavel Ember:  %s", elf_path);
     log_info("Diretorio Ember:   %s", ember_dir);
 
+    static const char starting[] = "INICIANDO PLAYSTATION (EMBER)...";
+    launch_show(game->title, starting);
+    launch_stop_tasks("Ember");
+
     /* 1. Garante que a BIOS bios.bin exista no diretório do Ember */
     if (ensure_bios_exists(ember_dir) != 0) {
         log_error("Ember: Impossivel iniciar sem bios.bin (512 KB)");
@@ -236,11 +242,8 @@ int ember_launch(const GameItem *game)
     /* 2. Garante que o executável ember.elf esteja destravado para caminhos arbitrários */
     ensure_ember_elf_unlocked(elf_path);
 
-    /* 3. Garante que o stub de retorno mc0:/BOOT/BOOT.ELF esteja presente */
-    if (!boot_installer_is_installed(0)) {
-        log_info("Ember: Instalando atalho de retorno em mc0:/BOOT/BOOT.ELF...");
-        boot_installer_install(0, 1, 1, NULL, 0);
-    }
+    /* 3. Programa de volta ao HUB no memory card (mc0:/BOOT/BOOT.ELF) */
+    launch_prepare_return(game->title, starting);
 
     /*
      * 4. Caminho absoluto direto do jogo:
@@ -258,7 +261,10 @@ int ember_launch(const GameItem *game)
 
     log_info("Argumento passado ao Ember (argv[1]): %s", game_arg);
 
-    /* Desliga áudio e subsistema gráfico do PS2 HUB */
+    /* Desliga SMB, rede, áudio e subsistema gráfico do PS2 HUB. O run_loader mantém o IOP ligado: sem isso a
+     * rede do HUB continuaria ativa por baixo do Ember. */
+    smb_manager_shutdown();
+    net_manager_shutdown();
     sound_shutdown();
     gfx_shutdown();
 

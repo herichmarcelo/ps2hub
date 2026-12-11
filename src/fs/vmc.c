@@ -8,6 +8,7 @@
 
 #include "fs/vmc.h"
 #include "irx/irx_modules.h"
+#include "ui/ui_text.h"
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "util/log.h"
@@ -193,13 +194,14 @@ static void vmc_default_ui_progress(int percent, const char *msg, void *userdata
 {
     const char *title = (const char *)userdata;
 
+    int gw = gfx_w(), gh = gfx_h();
     gfx_begin();
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
 
-    /* Modal centralizado com borda de destaque do tema */
-    int mw = 680, mh = 220;
-    int mx = (GFX_W - mw) / 2;
-    int my = (GFX_H - mh) / 2;
+    /* Modal centralizado com borda de destaque do tema (ate a 1.0.86 saia cortado em 480i) */
+    int mw = gw < 760 ? gw - 80 : 680, mh = 220;
+    int mx = (gw - mw) / 2;
+    int my = (gh - mh) / 2;
     gfx_rect(mx, my, mw, mh, PANEL);
     frame2(mx, my, mw, mh, ACID);
 
@@ -208,12 +210,12 @@ static void vmc_default_ui_progress(int percent, const char *msg, void *userdata
 
     /* Jogo / Alvo */
     if (title && title[0]) {
-        gfx_text(&gfx_font_mono, mx + 32, my + 70, title, LABEL);
+        ui_text(&gfx_font_mono, mx + 32, my + 70, mw - 64, title, LABEL);
     }
 
     /* Mensagem descritiva */
     if (msg && msg[0]) {
-        gfx_text(&gfx_font_mono, mx + 32, my + 102, msg, TEXT);
+        ui_text(&gfx_font_mono, mx + 32, my + 102, mw - 64, msg, TEXT);
     }
 
     /* Barra de progresso */

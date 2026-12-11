@@ -9,6 +9,8 @@
 #include "util/ini.h"
 #include "util/log.h"
 #include "util/i18n.h"
+#include "irx/irx_modules.h"
+#include "util/watchdog.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +21,7 @@
 #include <dirent.h>
 #include <kernel.h>
 #include <malloc.h>
+#include <time.h>
 
 extern void *_gp;
 extern char g_boot_path[256];
@@ -75,6 +78,7 @@ static const char *get_active_root(void)
     if (is_mmce_boot) {
         static const char *const k_mmce_probes[] = { "mmce0:", "mmce1:", NULL };
         for (int i = 0; k_mmce_probes[i]; i++) {
+            if (i == 1 && !mmce1_allowed()) break; /* slot 2 e do MX4SIO */
             char test_dir[24];
             snprintf(test_dir, sizeof(test_dir), "%s/", k_mmce_probes[i]);
             DIR *d = opendir(test_dir);
@@ -101,6 +105,19 @@ static const char *get_active_root(void)
     return "mass:";
 }
 
+/* Casa das capas dos jogos PS2 (modelo NULD, 1.0.85): a pasta de onde o launcher.elf foi carregado, a
+ * mesma de SYS-CONF e SYS-LOAD. HUB em mmce0:/launcher.elf -> mmce0:/COVER; HUB no pendrive ->
+ * mass0:/COVER. Memory card (8 MB) nunca guarda capas: vale mass0:, o padrao do NULD
+ * (ref_nuld/launcher.c:132). */
+static const char *covers_home(void)
+{
+    const char *r = get_active_root();
+    if (!r || !r[0] || strncmp(r, "mc0:", 4) == 0 || strncmp(r, "mc1:", 4) == 0) return "mass0:";
+    return r;
+}
+
+static int covers_ms_since(clock_t t0);
+
 /* Monta lista deduplicada de raízes de busca de capas, começando pela raiz ativa */
 static void build_cover_roots(const char **out, int max_out, int include_host, int include_smb)
 {
@@ -118,7 +135,7 @@ static void build_cover_roots(const char **out, int max_out, int include_host, i
     candidates[n_cand++] = "mass1:";
     if (is_mmce_boot) {
         candidates[n_cand++] = "mmce0:";
-        candidates[n_cand++] = "mmce1:";
+        if (mmce1_allowed()) candidates[n_cand++] = "mmce1:";
     }
     if (include_host && is_host_boot) candidates[n_cand++] = "host:";
     if (include_smb)  candidates[n_cand++] = "smb:";
@@ -624,6 +641,11 @@ void covers_migrate_emu_pngs(void)
     log_info("covers_mgr: Migracao concluida (movidos: %d, pulados/conflito: %d, nao identificados: %d)", moved, skipped, unk);
 }
 
+/* Pedido de parada (partida de jogo, covers_shutdown): buscas e tarefas de capas param entre um
+ * arquivo e outro, sem trava presa. Derrubar a tarefa no meio de um acesso a arquivo prendia as
+ * travas do SIO2 e do fileXio e travava o HUB (foto do vigia, 1.0.83). */
+static volatile int s_covers_stop = 0;
+
 /* ─── Localização Universal de Arquivos de Capa (.jpg / .png) ──────────────── */
 
 static FILE *covers_find_file(const char *serial, char *out_found_path, size_t max_out)
@@ -838,15 +860,15 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
     FILE *f = NULL;
 
     /* 1. Busca rápida direta por fopen (somente em pastas que existem) */
-    for (int d = 0; d < dir_count && !f; d++) {
+    for (int d = 0; d < dir_count && !f && !s_covers_stop; d++) {
         DIR *chk = opendir(dir_sub[d]);
         if (!chk) {
             dir_sub[d][0] = '\0';
             continue;
         }
         closedir(chk);
-        for (int c = 0; c < cand_count && !f; c++) {
-            for (int ex = 0; exts[ex] && !f; ex++) {
+        for (int c = 0; c < cand_count && !f && !s_covers_stop; c++) {
+            for (int ex = 0; exts[ex] && !f && !s_covers_stop; ex++) {
                 char test_path[512];
                 snprintf(test_path, sizeof(test_path), "%s/%s.%s", dir_sub[d], candidates[c], exts[ex]);
                 f = fopen(test_path, "rb");
@@ -862,13 +884,13 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
     }
 
     /* 2. Fallback case-insensitive via opendir */
-    for (int d = 0; d < dir_count && !f; d++) {
+    for (int d = 0; d < dir_count && !f && !s_covers_stop; d++) {
         if (!dir_sub[d][0]) continue;
         DIR *dp = opendir(dir_sub[d]);
         if (!dp) continue;
 
         struct dirent *de;
-        while ((de = readdir(dp)) != NULL && !f) {
+        while (!s_covers_stop && (de = readdir(dp)) != NULL && !f) {
             if (de->d_name[0] == '.') continue;
             size_t nlen = strlen(de->d_name);
             if (nlen < 5) continue;
@@ -965,9 +987,10 @@ static int covers_has_c16(const char *serial)
     return 0;
 }
 
-int covers_has_cover(const char *serial, int is_square)
+/* Conferencia antiga (imagens em varias pastas e dispositivos, depois .c16). So para a busca manual do
+ * menu de PS1 do modo emulador; os jogos PS2 usam covers_has_cover (1 arquivo em <casa>/COVER). */
+static int covers_has_cover_search(const char *serial)
 {
-    (void)is_square;
     if (!serial || !serial[0]) return 0;
     char found_path[512];
     FILE *f = covers_find_file(serial, found_path, sizeof(found_path));
@@ -1082,29 +1105,30 @@ int covers_save_c16(const char *root, const char *serial, const void *big_px, co
     snprintf(dir, sizeof(dir), "%s/COVER", root);
     ensure_dir_exists(dir);
 
-    char dash[32];
-    covers_serial_to_dash(serial, dash, sizeof(dash));
-
+    /* serial ja e o nome do arquivo (SLUS-20624, ou o nome do jogo sem serial): sem conversao aqui,
+     * para gravar exatamente o nome que a tela procura */
     int ok = 0;
     if (big_px) {
         unsigned bw = COVER_W;
         unsigned bh = COVER_TALL(is_square, COVER_W, COVER_H);
-        snprintf(path, sizeof(path), "%s/%s.c16", dir, dash);
-        if (write_single_c16(path, big_px, bw, bh)) {
-            ok = 1;
+        snprintf(path, sizeof(path), "%s/%s.c16", dir, serial);
+        if (!write_single_c16(path, big_px, bw, bh)) {
+            log_warn("covers_mgr: falha ao gravar %s", path);
+            return 0; /* sem o grande, o _s (marca de capa pronta) nao e gravado */
         }
+        ok = 1;
     }
     if (small_px) {
         unsigned sw = COVER_SW;
         unsigned sh = COVER_TALL(is_square, COVER_SW, COVER_SH);
-        snprintf(path, sizeof(path), "%s/%s_s.c16", dir, dash);
-        if (write_single_c16(path, small_px, sw, sh)) {
-            ok = 1;
-        }
+        snprintf(path, sizeof(path), "%s/%s_s.c16", dir, serial);
+        ok = write_single_c16(path, small_px, sw, sh);
+        if (!ok) log_warn("covers_mgr: falha ao gravar %s", path);
     }
+    /* s_covers_rev nao muda aqui: quem grava recarrega so o card do jogo (covers_refresh_slots) ou,
+     * nos caminhos antigos, incrementa s_covers_rev ele mesmo */
     if (ok) {
-        s_covers_rev++;
-        log_info("covers_mgr: Capa .c16 salva em %s/%s[.c16 / _s.c16]", dir, dash);
+        log_info("covers_mgr: Capa .c16 salva em %s/%s[.c16 / _s.c16]", dir, serial);
     }
     return ok;
 }
@@ -1157,6 +1181,7 @@ typedef struct {
     char           game_id[128];
     int            is_big;
     int            is_square;
+    int            is_emu;    /* pedido do modo emulador: busca antiga; senao so <casa>/COVER (1.0.85) */
     CoverSlotState state;
     void          *pix;
     int            w;
@@ -1170,8 +1195,246 @@ static int            s_cover_frame_counter = 0;
 
 static char           s_cover_loader_stack[0x8000] __attribute__((aligned(16)));
 static int            s_cover_loader_tid = -1;
+static volatile int   s_loader_parked    = 0; /* parado em SleepThread, sem trava nenhuma */
 static int            s_cover_sema       = -1;
 static int            s_cover_lock       = -1;
+
+/* ─── Capas dos jogos PS2: um lugar so, <casa>/COVER/<id>.c16 e <id>_s.c16 (modelo NULD, 1.0.85) ────────
+ * Travas: sio2_lock nao e recursivo (irx/irx_loader.c). As funcoes "cruas" (covers_c16_exists,
+ * covers_load_home_c16, covers_save_c16) nao pegam trava; as de cima pegam por arquivo e soltam. */
+
+/* Troca os caracteres que a FAT nao aceita em nome de arquivo. */
+static void covers_safe_name(char *s)
+{
+    for (; *s; s++) {
+        if (strchr("\\/:*?\"<>|", *s)) *s = '_';
+    }
+}
+
+/* Nome do arquivo da capa a partir da chave da tela (games_cover_key): parte ID com serial valido ->
+ * serial no formato SLUS-20624; sem serial -> a parte NOME (ou o que houver). 1 se achou um nome. */
+static int covers_key_to_id(const char *key, char *id, size_t id_sz)
+{
+    char part1[96] = "", part2[96] = "";
+    if (!key || !id || id_sz < 2) return 0;
+    id[0] = '\0';
+    const char *pipe = strchr(key, '|');
+    if (pipe) {
+        size_t n = (size_t)(pipe - key);
+        if (n >= sizeof(part1)) n = sizeof(part1) - 1;
+        memcpy(part1, key, n);
+        part1[n] = '\0';
+        snprintf(part2, sizeof(part2), "%s", pipe + 1);
+    } else {
+        snprintf(part1, sizeof(part1), "%s", key);
+    }
+    if (part1[0] && covers_is_valid_serial(part1)) {
+        covers_serial_to_dash(part1, id, (int)id_sz);
+    } else if (part2[0]) {
+        snprintf(id, id_sz, "%s", part2);
+    } else {
+        snprintf(id, id_sz, "%s", part1);
+    }
+    covers_safe_name(id);
+    return id[0] != '\0';
+}
+
+/* <casa>/COVER/<id>.c16 (grande, 256x368) ou <id>_s.c16 (pequena, 184x264). */
+static void covers_c16_path(const char *id, int small, char *out, size_t out_sz)
+{
+    snprintf(out, out_sz, "%s/COVER/%s%s.c16", covers_home(), id, small ? "_s" : "");
+}
+
+/* 1 fopen: a capa existe se <id>_s.c16 (gravado por ultimo) tem "C16\0" e o tamanho certo, como o
+ * has_cover do NULD (ref_nuld/launcher.c:1137-1145). Nao pega trava. */
+static int covers_c16_exists(const char *id, int is_square)
+{
+    char path[384];
+    covers_c16_path(id, 1, path, sizeof(path));
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    setvbuf(f, NULL, _IONBF, 0);
+    unsigned hdr[4] = {0};
+    int ok = (fread(hdr, 16, 1, f) == 1 && memcmp(hdr, "C16\0", 4) == 0 &&
+              hdr[1] == (unsigned)COVER_SW &&
+              hdr[2] == (unsigned)COVER_TALL(is_square, COVER_SW, COVER_SH));
+    fclose(f);
+    return ok;
+}
+
+/* Le <casa>/COVER/<id>[_s].c16 para a memoria (1 fopen). Nao pega trava. */
+static void *covers_load_home_c16(const char *id, int is_big, int is_square, int *out_w, int *out_h)
+{
+    unsigned tw = is_big ? COVER_W : COVER_SW;
+    unsigned th = (unsigned)COVER_TALL(is_square, (int)tw, is_big ? COVER_H : COVER_SH);
+    char path[384];
+    covers_c16_path(id, !is_big, path, sizeof(path));
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    setvbuf(f, NULL, _IONBF, 0);
+    unsigned hdr[4] = {0};
+    void *pix = NULL;
+    if (fread(hdr, 16, 1, f) == 1 && memcmp(hdr, "C16\0", 4) == 0 && hdr[1] == tw && hdr[2] == th) {
+        size_t sz = (size_t)tw * (size_t)th * 2;
+        pix = memalign(64, sz);
+        if (pix && fread(pix, sz, 1, f) != 1) {
+            free(pix);
+            pix = NULL;
+        }
+    }
+    fclose(f);
+    if (!pix) return NULL;
+    SyncDCache(pix, (u8 *)pix + (size_t)tw * (size_t)th * 2);
+    if (out_w) *out_w = (int)tw;
+    if (out_h) *out_h = (int)th;
+    return pix;
+}
+
+/* Decodifica a imagem (sem trava) e grava o par em <casa>/COVER (com a trava do SIO2 se a casa estiver
+ * nele). 1 = gravou; 0 = falha ao gravar ou sem memoria; -1 = imagem nao decodificada. */
+static int covers_save_image_as_c16(const char *id, const void *img, size_t len, int is_square)
+{
+    int lh = COVER_TALL(is_square, COVER_W, COVER_H);
+    int sh = COVER_TALL(is_square, COVER_SW, COVER_SH);
+    unsigned short *big = (unsigned short *)memalign(64, (size_t)COVER_W * (size_t)lh * 2);
+    unsigned short *small = (unsigned short *)memalign(64, (size_t)COVER_SW * (size_t)sh * 2);
+    int r = 0;
+    if (big && small) {
+        if (!cover_from_image((const unsigned char *)img, (int)len, big, small, is_square)) {
+            r = -1;
+        } else {
+            const char *home = covers_home();
+            int bus = sio2_path_uses_bus(home);
+            if (bus) sio2_lock();
+            r = covers_save_c16(home, id, big, small, is_square) ? 1 : 0;
+            if (bus) sio2_unlock();
+        }
+    }
+    free(big);
+    free(small);
+    return r;
+}
+
+/* Le uma imagem PNG/JPG inteira (com a trava do SIO2 do dispositivo dela) e grava o par .c16 do jogo.
+ * 1 = convertida; 0 = nao existe ou nao deu. A imagem original fica como esta. */
+static int covers_import_image(const char *path, const char *id, int is_square)
+{
+    if (s_covers_stop) return 0;
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    unsigned char *img = NULL;
+    long sz = 0;
+    FILE *f = fopen(path, "rb");
+    int opened = (f != NULL);
+    if (f) {
+        setvbuf(f, NULL, _IONBF, 0);
+        fseek(f, 0, SEEK_END);
+        sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz > 16 && sz <= (6 << 20)) img = (unsigned char *)malloc((size_t)sz); /* limite de covers_load_c16_dim */
+        if (img && fread(img, 1, (size_t)sz, f) != (size_t)sz) {
+            free(img);
+            img = NULL;
+        }
+        fclose(f);
+    }
+    if (bus) sio2_unlock();
+    if (!opened) return 0;
+    if (!img) {
+        log_warn("covers_mgr: imagem %s nao lida (%ld bytes)", path, sz);
+        return 0;
+    }
+    int r = covers_save_image_as_c16(id, img, (size_t)sz, is_square);
+    free(img);
+    if (r > 0)
+        log_info("covers_mgr: %s convertida uma vez para %s/COVER (veio de %s)", id, covers_home(), path);
+    else
+        log_warn("covers_mgr: imagem %s nao convertida (%s)", path, r < 0 ? "formato nao lido" : "falha ao gravar");
+    return r > 0;
+}
+
+/* Sem .c16: converte uma vez a imagem que o usuario ja tem (como o art_import do NULD,
+ * ref_nuld/launcher.c:1189-1192). No maximo 8 aberturas por jogo, cada lugar como .png e .jpg:
+ *   <casa>/COVER/<id>                      imagem com o nome do HUB (ex.: SLUS-20230.png)
+ *   <casa>/ART/<SERIAL_OPL>_COV            pasta ART do OPL no dispositivo do HUB
+ *   <disp. do jogo>/ART/<SERIAL_OPL>_COV   ART do OPL no dispositivo do jogo, se for outra pasta
+ *   <casa>/covers/<id>                     pasta antiga em minusculas
+ * Sem serial: so <casa>/COVER/<id> e <casa>/ART/<id>_COV. */
+static int covers_import_local(const GameItem *g, const char *id, int is_square)
+{
+    const char *home = covers_home();
+    char opl[32] = "";
+    int serial = (g && covers_is_valid_serial(g->game_id));
+    if (serial) covers_serial_to_opl(g->game_id, opl, sizeof(opl));
+
+    char dirs[4][288], bases[4][112];
+    int n = 0;
+    snprintf(dirs[n], sizeof(dirs[n]), "%s/COVER", home);
+    snprintf(bases[n], sizeof(bases[n]), "%s", id);
+    n++;
+    snprintf(dirs[n], sizeof(dirs[n]), "%s/ART", home);
+    snprintf(bases[n], sizeof(bases[n]), "%s_COV", serial ? opl : id);
+    n++;
+    if (serial) {
+        const char *colon = strchr(g->path, ':');
+        size_t dlen = colon ? (size_t)(colon - g->path) + 1 : 0;
+        if (dlen > 0 && dlen < 16 && (strncmp(g->path, "mass", 4) == 0 || strncmp(g->path, "mmce", 4) == 0)) {
+            snprintf(dirs[n], sizeof(dirs[n]), "%.*s/ART", (int)dlen, g->path);
+            if (strcasecmp(dirs[n], dirs[1]) != 0) {
+                snprintf(bases[n], sizeof(bases[n]), "%s_COV", opl);
+                n++;
+            }
+        }
+        snprintf(dirs[n], sizeof(dirs[n]), "%s/covers", home);
+        snprintf(bases[n], sizeof(bases[n]), "%s", id);
+        n++;
+    }
+
+    static const char *const exts[2] = { "png", "jpg" };
+    for (int d = 0; d < n && !s_covers_stop; d++) {
+        for (int e = 0; e < 2 && !s_covers_stop; e++) {
+            char path[416];
+            int pn = snprintf(path, sizeof(path), "%s/%s.%s", dirs[d], bases[d], exts[e]);
+            if (pn <= 0 || pn >= (int)sizeof(path)) continue; /* caminho cortado: nao abre */
+            if (covers_import_image(path, id, is_square)) return 1;
+        }
+    }
+    return 0;
+}
+
+/* Capa gravada: so o card desse jogo volta para a fila. Antes, s_covers_rev++ fazia todo card visivel
+ * reler o seu arquivo a cada capa gravada. */
+static void covers_refresh_slots(const char *id)
+{
+    if (s_cover_lock >= 0) WaitSema(s_cover_lock);
+    for (int i = 0; i < COVERS_CACHE_SLOTS; i++) {
+        CoverCacheSlot *s = &s_cover_cache[i];
+        char sid[96];
+        if (s->state == COVER_SLOT_EMPTY || s->is_emu) continue;
+        if (!covers_key_to_id(s->game_id, sid, sizeof(sid)) || strcasecmp(sid, id) != 0) continue;
+        if (s->pix) {
+            covers_free(s->pix);
+            s->pix = NULL;
+        }
+        s->state = COVER_SLOT_EMPTY;
+        s->rev = 0;
+    }
+    if (s_cover_lock >= 0) SignalSema(s_cover_lock);
+    if (s_cover_sema >= 0) SignalSema(s_cover_sema);
+}
+
+/* Jogos PS2 (modelo NULD): a capa existe se <casa>/COVER/<id>_s.c16 existe com o tamanho certo.
+ * 1 arquivo. Pega a trava do SIO2 sozinha: nao chamar com ela presa. */
+int covers_has_cover(const char *key, int is_square)
+{
+    char id[96];
+    if (!covers_key_to_id(key, id, sizeof(id))) return 0;
+    int bus = sio2_path_uses_bus(covers_home());
+    if (bus) sio2_lock();
+    int has = covers_c16_exists(id, is_square);
+    if (bus) sio2_unlock();
+    return has;
+}
 
 /* ─── Busca Manual (Acionada no Menu de Opções do Triângulo) ───────────────── */
 int covers_manual_search(const char *game_id, int platform, char *out_msg, size_t msg_sz)
@@ -1206,9 +1469,8 @@ int covers_manual_search(const char *game_id, int platform, char *out_msg, size_
     }
     if (s_cover_lock >= 0) SignalSema(s_cover_lock);
 
-    /* 2. Checa se o PNG já está na pasta COVER */
-    int sq = (platform == PLATFORM_PS1 || platform == PLATFORM_APPS);
-    if (covers_has_cover(game_id, sq)) {
+    /* 2. Checa se o PNG já está na pasta COVER (busca antiga: este menu e o de PS1 do modo emulador) */
+    if (covers_has_cover_search(game_id)) {
         s_covers_rev++;
         if (s_cover_sema >= 0) SignalSema(s_cover_sema);
         if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n("cover.found"));
@@ -1257,6 +1519,70 @@ int covers_manual_search(const char *game_id, int platform, char *out_msg, size_
         if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n("cover.net_error"));
     }
     return 0;
+}
+
+/* Busca manual do menu do jogo PS2 (modelo NULD): 1) ja tem o .c16 em <casa>/COVER; 2) converte a
+ * imagem local; 3) baixa do xlenore (.jpg, depois .png) e grava so o .c16. Roda na tarefa principal,
+ * como a busca antiga. */
+int covers_manual_search_game(const GameItem *g, char *out_msg, size_t msg_sz)
+{
+    const char *msg = "cover.not_found";
+    char key[GAMES_COVER_KEY_LEN], id[96];
+    int found = 0;
+
+    if (!g) goto out;
+    games_cover_key(g, key, sizeof(key));
+    if (!covers_key_to_id(key, id, sizeof(id))) goto out;
+    int sq = (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS);
+
+    covers_failure_cache_remove("PS2", id);
+    if (strcasecmp(g->game_id, id) != 0) covers_failure_cache_remove("PS2", g->game_id);
+
+    if (covers_has_cover(key, sq) || covers_import_local(g, id, sq)) {
+        covers_refresh_slots(id);
+        msg = "cover.found";
+        found = 1;
+        goto out;
+    }
+    if (!covers_is_valid_serial(g->game_id)) goto out; /* sem serial nao ha o que baixar */
+    if (!net_manager_is_connected()) {
+        msg = "cover.net_error";
+        goto out;
+    }
+
+    int max_buf = 1 << 20;
+    char *net_buf = malloc(max_buf);
+    if (!net_buf) goto out;
+    char req_path[160];
+    int body_off = 0, body_len = 0;
+    snprintf(req_path, sizeof(req_path), "/xlenore/ps2-covers/main/covers/default/%s.jpg", id);
+    int status = https_get("raw.githubusercontent.com", req_path, net_buf, max_buf, &body_off, &body_len);
+    if (status == 404) {
+        snprintf(req_path, sizeof(req_path), "/xlenore/ps2-covers/main/covers/default/%s.png", id);
+        status = https_get("raw.githubusercontent.com", req_path, net_buf, max_buf, &body_off, &body_len);
+    }
+    int r = 0;
+    if (status == 200 && body_len > 1024)
+        r = covers_save_image_as_c16(id, net_buf + body_off, (size_t)body_len, sq);
+    free(net_buf);
+
+    if (r > 0) {
+        covers_refresh_slots(id);
+        log_info("covers_mgr: busca manual: capa de %s gravada em %s/COVER", id, covers_home());
+        msg = "cover.found";
+        found = 1;
+    } else if (status == 200) {
+        if (r < 0) covers_failure_cache_add("PS2", id, "DECODE_FAIL");
+        log_warn("covers_mgr: busca manual: %s baixada mas %s", id, r < 0 ? "nao decodificada" : "nao gravada");
+    } else if (status == 404) {
+        covers_failure_cache_add("PS2", id, "404_NOT_FOUND");
+    } else {
+        msg = "cover.net_error";
+    }
+
+out:
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n(msg));
+    return found;
 }
 
 static void *try_load_cached_c16(const char *serial, int is_big, int is_square, int *out_w, int *out_h)
@@ -1336,6 +1662,10 @@ void *covers_load_c16_dim(const char *serial, int is_big, int is_square, int *ou
     char found_path[512] = "";
     FILE *f = covers_find_file(serial, found_path, sizeof(found_path));
     if (!f) return NULL;
+    if (s_covers_stop) { /* partida de jogo: nao le a imagem inteira */
+        fclose(f);
+        return NULL;
+    }
 
     setvbuf(f, NULL, _IONBF, 0);
     fseek(f, 0, SEEK_END);
@@ -1413,16 +1743,26 @@ void covers_frame_tick(void)
 }
 
 /* Thread trabalhadora assíncrona para leitura de capas sem travar o renderizador */
+/* Ponto de parada do carregador: so e chamado onde nao ha trava presa (nem s_cover_lock, nem
+ * SIO2, nem acesso a arquivo em andamento). Dai em diante a thread pode ser apagada. */
+static void cover_loader_park(void)
+{
+    s_loader_parked = 1;
+    for (;;) SleepThread();
+}
+
 static void cover_loader_thread(void *arg)
 {
     (void)arg;
     for (;;) {
+        if (s_covers_stop) cover_loader_park();
         WaitSema(s_cover_sema);
 
         for (;;) {
+            if (s_covers_stop) cover_loader_park(); /* entre uma capa e outra */
             int found_idx = -1;
             char serial[128];
-            int is_big = 0, is_square = 0;
+            int is_big = 0, is_square = 0, is_emu = 0;
 
             if (s_cover_lock >= 0) WaitSema(s_cover_lock);
             for (int i = 0; i < COVERS_CACHE_SLOTS; i++) {
@@ -1439,6 +1779,7 @@ static void cover_loader_thread(void *arg)
                     serial[sizeof(serial) - 1] = '\0';
                     is_big = slot->is_big;
                     is_square = slot->is_square;
+                    is_emu = slot->is_emu;
                     break;
                 }
             }
@@ -1448,9 +1789,31 @@ static void cover_loader_thread(void *arg)
                 break; /* Fila vazia */
             }
 
-            /* Carrega do disco ou importa de ART/ (executado fora do lock) */
+            /* Le do disco (executado fora do lock). Capas no MMCE/MX4SIO: uma tarefa por vez no SIO2
+             * (mesma trava da varredura de jogos) */
             int w = 0, h = 0;
-            void *pix = covers_load_c16_dim(serial, is_big, is_square, &w, &h);
+            static int s_logged_loads = 0;
+            int log_this = (s_logged_loads < 3); /* so as primeiras, para achar travamento sem encher o log */
+            if (log_this) { s_logged_loads++; log_info("Jogos: capa %s inicio", serial); }
+            void *pix = NULL;
+            if (is_emu) {
+                /* Modo emulador: busca antiga, fora da mudanca da pasta COVER */
+                int bus = sio2_path_uses_bus(get_active_root());
+                if (bus) sio2_lock();
+                pix = covers_load_c16_dim(serial, is_big, is_square, &w, &h);
+                if (bus) sio2_unlock();
+            } else {
+                /* Jogos PS2: so <casa>/COVER/<id>[_s].c16, 1 arquivo (modelo NULD). Sem ele, capa generica;
+                 * imagens sao convertidas pela tarefa de capas, nunca aqui. */
+                char id[96];
+                if (covers_key_to_id(serial, id, sizeof(id))) {
+                    int bus = sio2_path_uses_bus(covers_home());
+                    if (bus) sio2_lock();
+                    pix = covers_load_home_c16(id, is_big, is_square, &w, &h);
+                    if (bus) sio2_unlock();
+                }
+            }
+            if (log_this) log_info("Jogos: capa %s fim (%s)", serial, pix ? "ok" : "sem capa");
 
             if (s_cover_lock >= 0) WaitSema(s_cover_lock);
             CoverCacheSlot *slot = &s_cover_cache[found_idx];
@@ -1473,25 +1836,8 @@ static void cover_loader_thread(void *arg)
     }
 }
 
-void covers_mgr_init(void)
+static void cover_loader_start(void)
 {
-    static int s_initialized = 0;
-    if (s_initialized) return;
-    s_initialized = 1;
-
-    covers_failure_cache_load();
-    covers_failure_cache_clear_type("POPS");
-    covers_failure_cache_clear_type("PS1");
-    covers_failure_cache_clear_type("EMU");
-    covers_count_legacy_c16();
-    covers_migrate_emu_pngs();
-
-    ee_sema_t sema = { .init_count = 0, .max_count = 1 };
-    s_cover_sema = CreateSema(&sema);
-
-    ee_sema_t lock = { .init_count = 1, .max_count = 1 };
-    s_cover_lock = CreateSema(&lock);
-
     ee_thread_t th = {
         .func             = cover_loader_thread,
         .stack            = s_cover_loader_stack,
@@ -1509,9 +1855,37 @@ void covers_mgr_init(void)
     }
 }
 
+void covers_mgr_init(void)
+{
+    static int s_initialized = 0;
+    if (s_initialized) return;
+    s_initialized = 1;
+
+    covers_failure_cache_load();
+    covers_failure_cache_clear_type("POPS");
+    covers_failure_cache_clear_type("PS1");
+    covers_failure_cache_clear_type("EMU");
+    /* A contagem de .c16 (so um numero no log) e a migracao de PNGs de emulador sairam daqui: rodavam
+     * na tarefa principal ao iniciar o HUB, lendo a pasta COVER inteira. A migracao agora roda uma vez
+     * por boot na tarefa de capas (covers_dl_thread). */
+
+    ee_sema_t sema = { .init_count = 0, .max_count = 1 };
+    s_cover_sema = CreateSema(&sema);
+
+    ee_sema_t lock = { .init_count = 1, .max_count = 1 };
+    s_cover_lock = CreateSema(&lock);
+
+    cover_loader_start();
+
+    /* Conferencia e conversao das capas dos jogos PS2 (pasta COVER, modelo NULD): agendada para os 60 s
+     * de boot, mesmo com o download desligado (so a rede depende da opcao). */
+    covers_start_downloader();
+}
+
 void *covers_get_texture(const char *serial, int is_big, int is_square, int *out_w, int *out_h)
 {
     if (!serial || !serial[0]) return NULL;
+    if (g_games_diag) return NULL; /* modo diagnostico (L1): nao le capas */
 
     covers_mgr_init();
 
@@ -1599,6 +1973,7 @@ void *covers_get_texture(const char *serial, int is_big, int is_square, int *out
         target->game_id[sizeof(target->game_id) - 1] = '\0';
         target->is_big = is_big;
         target->is_square = is_square;
+        target->is_emu = games_is_emulator_mode();
         target->pix = NULL;
         target->w = 0;
         target->h = 0;
@@ -1618,7 +1993,7 @@ void *covers_get_texture(const char *serial, int is_big, int is_square, int *out
 /* ─── Downloader em background via GitHub (xlenore / RetroArch) ─────────────── */
 
 static char s_dl_stack[65536] __attribute__((aligned(16)));
-static int  s_dl_tid = -1;
+static volatile int s_dl_tid = -1; /* a propria thread zera ao sair: covers_shutdown espera isso */
 static volatile int s_dl_running = 0;
 static volatile int s_dl_rescan_needed = 0;
 
@@ -1633,7 +2008,7 @@ void covers_tick(float dt)
 
     if (s_covers_uptime >= 60.0f && s_covers_dl_scheduled) {
         s_covers_dl_scheduled = 0;
-        log_info("covers_dl: 60 segundos de boot atingidos! Disparando downloader de capas...");
+        log_info("covers_dl: 60 segundos de boot atingidos; iniciando a tarefa de capas (conferencia e conversao; download so se ligado)...");
         covers_start_downloader();
     }
 }
@@ -1895,6 +2270,7 @@ typedef struct {
 static void emu_count_missing_cb(const EmuConsole *c, const char *rom_filename, const char *game_id, const char *clean_title, void *userdata)
 {
     (void)clean_title;
+    if (!s_dl_running) return; /* partida de jogo: para de verificar */
     EmuCountCtx *cnt = (EmuCountCtx *)userdata;
     cnt->total_roms++;
 
@@ -2192,10 +2568,97 @@ int covers_manual_search_emu(const char *console_id, const char *rom_filename, c
     }
 }
 
+/* Jogos sem imagem local nesta sessao: a conversao e tentada uma vez por boot, como o art_import do NULD
+ * (que roda uma vez). A tarefa de capas roda de novo a cada entrada em Meus Jogos; sem isto, cada entrada
+ * repetiria as ate 8 aberturas de cada jogo sem capa. A busca manual (menu do jogo) tenta de novo.
+ * So a tarefa de capas usa esta lista. Cheia, so deixa de lembrar (tenta de novo, como antes). */
+#define COVERS_NOIMG_MAX 512
+static unsigned s_noimg[COVERS_NOIMG_MAX];
+static int s_noimg_n = 0;
+static int s_emu_pngs_migrated = 0;
+
+static unsigned covers_id_hash(const char *s)
+{
+    unsigned h = 2166136261u; /* FNV-1a, sem diferenca de maiusculas (FAT) */
+    while (*s) {
+        h ^= (unsigned char)tolower((unsigned char)*s++);
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static int covers_noimg_has(const char *id)
+{
+    unsigned h = covers_id_hash(id);
+    for (int i = 0; i < s_noimg_n; i++)
+        if (s_noimg[i] == h) return 1;
+    return 0;
+}
+
+static void covers_noimg_add(const char *id)
+{
+    if (s_noimg_n < COVERS_NOIMG_MAX) s_noimg[s_noimg_n++] = covers_id_hash(id);
+}
+
+/* Le um arquivo do compartilhamento SMB inteiro para buf (ate max bytes). Devolve o tamanho ou 0.
+ * Nao toca no disco local: smb_manager_download_file abre o destino local antes de procurar no
+ * servidor (smb_manager.c:400 contra :423), entao cada nome inexistente criava e apagava um arquivo
+ * em <casa>/COVER e gravava um erro no log. */
+static int covers_smb_read(const char *rel, char *buf, int max)
+{
+    SmbStreamFile *sf = smb_manager_stream_open(rel);
+    if (!sf) return 0;
+    uint64_t sz = smb_manager_stream_size(sf);
+    int got = 0;
+    if (sz > 1024 && sz <= (uint64_t)max) {
+        while (got < (int)sz && s_dl_running) {
+            int r = smb_manager_stream_read(sf, buf + got, (size_t)((int)sz - got));
+            if (r <= 0) break;
+            got += r;
+        }
+        if (got != (int)sz) got = 0;
+    }
+    smb_manager_stream_close(sf);
+    return got;
+}
+
+/* Capa no compartilhamento SMB (ex.: pasta ART do OPL), com os mesmos nomes de antes: le para a memoria
+ * e grava so o par .c16 em <casa>/COVER. 1 = convertida. */
+static int covers_import_from_smb(const char *game_id, const char *id, int is_square, char *buf, int max)
+{
+    char c_opl[32];
+    covers_serial_to_opl(game_id, c_opl, sizeof(c_opl));
+    const char *smb_serials[] = { id, c_opl, NULL };
+    const char *smb_dirs[] = { "ART", "covers", "COVER", NULL };
+    const char *smb_exts[] = { "jpg", "png", "JPG", "PNG", NULL };
+
+    for (int s = 0; smb_serials[s] && s_dl_running; s++) {
+        for (int d = 0; smb_dirs[d] && s_dl_running; d++) {
+            for (int e = 0; smb_exts[e] && s_dl_running; e++) {
+                for (int cov = 1; cov >= 0; cov--) { /* 1: com _COV (padrao do OPL); 0: sem */
+                    char smb_test[320];
+                    snprintf(smb_test, sizeof(smb_test), "%s/%s%s.%s", smb_dirs[d], smb_serials[s],
+                             cov ? "_COV" : "", smb_exts[e]);
+                    int n = covers_smb_read(smb_test, buf, max);
+                    if (n <= 0) continue;
+                    int r = covers_save_image_as_c16(id, buf, (size_t)n, is_square);
+                    if (r > 0) {
+                        log_info("covers_dl: Capa importada do compartilhamento SMB: %s", smb_test);
+                        return 1;
+                    }
+                    log_warn("covers_dl: %s do SMB nao convertida (%s)", smb_test,
+                             r < 0 ? "formato nao lido" : "falha ao gravar");
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 static void covers_dl_thread(void *arg)
 {
     (void)arg;
-    log_info("covers_dl: thread iniciada, verificando capas locais...");
+    log_info("covers_dl: thread iniciada, conferindo capas locais...");
 
     do {
         s_dl_rescan_needed = 0;
@@ -2207,9 +2670,16 @@ static void covers_dl_thread(void *arg)
         const char *emu_console = is_emu ? games_get_emulator_console() : NULL;
 
         if (is_emu && emu_console && emu_console[0]) {
-            /* Modo Emulador: conta capas de ROMs faltantes para o console ativo */
+            /* Modo Emulador: conta capas de ROMs faltantes para o console ativo (so com o download ligado;
+             * a conferencia/conversao da pasta COVER e so dos jogos PS2) */
+            const LauncherConfig *ecfg = ini_get();
+            if (!ecfg || !ecfg->cover_download) {
+                s_dl_state = 0;
+                continue;
+            }
             EmuCountCtx cnt = {0, 0};
             emu_for_each_rom_console(emu_console, emu_count_missing_cb, &cnt);
+            if (!s_dl_running) break; /* partida de jogo */
             s_dl_total = cnt.missing_covers;
 
             if (s_dl_total == 0) {
@@ -2222,25 +2692,70 @@ static void covers_dl_thread(void *arg)
             log_info("covers_dl: [%s] %d capa(s) faltante(s) de %d ROM(s). Verificando conexao...",
                      emu_console, s_dl_total, cnt.total_roms);
         } else {
-            /* Modo PS2 (Meus Jogos): conta capas de jogos PS2 faltantes */
+            /* Jogos PS2 (modelo NULD, 1.0.85): cada jogo tem um lugar so, <casa>/COVER/<id>.c16 e _s.c16.
+             * 1) confere com 1 fopen; 2) sem capa, converte uma vez a imagem local; 3) o resto vai para o
+             * download, so com a opcao ligada. Cada acesso a arquivo usa a trava do SIO2 do dispositivo. */
+            const char *home = covers_home();
+            int bus = sio2_path_uses_bus(home);
             int total_games = games_get_count(PLATFORM_ALL);
-            int games_missing = 0;
+            int games_missing = 0, checked = 0, present = 0, imported = 0;
 
-            for (int i = 0; i < total_games; i++) {
-                const GameItem *g = games_get_at(PLATFORM_ALL, i);
-                if (!g || !g->game_id[0]) continue;
-                if (!covers_is_valid_serial(g->game_id)) continue;
-                int sq = (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS);
-                char dash[32];
-                covers_serial_to_dash(g->game_id, dash, sizeof(dash));
-                char key[192];
-                snprintf(key, sizeof(key), "%s|%s", g->game_id, g->filename);
-                if (!covers_has_cover(key, sq) && !covers_failure_cache_has("PS2", dash)) {
-                    games_missing++;
-                }
+            if (!s_emu_pngs_migrated) {
+                /* Uma vez por boot, aqui e nao mais na tarefa principal ao iniciar o HUB */
+                s_emu_pngs_migrated = 1;
+                watchdog_step_dl("migrando PNGs de emulador");
+                /* a migracao le get_active_root() e, fora do boot pelo MMCE, mass0: (covers_migrate_emu_pngs) */
+                int bus_mig = bus || sio2_path_uses_bus(get_active_root()) || sio2_path_uses_bus("mass0:");
+                if (bus_mig) sio2_lock();
+                covers_migrate_emu_pngs();
+                if (bus_mig) sio2_unlock();
             }
 
+            clock_t t_check = clock();
+            for (int i = 0; i < total_games && s_dl_running; i++) {
+                const GameItem *g = games_get_at(PLATFORM_ALL, i);
+                char key[GAMES_COVER_KEY_LEN], id[96];
+                if (!g) continue;
+                games_cover_key(g, key, sizeof(key)); /* a mesma chave da tela */
+                if (!covers_key_to_id(key, id, sizeof(id))) continue;
+                int sq = (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS);
+                checked++;
+                watchdog_step_dl("conferindo capa em COVER (1 arquivo)");
+                if (bus) sio2_lock();
+                int has = covers_c16_exists(id, sq);
+                if (bus) sio2_unlock();
+                if (has) {
+                    present++;
+                    continue;
+                }
+                if (!covers_noimg_has(id)) {
+                    watchdog_step_dl("convertendo imagem local para .c16");
+                    if (covers_import_local(g, id, sq)) {
+                        imported++;
+                        covers_refresh_slots(id);
+                        continue;
+                    }
+                    if (!s_covers_stop) covers_noimg_add(id);
+                }
+                if (!covers_is_valid_serial(g->game_id)) continue; /* sem serial nao ha o que baixar */
+                watchdog_step_dl("verificando cache de falhas");
+                if (covers_failure_cache_has("PS2", id)) continue;
+                games_missing++;
+            }
+            watchdog_step_dl("conferencia concluida");
+            log_info("covers_dl: conferencia em %s/COVER: %d jogos em %d ms (%d com capa, %d convertidas de imagem, %d para baixar)",
+                     home, checked, covers_ms_since(t_check), present, imported, games_missing);
+            if (!s_dl_running) break; /* partida de jogo */
+
             s_dl_total = games_missing;
+
+            const LauncherConfig *dcfg = ini_get();
+            if (!dcfg || !dcfg->cover_download) {
+                if (games_missing > 0)
+                    log_info("covers_dl: download de capas desligado; %d jogo(s) ficam com a capa generica.", games_missing);
+                s_dl_state = 0;
+                continue;
+            }
 
             if (s_dl_total == 0) {
                 log_info("covers_dl: todas as capas de jogos estao presentes ou em cache de falhas (%d jogos).", total_games);
@@ -2262,7 +2777,10 @@ static void covers_dl_thread(void *arg)
                 }
                 usleep(500000);
             }
+            if (!has_net) has_net = net_manager_is_connected(); /* conectou durante a ultima espera */
         }
+
+        if (!s_dl_running) break; /* partida de jogo */
 
         if (s_dl_rescan_needed) {
             continue;
@@ -2295,9 +2813,10 @@ static void covers_dl_thread(void *arg)
             };
             emu_for_each_rom_console(emu_console, process_emu_rom_cover_cb, &dl_ctx);
         } else {
-            /* Processa jogos PlayStation / Apps */
+            /* Processa jogos PlayStation / Apps: grava so o par .c16 em <casa>/COVER */
             int total_games = games_get_count(PLATFORM_ALL);
             const char *cover_host = "raw.githubusercontent.com";
+            int bus_home = sio2_path_uses_bus(covers_home());
 
             for (int i = 0; i < total_games && s_dl_running && !s_dl_rescan_needed; i++) {
                 const GameItem *g = games_get_at(PLATFORM_ALL, i);
@@ -2307,11 +2826,14 @@ static void covers_dl_thread(void *arg)
                 int is_ps1 = (g->platform == PLATFORM_PS1);
                 int sq = (is_ps1 || g->platform == PLATFORM_APPS);
                 char dash[32];
-                covers_serial_to_dash(g->game_id, dash, sizeof(dash));
-                char key[192];
-                snprintf(key, sizeof(key), "%s|%s", g->game_id, g->filename);
+                covers_serial_to_dash(g->game_id, dash, sizeof(dash)); /* = nome da capa (covers_key_to_id) */
 
-                if (covers_has_cover(key, sq)) continue;
+                /* 1 arquivo: a capa pode ter chegado pela conversao ou pela busca manual desde a conferencia */
+                watchdog_step_dl("conferindo capa antes de baixar (1 arquivo)");
+                if (bus_home) sio2_lock();
+                int has_now = covers_c16_exists(dash, sq);
+                if (bus_home) sio2_unlock();
+                if (has_now) continue;
                 if (covers_failure_cache_has("PS2", dash)) continue;
 
                 if (net_manager_is_connected()) {
@@ -2364,45 +2886,12 @@ static void covers_dl_thread(void *arg)
                     }
 
                     if (!downloaded && covers_is_valid_serial(g->game_id) && smb_manager_is_connected()) {
-                        /* Tenta importar capa existente do compartilhamento de rede SMB (ex: pasta ART do OPL) */
-                        char c_opl[32];
-                        covers_serial_to_opl(g->game_id, c_opl, sizeof(c_opl));
-                        const char *smb_serials[] = { dash, c_opl, NULL };
-                        const char *smb_dirs[] = { "ART", "covers", "COVER", NULL };
-                        const char *smb_exts[] = { "jpg", "png", "JPG", "PNG", NULL };
-
-                        const char *save_root = get_active_root();
-                        char local_dir[256];
-                        snprintf(local_dir, sizeof(local_dir), "%s/COVER", save_root ? save_root : "mass:");
-                        ensure_dir_exists(local_dir);
-
-                        for (int sidx = 0; smb_serials[sidx] && !downloaded; sidx++) {
-                            const char *ser = smb_serials[sidx];
-                            for (int didx = 0; smb_dirs[didx] && !downloaded; didx++) {
-                                for (int eidx = 0; smb_exts[eidx] && !downloaded; eidx++) {
-                                    char smb_test[320];
-                                    char local_dst[512];
-                                    /* 1. Com sufixo _COV (padrão OPL) */
-                                    snprintf(smb_test, sizeof(smb_test), "%s/%s_COV.%s", smb_dirs[didx], ser, smb_exts[eidx]);
-                                    snprintf(local_dst, sizeof(local_dst), "%s/%s.%s", local_dir, dash, smb_exts[eidx]);
-                                    if (smb_manager_download_file(smb_test, local_dst, NULL) == 0) {
-                                        s_dl_got++;
-                                        s_covers_rev++;
-                                        downloaded = 1;
-                                        log_info("covers_dl: Capa importada com sucesso do compartilhamento SMB: %s", smb_test);
-                                        break;
-                                    }
-                                    /* 2. Sem sufixo _COV */
-                                    snprintf(smb_test, sizeof(smb_test), "%s/%s.%s", smb_dirs[didx], ser, smb_exts[eidx]);
-                                    if (smb_manager_download_file(smb_test, local_dst, NULL) == 0) {
-                                        s_dl_got++;
-                                        s_covers_rev++;
-                                        downloaded = 1;
-                                        log_info("covers_dl: Capa importada com sucesso do compartilhamento SMB: %s", smb_test);
-                                        break;
-                                    }
-                                }
-                            }
+                        /* Capa existente no compartilhamento SMB (ex.: pasta ART do OPL): le para a memoria e
+                         * grava so o par .c16 (antes baixava a imagem crua para COVER, relida a cada exibicao) */
+                        watchdog_step_dl("procurando capa no SMB");
+                        if (covers_import_from_smb(g->game_id, dash, sq, net_buf, max_buf)) {
+                            s_dl_got++;
+                            downloaded = 1;
                         }
                     }
 
@@ -2421,13 +2910,19 @@ static void covers_dl_thread(void *arg)
                         }
 
                         if (status == 200 && body_len > 1024) {
-                            const char *save_root = get_active_root();
-                            int is_sq = (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS) ? 1 : 0;
-                            covers_save_downloaded_as_c16(save_root, dash, (unsigned char *)net_buf + body_off, body_len, is_sq);
-                            s_dl_got++;
-                            s_covers_rev++;
-                            downloaded = 1;
-                            log_info("covers_dl: Capa salva em .c16 para %s (%s, %d bytes)", g->title, dash, body_len);
+                            int r = covers_save_image_as_c16(dash, net_buf + body_off, (size_t)body_len, sq);
+                            if (r > 0) {
+                                s_dl_got++;
+                                downloaded = 1;
+                                log_info("covers_dl: Capa salva em .c16 para %s (%s, %d bytes)", g->title, dash, body_len);
+                            } else if (r < 0) {
+                                /* imagem que nao decodifica: nao baixar de novo a cada boot */
+                                covers_failure_cache_add("PS2", dash, "DECODE_FAIL");
+                                log_warn("covers_dl: %s baixada (%d bytes) mas nao decodificada; registrada no cache de falhas",
+                                         dash, body_len);
+                            } else {
+                                log_warn("covers_dl: falha ao gravar a capa de %s em %s/COVER", dash, covers_home());
+                            }
                         } else if (status == 404) {
                             covers_failure_cache_add("PS2", dash, "404_NOT_FOUND");
                             log_info("covers_dl: %s nao encontrada (404), adicionada ao cache de falhas", dash);
@@ -2437,22 +2932,8 @@ static void covers_dl_thread(void *arg)
                     }
 
                     if (downloaded) {
-                        /* Invalida slots de textura correspondentes para atualizar a tela na hora */
-                        if (s_cover_lock >= 0) WaitSema(s_cover_lock);
-                        for (int s = 0; s < COVERS_CACHE_SLOTS; s++) {
-                            if (strstr(s_cover_cache[s].game_id, dash) != NULL ||
-                                strstr(s_cover_cache[s].game_id, g->game_id) != NULL ||
-                                (g->title[0] && strstr(s_cover_cache[s].game_id, g->title) != NULL)) {
-                                if (s_cover_cache[s].pix) {
-                                    covers_free(s_cover_cache[s].pix);
-                                    s_cover_cache[s].pix = NULL;
-                                }
-                                s_cover_cache[s].state = COVER_SLOT_EMPTY;
-                                s_cover_cache[s].rev = 0;
-                            }
-                        }
-                        if (s_cover_lock >= 0) SignalSema(s_cover_lock);
-                        if (s_cover_sema >= 0) SignalSema(s_cover_sema);
+                        /* So o card deste jogo rele o arquivo (antes eram todos os cards visiveis) */
+                        covers_refresh_slots(dash);
                     }
                 }
 
@@ -2474,19 +2955,23 @@ static void covers_dl_thread(void *arg)
 
 void covers_start_downloader(void)
 {
-    const LauncherConfig *cfg = ini_get();
-    if (!cfg || !cfg->cover_download) {
-        return;
-    }
+    /* 1.0.85: roda tambem com o download desligado (conferencia e conversao da pasta COVER); dentro da
+     * tarefa, so a parte de rede depende de cover_download. Modo diagnostico (L1): sem capas. */
+    if (g_games_diag) return;
 
     if (s_covers_uptime < 60.0f) {
+        if (!s_covers_dl_scheduled)
+            log_info("covers_dl: HUB ligado ha %.1fs (< 60s); conferencia de capas agendada para os 60s.", s_covers_uptime);
         s_covers_dl_scheduled = 1;
-        log_info("covers_dl: HUB inicializado ha %.1fs (< 60s). Download automatico de capas agendado para os 60s.", s_covers_uptime);
         return;
     }
 
     if (s_dl_running) {
         s_dl_rescan_needed = 1;
+        return;
+    }
+    if (s_dl_tid >= 0) { /* a anterior ainda esta saindo e usa a mesma pilha: covers_tick tenta de novo */
+        s_covers_dl_scheduled = 1;
         return;
     }
 
@@ -2497,7 +2982,9 @@ void covers_start_downloader(void)
         .stack            = s_dl_stack,
         .stack_size       = sizeof(s_dl_stack),
         .gp_reg           = &_gp,
-        .initial_priority = 0x48 /* Prioridade moderada, abaixo da UI (0x30) */
+        /* abaixo do carregador da tela (0x48): no EE prioridades iguais nao se revezam, e a conversao
+         * (decodificar JPEG/PNG) nao pode segurar a capa que a tela pediu; acima do SaveIcon (0x50) */
+        .initial_priority = 0x4C
     };
 
     s_dl_tid = CreateThread(&th);
@@ -2510,18 +2997,72 @@ void covers_start_downloader(void)
     }
 }
 
+void covers_network_ready(void)
+{
+    /* Baixando = estado 2 com o total ja contado (s_dl_total volta a 0 no comeco de cada conferencia) */
+    int downloading = (s_dl_state == 2 && s_dl_total > 0);
+    if (s_dl_running && !downloading) return;
+    covers_start_downloader();
+}
+
+#define COVERS_STOP_MAX_MS 10000
+
+static int covers_ms_since(clock_t t0)
+{
+    return (int)(((long long)(clock() - t0) * 1000) / CLOCKS_PER_SEC);
+}
+
 void covers_shutdown(void)
 {
+    /* Partida (launch_stop_tasks). As tarefas param sozinhas num ponto sem trava e so entao sao
+     * apagadas. Antes eram derrubadas com TerminateThread no meio de um acesso a arquivo: as travas
+     * do SIO2 e do fileXio ficavam presas e o HUB travava (foto do vigia, 1.0.83). A principal
+     * dorme enquanto espera: com prioridade 1, sem ceder, as tarefas nunca chegariam ao ponto. */
     s_covers_dl_scheduled = 0;
+    s_covers_stop = 1;
+    s_dl_running = 0;
+    if (s_cover_sema >= 0) SignalSema(s_cover_sema); /* acorda o carregador se estiver sem trabalho */
+
+    /* Download de capas: a propria thread sai pelo fim normal e zera s_dl_tid */
     if (s_dl_tid >= 0) {
-        TerminateThread(s_dl_tid);
-        DeleteThread(s_dl_tid);
-        s_dl_tid = -1;
-        s_dl_running = 0;
+        clock_t t0 = clock();
+        while (s_dl_tid >= 0 && covers_ms_since(t0) < COVERS_STOP_MAX_MS) usleep(10000);
+        if (s_dl_tid < 0) {
+            log_info("Partida: download de capas parou sozinho em %d ms", covers_ms_since(t0));
+        } else {
+            log_warn("Partida: download de capas nao parou em %d ms (tid=%d); segue sem ser derrubado",
+                     covers_ms_since(t0), s_dl_tid);
+        }
     }
+
+    /* Carregador de capas: para em cover_loader_park() e entao e apagado */
     if (s_cover_loader_tid >= 0) {
+        clock_t t0 = clock();
+        while (!s_loader_parked && covers_ms_since(t0) < COVERS_STOP_MAX_MS) usleep(10000);
+        int tid = s_cover_loader_tid;
+        if (s_loader_parked) {
+            TerminateThread(tid); /* parado em SleepThread, sem trava nenhuma */
+            DeleteThread(tid);
+            s_cover_loader_tid = -1;
+            log_info("Partida: tarefa de capas parada com seguranca em %d ms (tid=%d)", covers_ms_since(t0), tid);
+        } else {
+            log_warn("Partida: tarefa de capas nao parou em %d ms (tid=%d); segue sem ser derrubada",
+                     covers_ms_since(t0), tid);
+        }
+    }
+}
+
+void covers_resume(void)
+{
+    if (!s_covers_stop) return;
+    s_covers_stop = 0;
+    if (s_loader_parked && s_cover_loader_tid >= 0) { /* parou depois do limite de espera */
         TerminateThread(s_cover_loader_tid);
         DeleteThread(s_cover_loader_tid);
         s_cover_loader_tid = -1;
     }
+    s_loader_parked = 0;
+    if (s_cover_loader_tid < 0) cover_loader_start();
+    s_covers_rev++; /* a leitura interrompida ficou marcada como "sem capa": os cards leem de novo */
+    covers_start_downloader();
 }

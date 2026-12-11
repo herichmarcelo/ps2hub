@@ -1,6 +1,8 @@
 #include "input/usb_pad_mgr.h"
 #include "input/libds34usb.h"
 #include "input/padfile.h"
+#include "irx/irx_modules.h"
+#include "util/ini.h"
 #include "util/log.h"
 
 #include <stdio.h>
@@ -17,6 +19,7 @@ static char s_pads_dir[256] = {0};
 static int s_port_status[2] = {0, 0};
 static int s_status_check_tick = 0;
 
+/* Depois da pasta PADS da casa do HUB (pads_home). Ate a 1.0.87 so havia esta lista, sem o MMCE. */
 static const char *s_search_roots[] = {
     "mass:/PADS",
     "mass0:/PADS",
@@ -30,65 +33,106 @@ static const char *s_search_roots[] = {
     NULL
 };
 
+#define PAD_FILES_MAX 32 /* arquivos .pad olhados na pasta; entram os PAD_DEFS_MAX primeiros validos */
+
+static const char *pads_home(void)
+{
+    static char dir[sizeof(s_pads_dir)];
+    if (!dir[0]) {
+        char home[240];
+        ini_boot_root(home, sizeof(home));
+        snprintf(dir, sizeof(dir), "%s%sPADS", home, strcmp(home, "host:") == 0 ? "" : "/");
+    }
+    return dir;
+}
+
 static int read_file_string(const char *path, char *buf, int max_size)
 {
+    int bus = sio2_path_uses_bus(path), n = -1;
+    if (bus)
+        sio2_lock();
     int fd = open(path, O_RDONLY);
-    if (fd < 0)
-        return -1;
-    int n = read(fd, buf, max_size - 1);
-    close(fd);
+    if (fd >= 0) {
+        n = read(fd, buf, max_size - 1);
+        close(fd);
+    }
+    if (bus)
+        sio2_unlock();
     if (n >= 0)
         buf[n] = '\0';
     return n;
 }
 
+/* Nomes dos perfis da pasta, ou -1 se ela nao existe. Le a lista inteira e fecha antes de abrir os arquivos. */
+static int list_profiles(const char *dir, char (*names)[32], int max)
+{
+    unsigned vid, pid;
+    int bus = sio2_path_uses_bus(dir), n = 0;
+    if (bus)
+        sio2_lock();
+    DIR *d = opendir(dir);
+    if (d != NULL) {
+        struct dirent *ent;
+        while (n < max && (ent = readdir(d)) != NULL) {
+            if (strlen(ent->d_name) < 32 && padFileId(ent->d_name, &vid, &pid) == 0)
+                strcpy(names[n++], ent->d_name);
+        }
+        closedir(d);
+    }
+    if (bus)
+        sio2_unlock();
+    return d != NULL ? n : -1;
+}
+
 static void scan_and_load_profiles(void)
 {
-    DIR *d = NULL;
-    char path[512];
+    char path[sizeof(s_pads_dir) + 33];
     char buf[4096];
     char err[96];
-    struct dirent *ent;
+    static char names[PAD_FILES_MAX][32];
     unsigned vid, pid;
 
     s_def_count = 0;
     s_pads_dir[0] = '\0';
 
-    for (int i = 0; s_search_roots[i] != NULL; i++) {
-        d = opendir(s_search_roots[i]);
-        if (d != NULL) {
-            strncpy(s_pads_dir, s_search_roots[i], sizeof(s_pads_dir) - 1);
-            break;
+    /* A primeira pasta com perfil; sem nenhuma, a primeira que existe (pode ter so GAMES/<jogo>.pad) */
+    const char *dir = pads_home(), *cand = dir;
+    int found = -1;
+    for (int i = 0; cand != NULL && found < 1; cand = s_search_roots[i++]) {
+        int n = list_profiles(cand, names, PAD_FILES_MAX);
+        if (n > found) {
+            found = n;
+            dir = cand;
         }
     }
 
-    if (d == NULL) {
-        log_info("USB PAD: Nenhuma pasta PADS/ encontrada no armazenamento.");
+    if (found < 0) {
+        log_info("USB PAD: Nenhuma pasta PADS/ encontrada no armazenamento (a primeira procurada foi %s).", pads_home());
         memset(s_menu_block, 0, sizeof(s_menu_block));
         return;
     }
 
+    snprintf(s_pads_dir, sizeof(s_pads_dir), "%s", dir);
     log_info("USB PAD: Carregando perfis de %s...", s_pads_dir);
 
-    while ((ent = readdir(d)) != NULL && s_def_count < PAD_DEFS_MAX) {
-        if (padFileId(ent->d_name, &vid, &pid) != 0)
+    for (int i = 0; i < found && s_def_count < PAD_DEFS_MAX; i++) {
+        if (padFileId(names[i], &vid, &pid) != 0)
             continue;
 
-        snprintf(path, sizeof(path), "%s/%s", s_pads_dir, ent->d_name);
-        int n = read_file_string(path, buf, sizeof(buf));
+        int n = snprintf(path, sizeof(path), "%s/%s", s_pads_dir, names[i]);
+        n = n < (int)sizeof(path) ? read_file_string(path, buf, sizeof(buf)) : -1;
         if (n < 0) {
-            log_warn("USB PAD: Falha ao ler %s", ent->d_name);
+            log_warn("USB PAD: Falha ao ler %s", names[i]);
             continue;
         }
 
         if (padDefParse(buf, n, vid, pid, &s_defs[s_def_count], err, sizeof(err)) == 0) {
-            log_info("USB PAD: [%04X:%04X] %s carregado", vid, pid, ent->d_name);
+            log_info("USB PAD: [%04X:%04X] %s carregado", vid, pid, names[i]);
             s_def_count++;
         } else {
-            log_warn("USB PAD: [%04X:%04X] %s ignorado: %s", vid, pid, ent->d_name, err);
+            log_warn("USB PAD: [%04X:%04X] %s ignorado: %s", vid, pid, names[i], err);
         }
     }
-    closedir(d);
 
     if (s_def_count > 0) {
         padBlockPack(s_defs, s_def_count, NULL, s_menu_block);
@@ -272,7 +316,7 @@ int usb_pad_mgr_get_profile_count(void)
 
 const char *usb_pad_mgr_get_pads_dir(void)
 {
-    return s_pads_dir[0] ? s_pads_dir : "mass:/PADS";
+    return s_pads_dir[0] ? s_pads_dir : pads_home();
 }
 
 int usb_pad_mgr_is_ready(void)

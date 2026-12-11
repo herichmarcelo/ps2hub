@@ -83,6 +83,7 @@ static void smb_worker_thread(void *arg)
                     usleep(200000); /* 200ms */
                     wait_count++;
                 }
+                if (!s_smb_running) break; /* smb_manager_shutdown */
                 if (!net_manager_is_connected()) {
                     log_warn("SMB: Pilha de rede nao conectada apos timeout. Conexao SMB suspensa.");
                     s_smb_state = SMB_STATE_WAIT_NET;
@@ -623,9 +624,28 @@ int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len
     }
 }
 
+/* Limite de 5 s da libsmb2 (smb2_set_timeout) mais 1 s do poll interno dela */
+#define SMB_CONNECT_WAIT_MS 6000
+
 void smb_manager_shutdown(void)
 {
     s_smb_running = 0;
+
+    /* Conectando, a thread do SMB esta usando o contexto: destruir agora seria usar memoria ja liberada. */
+    if (s_smb_state == SMB_STATE_CONNECTING) {
+        clock_t t0 = clock();
+        int ms = 0;
+        while (s_smb_state == SMB_STATE_CONNECTING && ms < SMB_CONNECT_WAIT_MS) {
+            usleep(10000);
+            ms = (int)(((long long)(clock() - t0) * 1000) / CLOCKS_PER_SEC);
+        }
+        if (s_smb_state == SMB_STATE_CONNECTING) {
+            log_warn("SMB: ainda conectando depois de %d ms; a conexao fica como esta", ms);
+            return;
+        }
+        log_info("SMB: tentativa de conexao terminou em %d ms", ms);
+    }
+
     if (s_smb2_ctx) {
         smb2_destroy_context(s_smb2_ctx);
         s_smb2_ctx = NULL;

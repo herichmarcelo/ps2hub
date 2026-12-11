@@ -6,6 +6,12 @@
 /* Callback de progresso chamado durante transferências de arquivo */
 typedef void (*FilerProgressCallback)(const char *current_filename, u64 bytes_done, u64 bytes_total, float speed_kbps);
 
+/* Por que Copiar ou Mover nao deu certo. Em todos os casos o original fica no lugar. */
+#define FILER_ERR_IO   -1 /* leitura, gravacao, falta de espaco ou destino sem acesso */
+#define FILER_ERR_SAME -2 /* o destino e a propria origem, ou fica dentro dela */
+#define FILER_ERR_NAME -3 /* nome comprido demais para o memory card */
+#define FILER_ERR_LIST -4 /* a pasta de origem nao foi lida inteira */
+
 /* Cria uma nova pasta no caminho especificado (compatível com mc, mass, pfs e host) */
 int filer_op_mkdir(const char *path);
 

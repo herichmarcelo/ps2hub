@@ -27,6 +27,7 @@
 #include "fs/hdd_manager.h"
 #include "fs/vmc_manager.h"
 #include "ui/usb_pad_wizard.h"
+#include "ui/ui_text.h"
 
 #include <libpad.h>
 #include <libmc.h>
@@ -233,7 +234,7 @@ static const char *s_hdd_action_names[HDD_ACTION_COUNT] = {
     "Atualizar Lista"
 };
 static const char *s_hdd_action_descs[HDD_ACTION_COUNT] = {
-    "Cria particao PFS de 128 MB a 128 GB",
+    "Particao PFS de 128 MB a 128 GB",
     "Exclui a particao selecionada",
     "Altera o nome da particao",
     "Aumenta tamanho de particao PFS",
@@ -494,11 +495,50 @@ static void frame2(int x, int y, int w, int h, unsigned rgb)
     gfx_rect(x + w - 2, y,         2, h, rgb);
 }
 
+/* Janelas no meio da tela. Em telas baixas ficam mais largas, porque a letra ocupa mais pontos, e acima das dicas do
+ * rodape (48 pontos). Devolvem a posicao e guardam o tamanho que coube. */
+static int modal_x(int w, int *mw)
+{
+    int gw = gfx_w();
+    if (ui_compact()) w = w * 9 / 8;
+    if (w > gw - 24) w = gw - 24;
+    *mw = w;
+    return (gw - w) / 2;
+}
+static int modal_y(int h, int *mh)
+{
+    int area = ui_compact() ? gfx_h() - 48 : gfx_h();
+    if (h > area - 16) h = area - 16;
+    *mh = h;
+    return (area - h) / 2;
+}
+
+/* Botao das janelas: a largura acompanha o texto, com no minimo min_w. Devolve onde ele termina */
+static int button(int x, int y, int h, int min_w, const char *s, unsigned fill, unsigned ink, int border)
+{
+    int w = gfx_text_width(&gfx_font_ui, s) + 24;
+    if (w < min_w) w = min_w;
+    gfx_rect(x, y, w, h, fill);
+    if (border) frame1(x, y, w, h, EDGE);
+    gfx_text(&gfx_font_ui, x + 12, y + (h - 20) / 2, s, ink);
+    return x + w;
+}
+
+/* As duas mensagens das janelas de confirmacao, cada uma em ate duas linhas */
+static void modal_msgs(int mx, int my, int mw, const char *m1, const char *m2, unsigned col2)
+{
+    int n = ui_text_wrap(&gfx_font_ui, mx + 32, my + 64, mw - 64, 22, 2, m1, TEXT);
+    ui_text_wrap(&gfx_font_mono, mx + 32, my + 76 + 22 * n, mw - 64, 18, 2, m2, col2);
+}
+
+
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
     int gh = gfx_h();
     const int y = (gh < 600) ? (gh - 34) : 652;
     int lw = gfx_text_width(&gfx_font_ui, label);
+    if (x - lw - (key_icon >= 0 ? 36 : 26 + gfx_text_width(&gfx_font_mono, key_text)) < 8)
+        return x; /* em 480i nao cabem todas: a ultima, menos importante, fica de fora */
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
     x -= lw + 10;
@@ -512,7 +552,7 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
         gfx_text(&gfx_font_mono, x - kw + 8, y + 5, key_text, ACID);
         x -= kw;
     }
-    return x - 28;
+    return x - (gfx_w() < 800 ? 12 : 28);
 }
 
 static void draw_tools_icon_custom(int x, int y, int size, unsigned color)
@@ -982,12 +1022,8 @@ static void update_hdd_view(void)
 
 static void draw_hdd_osk(void)
 {
-    int dw = 780;
-    int dh = 400;
-    if (dw > gfx_w() - 24) dw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int dx = (gfx_w() - dw) / 2;
-    if (dh > gfx_h() - 24) dh = gfx_h() - 24;
-    const int dy = (gfx_h() - dh) / 2;
+    int dw, dh;
+    const int dx = modal_x(780, &dw), dy = modal_y(400, &dh);
 
     gfx_alpha(0x60);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -1007,7 +1043,7 @@ static void draw_hdd_osk(void)
     gfx_rect(ib_x, ib_y, ib_w, ib_h, 0x080B10);
     frame1(ib_x, ib_y, ib_w, ib_h, ACID);
 
-    gfx_text(&gfx_font_ui, ib_x + 12, ib_y + 6, s_osk_text, TEXT);
+    gfx_text(&gfx_font_ui, ib_x + 12, ib_y + 6, s_osk_text, TEXT); /* 32 letras: cabem em qualquer modo */
 
     char prefix[64];
     strncpy(prefix, s_osk_text, s_osk_cur);
@@ -1020,9 +1056,9 @@ static void draw_hdd_osk(void)
     int cw = gfx_text_width(&gfx_font_mono, cnt_str);
     gfx_text(&gfx_font_mono, ib_x + ib_w - 12 - cw, ib_y + 8, cnt_str, LABEL);
 
-    int key_w = 48;
+    int gap_x = (dw < 700) ? 4 : 6;
+    int key_w = (dw < 700) ? (dw - 24 - 12 * gap_x) / 13 : 48;
     int key_h = 36;
-    int gap_x = 6;
     int gap_y = 6;
     int start_x = dx + (dw - (13 * key_w + 12 * gap_x)) / 2;
     int start_y = dy + 98;
@@ -1051,12 +1087,13 @@ static void draw_hdd_osk(void)
 
     int btn_y = start_y + 4 * (key_h + gap_y) + 6;
     int total_btns_w = 0;
-    for (int i = 0; i < 6; i++) total_btns_w += s_osk_btn_w[i];
+    int scale = (dw < 700) ? dw - 100 : 600; /* as 6 larguras somam 600 */
+    for (int i = 0; i < 6; i++) total_btns_w += s_osk_btn_w[i] * scale / 600;
     total_btns_w += 5 * 10;
     int btn_cur_x = dx + (dw - total_btns_w) / 2;
 
     for (int i = 0; i < 6; i++) {
-        int bw = s_osk_btn_w[i];
+        int bw = s_osk_btn_w[i] * scale / 600;
         int is_sel = (s_osk_row == 4 && s_osk_col == i);
 
         if (is_sel) {
@@ -1077,12 +1114,8 @@ static void draw_hdd_osk(void)
 
 static void draw_hdd_size_selector(void)
 {
-    int sw = 640;
-    int sh = 280;
-    if (sw > gfx_w() - 24) sw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int sx = (gfx_w() - sw) / 2;
-    if (sh > gfx_h() - 24) sh = gfx_h() - 24;
-    const int sy = (gfx_h() - sh) / 2;
+    int sw, sh;
+    const int sx = modal_x(640, &sw), sy = modal_y(280, &sh);
 
     gfx_alpha(0x60);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -1127,18 +1160,14 @@ static void draw_hdd_size_selector(void)
     gfx_rect(thumb_x - 5, tr_y - 6, 10, 22, ACID);
 
     gfx_text(&gfx_font_mono, tr_x, tr_y + 18, "128 MB", LABEL);
-    gfx_text(&gfx_font_mono, tr_x + tr_w - 56, tr_y + 18, "128 GB", LABEL);
+    gfx_text(&gfx_font_mono, tr_x + tr_w - gfx_text_width(&gfx_font_mono, "128 GB"), tr_y + 18, "128 GB", LABEL);
 
 }
 
 static void draw_hdd_confirm(void)
 {
-    int mw = 680;
-    int mh = 220;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(680, &mw), my = modal_y(220, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -1153,18 +1182,13 @@ static void draw_hdd_confirm(void)
     gfx_rect(mx, my + top_mh, mw, 1, border_col);
 
     gfx_icon(UI_GEAR_18, mx + 16, my + 10, border_col);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, s_confirm_title, TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, s_confirm_title, TEXT);
 
-    gfx_text(&gfx_font_ui, mx + 32, my + 64, s_confirm_msg1, TEXT);
-    gfx_text(&gfx_font_mono, mx + 32, my + 98, s_confirm_msg2, (s_hdd_flow == HDD_FLOW_REMOVE || s_hdd_flow == HDD_FLOW_FORMAT) ? 0xF87171 : LABEL);
+    modal_msgs(mx, my, mw, s_confirm_msg1, s_confirm_msg2, (s_hdd_flow == HDD_FLOW_REMOVE || s_hdd_flow == HDD_FLOW_FORMAT) ? 0xF87171 : LABEL);
 
     int by = my + mh - 44;
-    gfx_rect(mx + 32, by, 160, 28, border_col);
-    gfx_text(&gfx_font_ui, mx + 44, by + 4, "[X] Confirmar", (border_col == ACID) ? theme_accent_contrast_text() : TEXT);
-
-    gfx_rect(mx + 210, by, 140, 28, ROW);
-    frame1(mx + 210, by, 140, 28, EDGE);
-    gfx_text(&gfx_font_ui, mx + 222, by + 4, "[O] Cancelar", TEXT2);
+    int bx = button(mx + 32, by, 28, 160, "[X] Confirmar", border_col, (border_col == ACID) ? theme_accent_contrast_text() : TEXT, 0);
+    button(bx + 18, by, 28, 140, "[O] Cancelar", ROW, TEXT2, 1);
 }
 
 static void draw_hdd_view(void)
@@ -1172,89 +1196,86 @@ static void draw_hdd_view(void)
     HddState st = hdd_manager_get_state();
 
     if (st == HDD_STATE_LOADING) {
-        int cw = 580;
-        int ch = 180;
-        if (cw > gfx_w() - 24) cw = gfx_w() - 24; /* cabe em 480i/576i */
-        const int cx = (gfx_w() - cw) / 2;
-        if (ch > gfx_h() - 24) ch = gfx_h() - 24;
-        const int cy = (gfx_h() - ch) / 2;
+        int cw, ch;
+        const int cx = modal_x(580, &cw), cy = modal_y(180, &ch);
 
         gfx_rect(cx, cy, cw, ch, PANEL);
         frame2(cx, cy, cw, ch, ACID);
         splash_hud(cx - 8, cy - 8, cw + 16, ch + 16, 24);
 
         gfx_icon(UI_HDD_18, cx + 24, cy + 24, ACID);
-        gfx_text(&gfx_font_title, cx + 56, cy + 20, "Inicializando Disco Rigido ATA...", TEXT);
-        gfx_text(&gfx_font_ui, cx + 24, cy + 74, "Carregando drivers ps2hdd e ps2fs no IOP.", TEXT2);
-        gfx_text(&gfx_font_mono, cx + 24, cy + 108, "Aguarde a deteccao do barramento e leitura das particoes...", LABEL);
+        ui_head(cx + 56, cy + 20, cw - 56 - 16, "Inicializando Disco Rigido ATA...", TEXT);
+        ui_text(&gfx_font_ui, cx + 24, cy + 74, cw - 48, "Carregando drivers ps2hdd e ps2fs no IOP.", TEXT2);
+        ui_text(&gfx_font_mono, cx + 24, cy + 108, cw - 48, "Aguarde a deteccao do barramento e leitura das particoes...", LABEL);
         return;
     }
 
     if (st == HDD_STATE_NO_DISK || st == HDD_STATE_ERROR) {
-        int cw = 640;
-        int ch = 220;
-        if (cw > gfx_w() - 24) cw = gfx_w() - 24; /* cabe em 480i/576i */
-        const int cx = (gfx_w() - cw) / 2;
-        if (ch > gfx_h() - 24) ch = gfx_h() - 24;
-        const int cy = (gfx_h() - ch) / 2;
+        int cw, ch;
+        const int cx = modal_x(640, &cw), cy = modal_y(220, &ch);
 
         gfx_rect(cx, cy, cw, ch, PANEL);
         frame2(cx, cy, cw, ch, 0xFF5252);
         splash_hud(cx - 8, cy - 8, cw + 16, ch + 16, 24);
 
         gfx_icon(UI_HDD_18, cx + 24, cy + 24, 0xFF5252);
-        gfx_text(&gfx_font_title, cx + 56, cy + 20, "Nenhum Disco ATA Detectado", TEXT);
-        gfx_text(&gfx_font_ui, cx + 24, cy + 74, "O subsistema nao conseguiu se comunicar com o disco rigido.", TEXT2);
-        gfx_text(&gfx_font_mono, cx + 24, cy + 104, "Verifique o Network Adapter Sony/Clone ou a fita IDE/SATA.", LABEL);
+        ui_head(cx + 56, cy + 20, cw - 56 - 16, "Nenhum Disco ATA Detectado", TEXT);
+        ui_text(&gfx_font_ui, cx + 24, cy + 74, cw - 48, "O subsistema nao conseguiu se comunicar com o disco rigido.", TEXT2);
+        ui_text(&gfx_font_mono, cx + 24, cy + 104, cw - 48, "Verifique o Network Adapter Sony/Clone ou a fita IDE/SATA.", LABEL);
 
         int by = cy + ch - 48;
-        gfx_rect(cx + 24, by, 200, 28, ACID);
-        gfx_text(&gfx_font_ui, cx + 36, by + 4, "[X] Tentar Novamente", theme_accent_contrast_text());
-        gfx_rect(cx + 240, by, 140, 28, ROW);
-        frame1(cx + 240, by, 140, 28, EDGE);
-        gfx_text(&gfx_font_ui, cx + 252, by + 4, "[O] Voltar", TEXT2);
+        int bx = button(cx + 24, by, 28, 200, "[X] Tentar Novamente", ACID, theme_accent_contrast_text(), 0);
+        button(bx + 16, by, 28, 140, "[O] Voltar", ROW, TEXT2, 1);
         return;
     }
 
     if (st == HDD_STATE_UNFORMATTED) {
-        int cw = 660;
-        int ch = 240;
-        if (cw > gfx_w() - 24) cw = gfx_w() - 24; /* cabe em 480i/576i */
-        const int cx = (gfx_w() - cw) / 2;
-        if (ch > gfx_h() - 24) ch = gfx_h() - 24;
-        const int cy = (gfx_h() - ch) / 2;
+        int cw, ch;
+        const int cx = modal_x(660, &cw), cy = modal_y(240, &ch);
 
         gfx_rect(cx, cy, cw, ch, PANEL);
         frame2(cx, cy, cw, ch, 0xF59E0B);
         splash_hud(cx - 8, cy - 8, cw + 16, ch + 16, 24);
 
         gfx_icon(UI_HDD_18, cx + 24, cy + 24, 0xF59E0B);
-        gfx_text(&gfx_font_title, cx + 56, cy + 20, "Disco ATA Nao Formatado (APA)", TEXT);
-        gfx_text(&gfx_font_ui, cx + 24, cy + 74, "Disco detectado, porem a assinatura do MBR APA nao foi encontrada.", TEXT2);
-        gfx_text(&gfx_font_mono, cx + 24, cy + 104, "Para usa-lo com jogos de PS2, OPL e HUB, e necessario formatar.", LABEL);
-        gfx_text(&gfx_font_mono, cx + 24, cy + 128, "ATENCAO: A formatacao inicial apagara todos os dados na unidade.", 0xF87171);
+        ui_head(cx + 56, cy + 20, cw - 56 - 16, "Disco ATA Nao Formatado (APA)", TEXT);
+        ui_text(&gfx_font_ui, cx + 24, cy + 74, cw - 48, "Disco detectado, porem a assinatura do MBR APA nao foi encontrada.", TEXT2);
+        ui_text(&gfx_font_mono, cx + 24, cy + 104, cw - 48, "Para usa-lo com jogos de PS2, OPL e HUB, e necessario formatar.", LABEL);
+        ui_text(&gfx_font_mono, cx + 24, cy + 128, cw - 48, "ATENCAO: A formatacao inicial apagara todos os dados na unidade.", 0xF87171);
 
         int by = cy + ch - 48;
-        gfx_rect(cx + 24, by, 220, 28, 0xF59E0B);
-        gfx_text(&gfx_font_ui, cx + 36, by + 4, "[X] Formatar Disco (APA)", BG);
-        gfx_rect(cx + 260, by, 140, 28, ROW);
-        frame1(cx + 260, by, 140, 28, EDGE);
-        gfx_text(&gfx_font_ui, cx + 272, by + 4, "[O] Voltar", TEXT2);
+        int bx = button(cx + 24, by, 28, 220, "[X] Formatar Disco (APA)", 0xF59E0B, BG, 0);
+        button(bx + 16, by, 28, 140, "[O] Voltar", ROW, TEXT2, 1);
         return;
     }
 
     /* ESTADO READY: Interface Completa de 3 Paineis */
     HddPartition *cur = (s_hdd_part_count > 0 && s_hdd_sel_part < s_hdd_part_count) ? &s_hdd_parts[s_hdd_sel_part] : NULL;
 
-    /* -------------------------------------------------------------
-     * PAINEL 1: ESQUERDA (x = 64, w = 340, h = 480)
-     * ------------------------------------------------------------- */
-    int p1_x = 64;
-    int p1_w = 340;
+    /* Medidas dos paineis. Em 720p: x = 64 / 420 / 926, larguras 340 / 490 / 290, altura 480.
+     * Sem 880 pontos de largura nao cabem os tres: ficam a lista e as acoes. */
+    int compact  = ui_compact();
+    int margin   = compact ? ((gfx_w() < 800) ? 20 : 36) : 64;
+    int gap      = compact ? 12 : 16;
+    int has_info = (gfx_w() >= 880);
+    int s_y      = compact ? 94 : 154;
+    int p_h      = compact ? gfx_h() - 48 - 8 - s_y : 480;
+    int p1_x = margin;
+    int p1_w = compact ? 292 : 340;
+    int p3_w = compact ? 270 : 290;
+    int p3_x = gfx_w() - margin - p3_w;
+    int p2_x = has_info ? p1_x + p1_w + gap : margin;
+    int p2_w = p3_x - gap - p2_x;
 
-    /* Card 1: HDD STATUS (y = 154, h = 214) */
-    int s_y = 154;
-    int s_h = 214;
+    /* -------------------------------------------------------------
+     * PAINEL 1: ESQUERDA
+     * ------------------------------------------------------------- */
+    if (has_info) {
+    int vx = compact ? 106 : 110; /* coluna dos valores */
+    int tw = p1_w - 28;           /* largura util */
+
+    /* Card 1: HDD STATUS */
+    int s_h = compact ? 148 : 214;
     gfx_rect(p1_x, s_y, p1_w, s_h, PANEL);
     frame1(p1_x, s_y, p1_w, s_h, EDGE);
 
@@ -1262,9 +1283,9 @@ static void draw_hdd_view(void)
     gfx_text(&gfx_font_ui, p1_x + 40, s_y + 10, "HDD STATUS", TEXT);
     gfx_rect(p1_x + 14, s_y + 36, p1_w - 28, 1, EDGE);
 
-    int sy = s_y + 46;
-    gfx_text(&gfx_font_mono, p1_x + 14, sy, "CONECTADO: SIM  /  FORMATADO: SIM", ACID);
-    sy += 22;
+    int sy = s_y + (compact ? 42 : 46);
+    ui_text(&gfx_font_mono, p1_x + 14, sy, tw, "CONECTADO: SIM  /  FORMATADO: SIM", ACID);
+    sy += compact ? 20 : 22;
 
     char c_tot[48], c_use[48], c_fre[48];
     format_mb(s_hdd_info.total_mb, c_tot, sizeof(c_tot));
@@ -1272,20 +1293,20 @@ static void draw_hdd_view(void)
     snprintf(c_fre, sizeof(c_fre), "%u MB (%d%% LIVRE)", s_hdd_info.free_mb, s_hdd_info.free_pct);
 
     gfx_text(&gfx_font_mono, p1_x + 14, sy, "CAPACIDADE:", LABEL);
-    gfx_text(&gfx_font_mono, p1_x + 110, sy, c_tot, TEXT);
+    ui_text(&gfx_font_mono, p1_x + vx, sy, p1_w - vx - 14, c_tot, TEXT);
     sy += 20;
 
     gfx_text(&gfx_font_mono, p1_x + 14, sy, "UTILIZADO:", LABEL);
-    gfx_text(&gfx_font_mono, p1_x + 110, sy, c_use, TEXT2);
+    ui_text(&gfx_font_mono, p1_x + vx, sy, p1_w - vx - 14, c_use, TEXT2);
     sy += 20;
 
     gfx_text(&gfx_font_mono, p1_x + 14, sy, "DISPONIVEL:", LABEL);
-    gfx_text(&gfx_font_mono, p1_x + 110, sy, c_fre, ACID);
-    sy += 26;
+    ui_text(&gfx_font_mono, p1_x + vx, sy, p1_w - vx - 14, c_fre, ACID);
+    sy += compact ? 22 : 26;
 
     /* Barra de ocupacao total */
     int gw = p1_w - 28;
-    int gh = 14;
+    int gh = compact ? 10 : 14;
     gfx_rect(p1_x + 14, sy, gw, gh, BG);
     frame1(p1_x + 14, sy, gw, gh, EDGE);
     int fill_w = 0;
@@ -1297,25 +1318,27 @@ static void draw_hdd_view(void)
         gfx_rect(p1_x + 14, sy, fill_w, gh, ACID);
     }
     sy += gh + 4;
-    char pct_str[32];
-    snprintf(pct_str, sizeof(pct_str), "%d%% LIVRE", s_hdd_info.free_pct);
-    int pw = gfx_text_width(&gfx_font_mono, pct_str);
-    gfx_text(&gfx_font_mono, p1_x + 14 + gw - pw, sy, pct_str, ACID);
+    if (!compact) { /* na arrumacao compacta a porcentagem ja esta na linha DISPONIVEL */
+        char pct_str[32];
+        snprintf(pct_str, sizeof(pct_str), "%d%% LIVRE", s_hdd_info.free_pct);
+        int pw = gfx_text_width(&gfx_font_mono, pct_str);
+        gfx_text(&gfx_font_mono, p1_x + 14 + gw - pw, sy, pct_str, ACID);
+    }
 
-    /* Card 2: DETALHES DA PARTICAO (y = 380, h = 254) */
-    int d_y = 380;
-    int d_h = 254;
+    /* Card 2: DETALHES DA PARTICAO */
+    int d_y = s_y + s_h + (compact ? 10 : 12);
+    int d_h = s_y + p_h - d_y;
     gfx_rect(p1_x, d_y, p1_w, d_h, PANEL);
     frame1(p1_x, d_y, p1_w, d_h, EDGE);
 
     gfx_icon(UI_CHIP_18, p1_x + 14, d_y + 12, ACID);
-    gfx_text(&gfx_font_ui, p1_x + 40, d_y + 10, "PARTICAO SELECIONADA", TEXT);
+    ui_text(&gfx_font_ui, p1_x + 40, d_y + 10, p1_w - 54, "PARTICAO SELECIONADA", TEXT);
     gfx_rect(p1_x + 14, d_y + 36, p1_w - 28, 1, EDGE);
 
     int dy = d_y + 46;
     if (cur) {
         unsigned name_col = (cur->type == PART_TYPE_SYSTEM) ? 0xF87171 : (cur->type == PART_TYPE_HDL) ? 0x38BDF8 : TEXT;
-        gfx_text(&gfx_font_title, p1_x + 14, dy, cur->name, name_col);
+        ui_head(p1_x + 14, dy, tw, cur->name, name_col);
         dy += 36;
 
         const char *t_badge = (cur->type == PART_TYPE_SYSTEM) ? "[SISTEMA RESERVADO]" :
@@ -1323,13 +1346,13 @@ static void draw_hdd_view(void)
                               (cur->type == PART_TYPE_PFS)    ? "[SISTEMA DE ARQUIVOS PFS]" : "[PARTICAO BRUTA]";
         unsigned t_col = (cur->type == PART_TYPE_SYSTEM) ? 0xF87171 :
                          (cur->type == PART_TYPE_HDL)    ? 0x38BDF8 : ACID;
-        gfx_text(&gfx_font_mono, p1_x + 14, dy, t_badge, t_col);
+        ui_text(&gfx_font_mono, p1_x + 14, dy, tw, t_badge, t_col);
         dy += 24;
 
         char p_sz[48];
         format_mb(cur->size_mb, p_sz, sizeof(p_sz));
         gfx_text(&gfx_font_mono, p1_x + 14, dy, "TAMANHO TOTAL:", LABEL);
-        gfx_text(&gfx_font_mono, p1_x + 130, dy, p_sz, TEXT);
+        ui_text(&gfx_font_mono, p1_x + 130, dy, p1_w - 130 - 14, p_sz, TEXT);
         dy += 22;
 
         if (cur->type == PART_TYPE_PFS) {
@@ -1337,11 +1360,11 @@ static void draw_hdd_view(void)
             format_mb(cur->used_mb, p_use, sizeof(p_use));
             format_mb(cur->free_mb, p_fre, sizeof(p_fre));
             gfx_text(&gfx_font_mono, p1_x + 14, dy, "ESPACO USADO:", LABEL);
-            gfx_text(&gfx_font_mono, p1_x + 130, dy, p_use, TEXT2);
+            ui_text(&gfx_font_mono, p1_x + 130, dy, p1_w - 130 - 14, p_use, TEXT2);
             dy += 20;
 
             gfx_text(&gfx_font_mono, p1_x + 14, dy, "ESPACO LIVRE:", LABEL);
-            gfx_text(&gfx_font_mono, p1_x + 130, dy, p_fre, ACID);
+            ui_text(&gfx_font_mono, p1_x + 130, dy, p1_w - 130 - 14, p_fre, ACID);
             dy += 24;
 
             /* Mini gauge de ocupação da partição */
@@ -1356,36 +1379,34 @@ static void draw_hdd_view(void)
                 gfx_rect(p1_x + 14, dy, p_fill, 10, ACID);
             }
         } else if (cur->type == PART_TYPE_SYSTEM) {
-            gfx_text(&gfx_font_mono, p1_x + 14, dy, "Estrutura interna do sistema PS2.", TEXT2);
-            dy += 20;
-            gfx_text(&gfx_font_mono, p1_x + 14, dy, "Contem MBR, configuracoes ou rede.", LABEL);
-            dy += 24;
-            gfx_text(&gfx_font_mono, p1_x + 14, dy, "(Protegida contra exclusao)", 0xF87171);
+            dy += 20 * ui_text_wrap(&gfx_font_mono, p1_x + 14, dy, tw, 20, 2, "Estrutura interna do sistema PS2.", TEXT2);
+            dy += 20 * ui_text_wrap(&gfx_font_mono, p1_x + 14, dy, tw, 20, 2, "Contem MBR, configuracoes ou rede.", LABEL) + 4;
+            ui_text(&gfx_font_mono, p1_x + 14, dy, tw, "(Protegida contra exclusao)", 0xF87171);
         } else if (cur->type == PART_TYPE_HDL) {
-            gfx_text(&gfx_font_mono, p1_x + 14, dy, "Imagem ISO de jogo do PlayStation 2.", TEXT2);
-            dy += 20;
-            gfx_text(&gfx_font_mono, p1_x + 14, dy, "Carregavel pelo OPL e Neutrino.", LABEL);
+            dy += 20 * ui_text_wrap(&gfx_font_mono, p1_x + 14, dy, tw, 20, 2, "Imagem ISO de jogo do PlayStation 2.", TEXT2);
+            ui_text_wrap(&gfx_font_mono, p1_x + 14, dy, tw, 20, 2, "Carregavel pelo OPL e Neutrino.", LABEL);
         }
     } else {
         gfx_text(&gfx_font_mono, p1_x + 14, dy, "Nenhuma particao selecionada.", LABEL);
     }
 
+    } /* if (has_info) */
+
     /* -------------------------------------------------------------
-     * PAINEL 2: CENTRO - LISTA DE PARTICOES (x = 420, w = 490, h = 480)
+     * PAINEL 2: CENTRO - LISTA DE PARTICOES
      * ------------------------------------------------------------- */
-    int p2_x = 420;
-    int p2_w = 490;
-    int p2_h = 480;
+    int p2_h = p_h;
     gfx_rect(p2_x, s_y, p2_w, p2_h, PANEL);
     frame1(p2_x, s_y, p2_w, p2_h, EDGE);
 
     char list_hdr[64];
     snprintf(list_hdr, sizeof(list_hdr), "PARTICOES APA / PFS (%d)", s_hdd_part_count);
     gfx_icon(UI_LIST_18, p2_x + 14, s_y + 12, ACID);
-    gfx_text(&gfx_font_ui, p2_x + 40, s_y + 10, list_hdr, TEXT);
+    ui_text(&gfx_font_ui, p2_x + 40, s_y + 10, p2_w - 54, list_hdr, TEXT);
     gfx_rect(p2_x + 14, s_y + 36, p2_w - 28, 1, EDGE);
 
-    int max_vis = 9;
+    int pitch = 46; /* 720p: 9 linhas. Compacta: nome em cima, tipo e tamanho embaixo */
+    int max_vis = compact ? (p2_h - 46) / pitch : 9;
     if (s_hdd_sel_part >= s_hdd_list_top + max_vis)
         s_hdd_list_top = s_hdd_sel_part - max_vis + 1;
     if (s_hdd_sel_part < s_hdd_list_top)
@@ -1394,10 +1415,10 @@ static void draw_hdd_view(void)
     for (int v = 0; v < max_vis && (s_hdd_list_top + v) < s_hdd_part_count; v++) {
         int idx = s_hdd_list_top + v;
         HddPartition *p = &s_hdd_parts[idx];
-        int ry = s_y + 46 + v * 46;
+        int ry = s_y + (compact ? 42 : 46) + v * pitch;
         int rx = p2_x + 14;
         int rw = p2_w - 28;
-        int rh = 40;
+        int rh = compact ? 43 : 40;
         int is_sel = (idx == s_hdd_sel_part);
 
         if (is_sel && s_hdd_panel == 0) {
@@ -1416,44 +1437,33 @@ static void draw_hdd_view(void)
         unsigned name_col = (p->type == PART_TYPE_SYSTEM) ? 0xF87171 :
                             (p->type == PART_TYPE_HDL)    ? 0x38BDF8 :
                             (is_sel && s_hdd_panel == 0)  ? TEXT : TEXT2;
-        gfx_text(&gfx_font_ui, rx + 14, ry + 9, p->name, name_col);
+        ui_text(&gfx_font_ui, rx + 14, ry + (compact ? 1 : 9), compact ? rw - 28 : rw - 180 - 20, p->name, name_col);
+        int ly = ry + (compact ? 22 : 12); /* linha do tipo e do tamanho */
 
         /* Badge do Tipo */
         const char *b_str = (p->type == PART_TYPE_SYSTEM) ? "[SYS]" :
                             (p->type == PART_TYPE_HDL)    ? "[HDL]" : "[PFS]";
         unsigned b_col = (p->type == PART_TYPE_SYSTEM) ? 0xF87171 :
                          (p->type == PART_TYPE_HDL)    ? 0x38BDF8 : ACID;
-        gfx_text(&gfx_font_mono, rx + rw - 180, ry + 12, b_str, b_col);
+        gfx_text(&gfx_font_mono, compact ? rx + 14 : rx + rw - 180, ly, b_str, b_col);
 
         /* Tamanho */
         char sz_str[24];
         format_mb(p->size_mb, sz_str, sizeof(sz_str));
         int sw = gfx_text_width(&gfx_font_mono, sz_str);
-        gfx_text(&gfx_font_mono, rx + rw - sw - 12, ry + 12, sz_str, LABEL);
+        gfx_text(&gfx_font_mono, rx + rw - sw - 12, ly, sz_str, LABEL);
     }
 
-    if (s_hdd_part_count > max_vis) {
-        int sb_x = p2_x + p2_w - 8;
-        int sb_y = s_y + 46;
-        int sb_h = max_vis * 46;
-        gfx_rect(sb_x, sb_y, 4, sb_h, BG);
-        frame1(sb_x, sb_y, 4, sb_h, EDGE);
-        int thumb_h = (sb_h * max_vis) / s_hdd_part_count;
-        if (thumb_h < 16) thumb_h = 16;
-        int thumb_y = sb_y + ((sb_h - thumb_h) * s_hdd_list_top) / (s_hdd_part_count - max_vis);
-        gfx_rect(sb_x, thumb_y, 4, thumb_h, ACID);
-    }
+    ui_list_bar(p2_x + p2_w - 8, s_y + (compact ? 42 : 46), max_vis * pitch, s_hdd_part_count, max_vis, s_hdd_list_top);
 
     if (s_hdd_part_count == 0) {
-        gfx_text(&gfx_font_mono, p2_x + 24, s_y + 80, "Nenhuma particao encontrada no HD.", LABEL);
+        ui_text(&gfx_font_mono, p2_x + 24, s_y + 80, p2_w - 48, "Nenhuma particao encontrada no HD.", LABEL);
     }
 
     /* -------------------------------------------------------------
-     * PAINEL 3: DIREITA - MENU DE ACOES (x = 926, w = 290, h = 480)
+     * PAINEL 3: DIREITA - MENU DE ACOES
      * ------------------------------------------------------------- */
-    int p3_x = 926;
-    int p3_w = 290;
-    int p3_h = 480;
+    int p3_h = p_h;
     gfx_rect(p3_x, s_y, p3_w, p3_h, PANEL);
     frame1(p3_x, s_y, p3_w, p3_h, EDGE);
 
@@ -1461,11 +1471,16 @@ static void draw_hdd_view(void)
     gfx_text(&gfx_font_ui, p3_x + 40, s_y + 10, "MENU DE ACOES", TEXT);
     gfx_rect(p3_x + 14, s_y + 36, p3_w - 28, 1, EDGE);
 
+    /* Compacta: so os nomes na lista, e a descricao da acao escolhida embaixo */
+    int a_pitch = compact ? (p3_h - 42 - 66) / HDD_ACTION_COUNT : 68;
+    if (compact && a_pitch > 44) a_pitch = 44;
+
     for (int i = 0; i < HDD_ACTION_COUNT; i++) {
-        int ay = s_y + 46 + i * 68;
+        int ay = s_y + (compact ? 42 : 46) + i * a_pitch;
         int ax = p3_x + 12;
         int aw = p3_w - 24;
-        int ah = 62;
+        int ah = a_pitch - 6;
+        int ny = compact ? ay + (ah - 22) / 2 : ay + 10;
         int is_sel = (s_hdd_panel == 1 && s_hdd_sel_action == i);
 
         int is_enabled = 1;
@@ -1480,15 +1495,18 @@ static void draw_hdd_view(void)
             gfx_rect(ax, ay, aw, ah, ROW);
             frame2(ax, ay, aw, ah, is_enabled ? ACID : LABEL);
             gfx_rect(ax, ay, 4, ah, is_enabled ? ACID : LABEL);
-            gfx_text(&gfx_font_ui, ax + 14, ay + 10, s_hdd_action_names[i], is_enabled ? TEXT : DIM);
-            gfx_text(&gfx_font_mono, ax + 14, ay + 36, s_hdd_action_descs[i], is_enabled ? LABEL : 0x444444);
+            ui_text(&gfx_font_ui, ax + 14, ny, aw - 24, s_hdd_action_names[i], is_enabled ? TEXT : DIM);
+            if (!compact) ui_text(&gfx_font_mono, ax + 14, ay + 36, aw - 24, s_hdd_action_descs[i], is_enabled ? LABEL : 0x444444);
         } else {
             gfx_rect(ax, ay, aw, ah, BG);
             frame1(ax, ay, aw, ah, EDGE);
-            gfx_text(&gfx_font_ui, ax + 14, ay + 10, s_hdd_action_names[i], is_enabled ? TEXT2 : DIM);
-            gfx_text(&gfx_font_mono, ax + 14, ay + 36, s_hdd_action_descs[i], is_enabled ? 0x555555 : 0x333333);
+            ui_text(&gfx_font_ui, ax + 14, ny, aw - 24, s_hdd_action_names[i], is_enabled ? TEXT2 : DIM);
+            if (!compact) ui_text(&gfx_font_mono, ax + 14, ay + 36, aw - 24, s_hdd_action_descs[i], is_enabled ? 0x555555 : 0x333333);
         }
     }
+    if (compact)
+        ui_text_wrap(&gfx_font_mono, p3_x + 14, s_y + 42 + HDD_ACTION_COUNT * a_pitch + 4, p3_w - 28, 18, 3,
+                     s_hdd_action_descs[s_hdd_sel_action], LABEL);
 
     /* MODAIS */
     if (s_hdd_modal == HDD_MODAL_OSK) draw_hdd_osk();
@@ -1507,12 +1525,13 @@ static void draw_toasts_and_footer_hdd(void)
     /* Toast de Notificacao */
     if (s_toast_timer > 0 && s_toast[0]) {
         int tw2 = gfx_text_width(&gfx_font_ui, s_toast) + 40;
+        if (tw2 > gw - 32) tw2 = gw - 32;
         int tx2 = (gw - tw2) / 2;
         int ty2 = footer_y - 42;
         gfx_alpha(0x95);
         gfx_rect(tx2, ty2, tw2, 34, BG);
         frame2(tx2, ty2, tw2, 34, ACID);
-        gfx_text(&gfx_font_ui, tx2 + 20, ty2 + 6, s_toast, ACID);
+        ui_text(&gfx_font_ui, tx2 + 20, ty2 + 6, tw2 - 40, s_toast, ACID);
     }
 
     /* Barra Dock Inferior Aurora */
@@ -2358,33 +2377,42 @@ static void update_vmc_view(void)
 
 static void draw_vmc_cards_view(void)
 {
-    int s_y = 154;
+    /* Medidas: em 720p, lista em x = 64 (560 de largura) e detalhes em x = 644 (572), altura 480.
+     * Sem 880 pontos de largura nao cabem as duas colunas: fica a lista. */
+    int compact = ui_compact();
+    int margin  = compact ? ((gfx_w() < 800) ? 20 : 36) : 64;
+    int has_det = (gfx_w() >= 880);
+    int s_y     = compact ? 94 : 154;
+    int p_h     = compact ? gfx_h() - 48 - 8 - s_y : 480;
+    int p1_x    = margin;
+    int p1_w    = !has_det ? gfx_w() - 2 * margin : compact ? 400 : 560;
+    int top_y   = s_y + (compact ? 42 : 46); /* primeira linha da lista */
     int count = vmc_manager_get_count();
     const VmcCardInfo *cur = (count > 0 && s_vmc_sel >= 0 && s_vmc_sel < count) ? vmc_manager_get_card(s_vmc_sel) : NULL;
 
     /* -------------------------------------------------------------
-     * PAINEL ESQUERDO: LISTA DE VMCS ENCONTRADOS (x = 64, w = 560, h = 480)
+     * PAINEL ESQUERDO: LISTA DE VMCS ENCONTRADOS
      * ------------------------------------------------------------- */
-    int p1_x = 64;
-    int p1_w = 560;
-    int p1_h = 480;
+    int p1_h = p_h;
     gfx_rect(p1_x, s_y, p1_w, p1_h, PANEL);
     frame1(p1_x, s_y, p1_w, p1_h, EDGE);
 
     char list_hdr[64];
     snprintf(list_hdr, sizeof(list_hdr), "VIRTUAL MEMORY CARDS (%d)", count);
     gfx_icon(UI_LIST_18, p1_x + 14, s_y + 12, ACID);
-    gfx_text(&gfx_font_ui, p1_x + 40, s_y + 10, list_hdr, TEXT);
+    ui_text(&gfx_font_ui, p1_x + 40, s_y + 10, p1_w - 54, list_hdr, TEXT);
     gfx_rect(p1_x + 14, s_y + 36, p1_w - 28, 1, EDGE);
 
     if (count == 0) {
-        int empty_y = s_y + 140;
-        gfx_text(&gfx_font_ui, p1_x + 24, empty_y, "Nenhum arquivo VMC localizado.", TEXT);
-        gfx_text(&gfx_font_mono, p1_x + 24, empty_y + 30, "Extensoes compativeis: .bin, .vmc, .raw, .mcr", TEXT2);
-        gfx_text(&gfx_font_mono, p1_x + 24, empty_y + 54, "Pastas verificadas: mass:/VMC, mass:/ e smb:/VMC", LABEL);
-        gfx_text(&gfx_font_mono, p1_x + 24, empty_y + 90, "Pressione [Quadrado] para escanear novamente.", ACID);
+        int empty_y = s_y + (compact ? 80 : 140);
+        int ew = p1_w - 48;
+        ui_text(&gfx_font_ui, p1_x + 24, empty_y, ew, "Nenhum arquivo VMC localizado.", TEXT);
+        ui_text_wrap(&gfx_font_mono, p1_x + 24, empty_y + 30, ew, 18, 2, "Extensoes compativeis: .bin, .vmc, .raw, .mcr", TEXT2);
+        ui_text_wrap(&gfx_font_mono, p1_x + 24, empty_y + (compact ? 74 : 54), ew, 18, 2, "Pastas verificadas: mass:/VMC, mass:/ e smb:/VMC", LABEL);
+        ui_text_wrap(&gfx_font_mono, p1_x + 24, empty_y + (compact ? 122 : 90), ew, 18, 2, "Pressione [Quadrado] para escanear novamente.", ACID);
     } else {
-        int max_vis = 8;
+        int pitch   = compact ? 42 : 52;
+        int max_vis = compact ? (s_y + p_h - 2 - top_y) / pitch : 8;
         if (s_vmc_sel >= s_vmc_list_top + max_vis)
             s_vmc_list_top = s_vmc_sel - max_vis + 1;
         if (s_vmc_sel < s_vmc_list_top)
@@ -2395,10 +2423,11 @@ static void draw_vmc_cards_view(void)
             const VmcCardInfo *c = vmc_manager_get_card(idx);
             if (!c) continue;
 
-            int ry = s_y + 46 + v * 52;
+            int ry = top_y + v * pitch;
             int rx = p1_x + 14;
             int rw = p1_w - 28;
-            int rh = 46;
+            int rh = pitch - 6;
+            int ty = ry + (rh - 22) / 2; /* texto no meio da linha */
             int is_sel = (idx == s_vmc_sel);
 
             if (is_sel) {
@@ -2413,10 +2442,7 @@ static void draw_vmc_cards_view(void)
             /* Badge de Origem: [USB] em Ciano ou [SMB] em Verde */
             const char *src_badge = (c->source == VMC_STORAGE_NETWORK) ? "[SMB]" : "[USB]";
             unsigned src_col = (c->source == VMC_STORAGE_NETWORK) ? 0x4ADE80 : 0x38BDF8;
-            gfx_text(&gfx_font_mono, rx + 12, ry + 13, src_badge, src_col);
-
-            /* Nome do arquivo */
-            gfx_text(&gfx_font_ui, rx + 62, ry + 11, c->filename, is_sel ? TEXT : TEXT2);
+            gfx_text(&gfx_font_mono, rx + 12, ty + 1, src_badge, src_col);
 
             /* Capacidade */
             char cap_str[24];
@@ -2426,16 +2452,23 @@ static void draw_vmc_cards_view(void)
                 snprintf(cap_str, sizeof(cap_str), "%u KB", (unsigned)(c->card_capacity / 1024));
             }
             int cw = gfx_text_width(&gfx_font_mono, cap_str);
-            gfx_text(&gfx_font_mono, rx + rw - cw - 12, ry + 13, cap_str, is_sel ? ACID : LABEL);
+            gfx_text(&gfx_font_mono, rx + rw - cw - 12, ty + 1, cap_str, is_sel ? ACID : LABEL);
+
+            /* Nome do arquivo: termina antes da capacidade */
+            ui_text(&gfx_font_ui, rx + 62, ty - 1, rw - 62 - cw - 24, c->filename, is_sel ? TEXT : TEXT2);
         }
+        ui_list_bar(p1_x + p1_w - 8, top_y, max_vis * pitch - 6, count, max_vis, s_vmc_list_top);
     }
 
     /* -------------------------------------------------------------
-     * PAINEL DIREITO: DETALHES TECNICOS DA IMAGEM (x = 644, w = 572, h = 480)
+     * PAINEL DIREITO: DETALHES TECNICOS DA IMAGEM
      * ------------------------------------------------------------- */
-    int p2_x = 644;
-    int p2_w = 572;
-    int p2_h = 480;
+    if (!has_det) return;
+    int p2_x = p1_x + p1_w + (compact ? 12 : 20);
+    int p2_w = gfx_w() - margin - p2_x;
+    int p2_h = p_h;
+    int vx   = compact ? 136 : 160;       /* coluna dos valores */
+    int vw   = p2_w - vx - 16;            /* largura dos valores */
     gfx_rect(p2_x, s_y, p2_w, p2_h, PANEL);
     frame1(p2_x, s_y, p2_w, p2_h, EDGE);
 
@@ -2446,7 +2479,7 @@ static void draw_vmc_cards_view(void)
     int dy = s_y + 48;
     if (cur) {
         /* Nome e Formato */
-        gfx_text(&gfx_font_title, p2_x + 16, dy, cur->filename, TEXT);
+        ui_head(p2_x + 16, dy, p2_w - 32, cur->filename, TEXT);
         dy += 36;
 
         /* Badge do Formato */
@@ -2458,19 +2491,12 @@ static void draw_vmc_cards_view(void)
 
         /* Origem */
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "ORIGEM:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, vmc_manager_source_str(cur->source), TEXT);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, vmc_manager_source_str(cur->source), TEXT);
         dy += 22;
 
         /* Caminho Completo */
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "CAMINHO:", LABEL);
-        char trunc_path[64];
-        if (strlen(cur->path) > 42) {
-            snprintf(trunc_path, sizeof(trunc_path), "...%s", cur->path + strlen(cur->path) - 39);
-        } else {
-            strncpy(trunc_path, cur->path, sizeof(trunc_path) - 1);
-            trunc_path[sizeof(trunc_path) - 1] = '\0';
-        }
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, trunc_path, TEXT2);
+        ui_path(&gfx_font_mono, p2_x + vx, dy, vw, cur->path, TEXT2);
         dy += 22;
 
         /* Tamanho Real em Disco */
@@ -2478,7 +2504,7 @@ static void draw_vmc_cards_view(void)
         snprintf(sz_bytes, sizeof(sz_bytes), "%llu bytes (~%llu KB)",
                  (unsigned long long)cur->file_size, (unsigned long long)(cur->file_size / 1024));
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "TAMANHO REAL:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, sz_bytes, TEXT);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, sz_bytes, TEXT);
         dy += 22;
 
         /* Capacidade Nominal */
@@ -2489,7 +2515,7 @@ static void draw_vmc_cards_view(void)
             snprintf(cap_fmt, sizeof(cap_fmt), "%u KB", (unsigned)(cur->card_capacity / 1024));
         }
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "CAPACIDADE MC:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, cap_fmt, ACID);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, cap_fmt, ACID);
         dy += 24;
 
         /* Divisoria de Arquitetura */
@@ -2501,9 +2527,9 @@ static void draw_vmc_cards_view(void)
         if (cur->is_formatted) {
             char sb_info[48];
             snprintf(sb_info, sizeof(sb_info), "Valido (Sony PS2 v%s)", cur->version);
-            gfx_text(&gfx_font_mono, p2_x + 160, dy, sb_info, 0x4ADE80);
+            ui_text(&gfx_font_mono, p2_x + vx, dy, vw, sb_info, 0x4ADE80);
         } else {
-            gfx_text(&gfx_font_mono, p2_x + 160, dy, "Nao Formatado / Corrompido", 0xF87171);
+            ui_text(&gfx_font_mono, p2_x + vx, dy, vw, "Nao Formatado / Corrompido", 0xF87171);
         }
         dy += 22;
 
@@ -2512,21 +2538,21 @@ static void draw_vmc_cards_view(void)
         snprintf(geom_str, sizeof(geom_str), "%u B/pag, %u B/cluster (%u pags/cl)",
                  (unsigned)cur->page_len, (unsigned)cur->cluster_size, (unsigned)cur->pages_per_cluster);
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "GEOMETRIA:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, geom_str, TEXT2);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, geom_str, TEXT2);
         dy += 22;
 
         /* Total de Clusters */
         char cl_str[32];
         snprintf(cl_str, sizeof(cl_str), "%u clusters alocaveis", (unsigned)cur->total_clusters);
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "CLUSTERS:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, cl_str, TEXT2);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, cl_str, TEXT2);
         dy += 22;
 
         /* Saves Detectados */
         char saves_str[48];
         snprintf(saves_str, sizeof(saves_str), "%d pasta(s) de save identificada(s)", cur->save_count);
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "CONTEUDO:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, saves_str, ACID);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, saves_str, ACID);
         dy += 30;
 
         /* Barra gráfica de capacidade */
@@ -2538,24 +2564,31 @@ static void draw_vmc_cards_view(void)
         dy += gh + 6;
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "IMAGEM PRONTA PARA OPERACOES NATIVAS DO PS2 HUB", LABEL);
     } else {
-        gfx_text(&gfx_font_ui, p2_x + 30, dy + 60, "Nenhum Memory Card Virtual Selecionado", TEXT2);
-        gfx_text(&gfx_font_mono, p2_x + 30, dy + 90, "Selecione uma imagem na lista a esquerda.", LABEL);
+        ui_text(&gfx_font_ui, p2_x + 30, dy + 60, p2_w - 46, "Nenhum Memory Card Virtual Selecionado", TEXT2);
+        ui_text(&gfx_font_mono, p2_x + 30, dy + 90, p2_w - 46, "Selecione uma imagem na lista a esquerda.", LABEL);
     }
 }
 
 static void draw_vmc_saves_view(void)
 {
-    int s_y = 154;
+    /* Medidas: em 720p, lista em x = 64 (560 de largura) e detalhes em x = 644 (572), altura 480.
+     * Sem 880 pontos de largura nao cabem as duas colunas: fica a lista. */
+    int compact = ui_compact();
+    int margin  = compact ? ((gfx_w() < 800) ? 20 : 36) : 64;
+    int has_det = (gfx_w() >= 880);
+    int s_y     = compact ? 94 : 154;
+    int p_h     = compact ? gfx_h() - 48 - 8 - s_y : 480;
+    int p1_x    = margin;
+    int p1_w    = !has_det ? gfx_w() - 2 * margin : compact ? 400 : 560;
+    int top_y   = s_y + (compact ? 42 : 46); /* primeira linha da lista */
     int save_count = vmc_manager_get_save_count();
     const VmcCardInfo *cur_card = vmc_manager_get_card(s_vmc_sel);
     const VmcSaveEntry *cur_save = (save_count > 0 && s_vmc_save_sel >= 0 && s_vmc_save_sel < save_count) ? vmc_manager_get_save(s_vmc_save_sel) : NULL;
 
     /* -------------------------------------------------------------
-     * PAINEL ESQUERDO: LISTA DE SAVES NO VMC (x = 64, w = 560, h = 480)
+     * PAINEL ESQUERDO: LISTA DE SAVES NO VMC
      * ------------------------------------------------------------- */
-    int p1_x = 64;
-    int p1_w = 560;
-    int p1_h = 480;
+    int p1_h = p_h;
     gfx_rect(p1_x, s_y, p1_w, p1_h, PANEL);
     frame1(p1_x, s_y, p1_w, p1_h, EDGE);
 
@@ -2563,16 +2596,18 @@ static void draw_vmc_saves_view(void)
     snprintf(list_hdr, sizeof(list_hdr), "SAVES NO CARTAO (%.20s) - %d",
              cur_card ? cur_card->filename : "VMC", save_count);
     gfx_icon(UI_LIST_18, p1_x + 14, s_y + 12, ACID);
-    gfx_text(&gfx_font_ui, p1_x + 40, s_y + 10, list_hdr, TEXT);
+    ui_text(&gfx_font_ui, p1_x + 40, s_y + 10, p1_w - 54, list_hdr, TEXT);
     gfx_rect(p1_x + 14, s_y + 36, p1_w - 28, 1, EDGE);
 
     if (save_count == 0) {
-        int empty_y = s_y + 140;
-        gfx_text(&gfx_font_ui, p1_x + 24, empty_y, "Nenhum save encontrado neste VMC.", TEXT);
-        gfx_text(&gfx_font_mono, p1_x + 24, empty_y + 30, "O cartao esta formatado, porem vazio.", TEXT2);
-        gfx_text(&gfx_font_mono, p1_x + 24, empty_y + 60, "Pressione Voltar para retornar aos VMCs.", ACID);
+        int empty_y = s_y + (compact ? 80 : 140);
+        int ew = p1_w - 48;
+        ui_text(&gfx_font_ui, p1_x + 24, empty_y, ew, "Nenhum save encontrado neste VMC.", TEXT);
+        ui_text_wrap(&gfx_font_mono, p1_x + 24, empty_y + 30, ew, 18, 2, "O cartao esta formatado, porem vazio.", TEXT2);
+        ui_text_wrap(&gfx_font_mono, p1_x + 24, empty_y + 60, ew, 18, 2, "Pressione Voltar para retornar aos VMCs.", ACID);
     } else {
-        int max_vis = 8;
+        int pitch   = compact ? 49 : 52;
+        int max_vis = compact ? (s_y + p_h - 2 - top_y) / pitch : 8;
         if (s_vmc_save_sel >= s_vmc_save_top + max_vis)
             s_vmc_save_top = s_vmc_save_sel - max_vis + 1;
         if (s_vmc_save_sel < s_vmc_save_top)
@@ -2583,10 +2618,11 @@ static void draw_vmc_saves_view(void)
             const VmcSaveEntry *se = vmc_manager_get_save(idx);
             if (!se) continue;
 
-            int ry = s_y + 46 + v * 52;
+            int ry = top_y + v * pitch;
             int rx = p1_x + 14;
             int rw = p1_w - 28;
-            int rh = 46;
+            int rh = pitch - 6;
+            int l1 = ry + (compact ? 1 : 7), l2 = ry + (compact ? 22 : 27); /* titulo e pasta */
             int is_sel = (idx == s_vmc_save_sel);
 
             if (is_sel) {
@@ -2601,31 +2637,33 @@ static void draw_vmc_saves_view(void)
             /* Ícone de save */
             gfx_icon(UI_MEMCARD_18, rx + 12, ry + 14, is_sel ? ACID : LABEL);
 
-            /* Nome/Título do save */
-            char trunc_title[40];
-            if (se->title[0] != '\0') {
-                snprintf(trunc_title, sizeof(trunc_title), "%.30s", se->title);
-                gfx_text(&gfx_font_ui, rx + 38, ry + 7, trunc_title, is_sel ? TEXT : TEXT2);
-                gfx_text(&gfx_font_mono, rx + 38, ry + 27, se->dir_name, LABEL);
-            } else {
-                snprintf(trunc_title, sizeof(trunc_title), "%.30s", se->dir_name);
-                gfx_text(&gfx_font_ui, rx + 38, ry + 13, trunc_title, is_sel ? TEXT : TEXT2);
-            }
-
             /* Tamanho */
             char sz_kb[24];
             snprintf(sz_kb, sizeof(sz_kb), "%u KB", (unsigned)(se->total_size / 1024));
             int sw = gfx_text_width(&gfx_font_mono, sz_kb);
             gfx_text(&gfx_font_mono, rx + rw - sw - 12, ry + 13, sz_kb, is_sel ? ACID : TEXT2);
+
+            /* Nome/Título do save: termina antes do tamanho */
+            int nw = rw - 38 - sw - 24;
+            if (se->title[0] != '\0') {
+                ui_text(&gfx_font_ui, rx + 38, l1, nw, se->title, is_sel ? TEXT : TEXT2);
+                ui_text(&gfx_font_mono, rx + 38, l2, nw, se->dir_name, LABEL);
+            } else {
+                ui_text(&gfx_font_ui, rx + 38, ry + (rh - 20) / 2, nw, se->dir_name, is_sel ? TEXT : TEXT2);
+            }
         }
+        ui_list_bar(p1_x + p1_w - 8, top_y, max_vis * pitch - 6, save_count, max_vis, s_vmc_save_top);
     }
 
     /* -------------------------------------------------------------
-     * PAINEL DIREITO: DETALHES DO SAVE SELECIONADO (x = 644, w = 572, h = 480)
+     * PAINEL DIREITO: DETALHES DO SAVE SELECIONADO
      * ------------------------------------------------------------- */
-    int p2_x = 644;
-    int p2_w = 572;
-    int p2_h = 480;
+    if (!has_det) return;
+    int p2_x = p1_x + p1_w + (compact ? 12 : 20);
+    int p2_w = gfx_w() - margin - p2_x;
+    int p2_h = p_h;
+    int vx   = compact ? 136 : 160;       /* coluna dos valores */
+    int vw   = p2_w - vx - 16;            /* largura dos valores */
     gfx_rect(p2_x, s_y, p2_w, p2_h, PANEL);
     frame1(p2_x, s_y, p2_w, p2_h, EDGE);
 
@@ -2636,21 +2674,19 @@ static void draw_vmc_saves_view(void)
     int dy = s_y + 48;
     if (cur_save) {
         /* Título do Jogo */
-        char disp_t[64];
-        snprintf(disp_t, sizeof(disp_t), "%.36s", cur_save->title[0] ? cur_save->title : cur_save->dir_name);
-        gfx_text(&gfx_font_title, p2_x + 16, dy, disp_t, TEXT);
+        ui_head(p2_x + 16, dy, p2_w - 32, cur_save->title[0] ? cur_save->title : cur_save->dir_name, TEXT);
         dy += 34;
 
         /* Pasta do Save */
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "DIRETORIO:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, cur_save->dir_name, ACID);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, cur_save->dir_name, ACID);
         dy += 22;
 
         /* Tamanho Total */
         char sz_bytes[48];
         snprintf(sz_bytes, sizeof(sz_bytes), "%u KB (%u bytes)", (unsigned)(cur_save->total_size / 1024), (unsigned)cur_save->total_size);
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "TAMANHO TOTAL:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, sz_bytes, TEXT);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, sz_bytes, TEXT);
         dy += 22;
 
         /* Data / Hora de modificação */
@@ -2659,15 +2695,15 @@ static void draw_vmc_saves_view(void)
                  cur_save->m_day, cur_save->m_month, cur_save->m_year,
                  cur_save->m_hour, cur_save->m_min, cur_save->m_sec);
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "DATA / HORA:", LABEL);
-        gfx_text(&gfx_font_mono, p2_x + 160, dy, dt_buf, TEXT2);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, dt_buf, TEXT2);
         dy += 22;
 
         /* Arquivo de Ícone */
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "ARQUIVO ICONE:", LABEL);
         if (cur_save->has_icon_sys) {
-            gfx_text(&gfx_font_mono, p2_x + 160, dy, cur_save->icon_file[0] ? cur_save->icon_file : "icon.sys presente", 0x4ADE80);
+            ui_text(&gfx_font_mono, p2_x + vx, dy, vw, cur_save->icon_file[0] ? cur_save->icon_file : "icon.sys presente", 0x4ADE80);
         } else {
-            gfx_text(&gfx_font_mono, p2_x + 160, dy, "Sem icon.sys", 0xF87171);
+            ui_text(&gfx_font_mono, p2_x + vx, dy, vw, "Sem icon.sys", 0xF87171);
         }
         dy += 24;
 
@@ -2681,15 +2717,14 @@ static void draw_vmc_saves_view(void)
         gfx_text(&gfx_font_mono, p2_x + 16, dy, files_hdr, ACID);
         dy += 22;
 
-        int max_show = 6;
+        int max_show = compact ? 5 : 6;
         for (int fi = 0; fi < cur_save->file_count && fi < max_show; fi++) {
             const VmcFileEntry *fe = &cur_save->files[fi];
-            gfx_text(&gfx_font_mono, p2_x + 24, dy, fe->name, TEXT);
-
             char fsz[24];
             snprintf(fsz, sizeof(fsz), "%u B", (unsigned)fe->size);
             int fsw = gfx_text_width(&gfx_font_mono, fsz);
             gfx_text(&gfx_font_mono, p2_x + p2_w - fsw - 32, dy, fsz, LABEL);
+            ui_text(&gfx_font_mono, p2_x + 24, dy, p2_w - 24 - fsw - 48, fe->name, TEXT);
             dy += 20;
         }
         if (cur_save->file_count > max_show) {
@@ -2702,21 +2737,17 @@ static void draw_vmc_saves_view(void)
         dy += 8;
         gfx_rect(p2_x + 16, dy, p2_w - 32, 1, EDGE);
         dy += 12;
-        gfx_text(&gfx_font_mono, p2_x + 16, dy, "Selecione o save para executar operacoes nativas", LABEL);
+        ui_text(&gfx_font_mono, p2_x + 16, dy, p2_w - 32, "Selecione o save para executar operacoes nativas", LABEL);
     } else {
-        gfx_text(&gfx_font_ui, p2_x + 30, dy + 60, "Nenhum Save Selecionado", TEXT2);
-        gfx_text(&gfx_font_mono, p2_x + 30, dy + 90, "Selecione um save na lista a esquerda.", LABEL);
+        ui_text(&gfx_font_ui, p2_x + 30, dy + 60, p2_w - 46, "Nenhum Save Selecionado", TEXT2);
+        ui_text(&gfx_font_mono, p2_x + 30, dy + 90, p2_w - 46, "Selecione um save na lista a esquerda.", LABEL);
     }
 }
 
 static void draw_vmc_actions_modal(void)
 {
-    int mw = 680;
-    int mh = 470;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(680, &mw), my = modal_y(470, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -2733,7 +2764,7 @@ static void draw_vmc_actions_modal(void)
     char hdr_t[80];
     snprintf(hdr_t, sizeof(hdr_t), "ACOES DO SAVE: %.32s", se ? (se->title[0] ? se->title : se->dir_name) : "Save");
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, ACID);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, hdr_t, TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, hdr_t, TEXT);
 
     const char *opt_names[7] = {
         "1. Exportar Save para .PSU (USB mass:/VMC)",
@@ -2754,11 +2785,14 @@ static void draw_vmc_actions_modal(void)
         "Fecha este menu e retorna ao navegador de saves"
     };
 
+    int pitch = (mh - 44 - 6) / 7; /* 720p: 56 pontos por linha; em telas baixas, o que couber */
+    if (pitch > 56) pitch = 56;
+    int rh = pitch - 6, n1 = (rh - 44) / 2 + 3, n2 = n1 + (rh < 48 ? 20 : 22); /* nome e descricao dentro da linha */
+
     for (int i = 0; i < 7; i++) {
-        int ry = my + 44 + i * 56;
+        int ry = my + 44 + i * pitch;
         int rx = mx + 20;
         int rw = mw - 40;
-        int rh = 50;
         int is_sel = (s_vmc_action_sel == i);
         unsigned col = (i == 5) ? 0xF87171 : ACID;
 
@@ -2766,27 +2800,21 @@ static void draw_vmc_actions_modal(void)
             gfx_rect(rx, ry, rw, rh, ROW);
             frame2(rx, ry, rw, rh, col);
             gfx_rect(rx, ry, 4, rh, col);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 6, opt_names[i], (i == 5) ? 0xF87171 : TEXT);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 28, opt_descs[i], (i == 5) ? 0xFCA5A5 : LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + n1, rw - 32, opt_names[i], (i == 5) ? 0xF87171 : TEXT);
+            ui_text(&gfx_font_mono, rx + 16, ry + n2, rw - 32, opt_descs[i], (i == 5) ? 0xFCA5A5 : LABEL);
         } else {
             gfx_rect(rx, ry, rw, rh, BG);
             frame1(rx, ry, rw, rh, EDGE);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 6, opt_names[i], (i == 5) ? 0xF87171 : TEXT2);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 28, opt_descs[i], LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + n1, rw - 32, opt_names[i], (i == 5) ? 0xF87171 : TEXT2);
+            ui_text(&gfx_font_mono, rx + 16, ry + n2, rw - 32, opt_descs[i], LABEL);
         }
     }
-
-
 }
 
 static void draw_vmc_transfer_save_modal(void)
 {
-    int mw = 680;
-    int mh = 360;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(680, &mw), my = modal_y(360, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -2800,7 +2828,7 @@ static void draw_vmc_transfer_save_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, ACID);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, ACID);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, "Selecionar VMC Destino para Transferencia", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Selecionar VMC Destino para Transferencia", TEXT);
 
     int total_cards = vmc_manager_get_count();
     int other_cards[VMC_MAX_CARDS];
@@ -2810,8 +2838,7 @@ static void draw_vmc_transfer_save_modal(void)
     }
 
     if (other_count == 0) {
-        gfx_text(&gfx_font_ui, mx + 30, my + 60, "Nenhum outro VMC encontrado no USB ou Rede.", TEXT2);
-
+        ui_text(&gfx_font_ui, mx + 30, my + 60, mw - 60, "Nenhum outro VMC encontrado no USB ou Rede.", TEXT2);
         return;
     }
 
@@ -2821,6 +2848,7 @@ static void draw_vmc_transfer_save_modal(void)
         top_idx = s_vmc_transfer_target_sel - visible + 1;
     }
 
+    int n1 = ui_compact() ? 2 : 5, n2 = ui_compact() ? 23 : 26; /* nome e dados dentro da linha */
     for (int i = 0; i < visible; i++) {
         int idx = other_cards[top_idx + i];
         const VmcCardInfo *c = vmc_manager_get_card(idx);
@@ -2841,27 +2869,22 @@ static void draw_vmc_transfer_save_modal(void)
             gfx_rect(rx, ry, rw, rh, ROW);
             frame2(rx, ry, rw, rh, ACID);
             gfx_rect(rx, ry, 4, rh, ACID);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 5, c->filename, TEXT);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 26, subinfo, LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + n1, rw - 32, c->filename, TEXT);
+            ui_text(&gfx_font_mono, rx + 16, ry + n2, rw - 32, subinfo, LABEL);
         } else {
             gfx_rect(rx, ry, rw, rh, BG);
             frame1(rx, ry, rw, rh, EDGE);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 5, c->filename, TEXT2);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 26, subinfo, LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + n1, rw - 32, c->filename, TEXT2);
+            ui_text(&gfx_font_mono, rx + 16, ry + n2, rw - 32, subinfo, LABEL);
         }
     }
-
-
+    ui_list_bar(mx + mw - 12, my + 48, 5 * 52 - 6, other_count, visible, top_idx);
 }
 
 static void draw_vmc_full_ops_modal(void)
 {
-    int mw = 740;
-    int mh = 540;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(740, &mw), my = modal_y(540, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -2875,7 +2898,7 @@ static void draw_vmc_full_ops_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, ACID);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 9, ACID);
-    gfx_text(&gfx_font_title, mx + 44, my + 7, "Operacoes de Imagem VMC & Backup de Memory Card", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Operacoes de Imagem VMC & Backup de Memory Card", TEXT);
 
     char opt0_name[80];
     snprintf(opt0_name, sizeof(opt0_name), "1. Criar Novo VMC  < %d MB >", s_vmc_sizes[s_vmc_new_size_idx]);
@@ -2907,11 +2930,17 @@ static void draw_vmc_full_ops_modal(void)
         "Fecha este menu e retorna a lista de VMCs"
     };
 
+    /* Em telas baixas as 11 linhas mostram so o nome, e a descricao da escolhida vai embaixo */
+    int compact = ui_compact();
+    int pitch   = compact ? (mh - 40 - 46) / 11 : 44;
+    if (pitch > 44) pitch = 44;
+
     for (int i = 0; i < 11; i++) {
-        int ry = my + 38 + i * 44;
+        int ry = my + (compact ? 40 : 38) + i * pitch;
         int rx = mx + 16;
         int rw = mw - 32;
-        int rh = 40;
+        int rh = pitch - 4;
+        int ny = compact ? ry + (rh - 22) / 2 : ry + 2;
         int is_sel = (s_vmc_full_op_sel == i);
 
         unsigned col = ACID;
@@ -2926,27 +2955,24 @@ static void draw_vmc_full_ops_modal(void)
             gfx_rect(rx, ry, rw, rh, ROW);
             frame2(rx, ry, rw, rh, col);
             gfx_rect(rx, ry, 4, rh, col);
-            gfx_text(&gfx_font_ui, rx + 14, ry + 4, opt_names[i], (i == 8) ? 0xF87171 : TEXT);
-            gfx_text(&gfx_font_mono, rx + 14, ry + 22, opt_descs[i], (i == 8) ? 0xFCA5A5 : LABEL);
+            ui_text(&gfx_font_ui, rx + 14, ny, rw - 28, opt_names[i], (i == 8) ? 0xF87171 : TEXT);
+            if (!compact) ui_text(&gfx_font_mono, rx + 14, ry + 20, rw - 28, opt_descs[i], (i == 8) ? 0xFCA5A5 : LABEL);
         } else {
             gfx_rect(rx, ry, rw, rh, BG);
             frame1(rx, ry, rw, rh, EDGE);
-            gfx_text(&gfx_font_ui, rx + 14, ry + 4, opt_names[i], (i == 8) ? 0xF87171 : TEXT2);
-            gfx_text(&gfx_font_mono, rx + 14, ry + 22, opt_descs[i], LABEL);
+            ui_text(&gfx_font_ui, rx + 14, ny, rw - 28, opt_names[i], (i == 8) ? 0xF87171 : TEXT2);
+            if (!compact) ui_text(&gfx_font_mono, rx + 14, ry + 20, rw - 28, opt_descs[i], LABEL);
         }
     }
-
-
+    if (compact)
+        ui_text_wrap(&gfx_font_mono, mx + 30, my + 42 + 11 * pitch, mw - 60, 18, 2, opt_descs[s_vmc_full_op_sel],
+                     (s_vmc_full_op_sel == 8) ? 0xFCA5A5 : LABEL);
 }
 
 static void draw_vmc_confirm_format_modal(void)
 {
-    int mw = 680;
-    int mh = 230;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(680, &mw), my = modal_y(230, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -2961,31 +2987,22 @@ static void draw_vmc_confirm_format_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, border_col);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, border_col);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, "Confirmar Formatacao do VMC", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Confirmar Formatacao do VMC", TEXT);
 
     const VmcCardInfo *ci = vmc_manager_get_card(s_vmc_sel);
     char msg1[80];
     snprintf(msg1, sizeof(msg1), "Deseja realmente formatar '%.30s'?", ci ? ci->filename : "o VMC");
-    gfx_text(&gfx_font_ui, mx + 32, my + 64, msg1, TEXT);
-    gfx_text(&gfx_font_mono, mx + 32, my + 98, "Todos os saves contidos na imagem serao apagados permanentemente.", 0xF87171);
+    modal_msgs(mx, my, mw, msg1, "Todos os saves contidos na imagem serao apagados permanentemente.", 0xF87171);
 
     int by = my + mh - 50;
-    gfx_rect(mx + 32, by, 180, 32, border_col);
-    gfx_text(&gfx_font_ui, mx + 44, by + 6, "[X] Sim, Formatar", TEXT);
-
-    gfx_rect(mx + 230, by, 140, 32, ROW);
-    frame1(mx + 230, by, 140, 32, EDGE);
-    gfx_text(&gfx_font_ui, mx + 242, by + 6, "[O] Cancelar", TEXT2);
+    int bx = button(mx + 32, by, 32, 180, "[X] Sim, Formatar", border_col, TEXT, 0);
+    button(bx + 18, by, 32, 140, "[O] Cancelar", ROW, TEXT2, 1);
 }
 
 static void draw_vmc_confirm_delete_modal(void)
 {
-    int mw = 680;
-    int mh = 230;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(680, &mw), my = modal_y(230, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -3000,31 +3017,22 @@ static void draw_vmc_confirm_delete_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, border_col);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, border_col);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, "Confirmar Exclusao de Save", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Confirmar Exclusao de Save", TEXT);
 
     const VmcSaveEntry *se = vmc_manager_get_save(s_vmc_save_sel);
     char msg1[80];
     snprintf(msg1, sizeof(msg1), "Deseja realmente excluir '%.30s' deste VMC?", se ? se->dir_name : "o save");
-    gfx_text(&gfx_font_ui, mx + 32, my + 64, msg1, TEXT);
-    gfx_text(&gfx_font_mono, mx + 32, my + 98, "Os arquivos serao apagados e os blocos liberados na FAT permanentemente.", 0xF87171);
+    modal_msgs(mx, my, mw, msg1, "Os arquivos serao apagados e os blocos liberados na FAT permanentemente.", 0xF87171);
 
     int by = my + mh - 50;
-    gfx_rect(mx + 32, by, 180, 32, border_col);
-    gfx_text(&gfx_font_ui, mx + 44, by + 6, "[X] Sim, Excluir", TEXT);
-
-    gfx_rect(mx + 230, by, 140, 32, ROW);
-    frame1(mx + 230, by, 140, 32, EDGE);
-    gfx_text(&gfx_font_ui, mx + 242, by + 6, "[O] Cancelar", TEXT2);
+    int bx = button(mx + 32, by, 32, 180, "[X] Sim, Excluir", border_col, TEXT, 0);
+    button(bx + 18, by, 32, 140, "[O] Cancelar", ROW, TEXT2, 1);
 }
 
 static void draw_vmc_import_modal(void)
 {
-    int mw = 680;
-    int mh = 330;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(680, &mw), my = modal_y(330, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -3038,7 +3046,7 @@ static void draw_vmc_import_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, ACID);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, ACID);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, "Importar Saves para este VMC", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Importar Saves para este VMC", TEXT);
 
     const char *opt_names[4] = {
         "1. Importar todos os arquivos .PSU de mass:/VMC",
@@ -3064,27 +3072,21 @@ static void draw_vmc_import_modal(void)
             gfx_rect(rx, ry, rw, rh, ROW);
             frame2(rx, ry, rw, rh, ACID);
             gfx_rect(rx, ry, 4, rh, ACID);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 6, opt_names[i], TEXT);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 29, opt_descs[i], LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + 6, rw - 32, opt_names[i], TEXT);
+            ui_text(&gfx_font_mono, rx + 16, ry + 29, rw - 32, opt_descs[i], LABEL);
         } else {
             gfx_rect(rx, ry, rw, rh, BG);
             frame1(rx, ry, rw, rh, EDGE);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 6, opt_names[i], TEXT2);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 29, opt_descs[i], LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + 6, rw - 32, opt_names[i], TEXT2);
+            ui_text(&gfx_font_mono, rx + 16, ry + 29, rw - 32, opt_descs[i], LABEL);
         }
     }
-
-
 }
 
 static void draw_vmc_diagnostic_modal(void)
 {
-    int mw = 720;
-    int mh = 430;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(720, &mw), my = modal_y(430, &mh);
 
     gfx_alpha(0x95);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -3100,17 +3102,17 @@ static void draw_vmc_diagnostic_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, border_col);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, border_col);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, "Auditoria e Diagnostico de Integridade (fsck)", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Auditoria e Diagnostico de Integridade (fsck)", TEXT);
 
     const VmcCardInfo *ci = vmc_manager_get_card(s_vmc_sel);
 
     /* Cartão e Superblock */
     char card_hdr[128];
-    snprintf(card_hdr, sizeof(card_hdr), "Imagem: %-26.26s  |  Formato: %s  |  Capacidade: %u MB",
+    snprintf(card_hdr, sizeof(card_hdr), "Imagem: %.26s  |  Formato: %s  |  Capacidade: %u MB",
              ci ? ci->filename : "VMC",
              s_diagnostic_report.is_ecc ? "Hardware ECC (528 B/pag)" : "Raw Standard (512 B/pag)",
              (unsigned)(s_diagnostic_report.card_size_bytes / (1024 * 1024)));
-    gfx_text(&gfx_font_mono, mx + 24, my + 48, card_hdr, TEXT2);
+    ui_text(&gfx_font_mono, mx + 24, my + 48, mw - 48, card_hdr, TEXT2);
 
     /* Barra de Saúde do Cartão */
     int bar_x = mx + 24;
@@ -3130,20 +3132,21 @@ static void draw_vmc_diagnostic_modal(void)
              s_diagnostic_report.health_percent,
              (s_diagnostic_report.health_percent == 100) ? "100% SAUDAVEL" :
              ((s_diagnostic_report.health_percent >= 70) ? "ATENCAO REQUERIDA" : "CORROMPIDO"));
-    int hw = gfx_text_width(&gfx_font_ui, health_str);
-    gfx_text(&gfx_font_ui, bar_x + (bar_w - hw) / 2, bar_y + 7, health_str, (fill_w > bar_w / 2) ? BG : TEXT);
+    ui_center(&gfx_font_ui, bar_x + 8, bar_y + 7, bar_w - 16, health_str, (fill_w > bar_w / 2) ? BG : TEXT);
 
     /* Painéis de Estatísticas de Clusters em 2 colunas */
     int col_w = (mw - 64) / 2;
     int col_y = my + 126;
     int col1_x = mx + 24;
     int col2_x = mx + 36 + col_w;
-    int col_h = 190;
+    int col_h = my + mh - 84 - col_y; /* ate a linha do diagnostico */
+    int lp = (col_h >= 180) ? 30 : (col_h - 46) / 4; /* distancia entre linhas */
+    if (col_h > 190) col_h = 190;
 
     /* Coluna 1: Alocação Geral e Capacidade */
     gfx_rect(col1_x, col_y, col_w, col_h, ROW);
     frame1(col1_x, col_y, col_w, col_h, EDGE);
-    gfx_text(&gfx_font_ui, col1_x + 14, col_y + 10, "Estrutura do Cartao", ACID);
+    ui_text(&gfx_font_ui, col1_x + 14, col_y + 10, col_w - 28, "Estrutura do Cartao", ACID);
     gfx_rect(col1_x + 14, col_y + 34, col_w - 28, 1, EDGE);
 
     char l1[64], l2[64], l3[64], l4[64];
@@ -3153,14 +3156,14 @@ static void draw_vmc_diagnostic_modal(void)
     snprintf(l4, sizeof(l4), "Alocaveis:     %u clusters", (unsigned)s_diagnostic_report.allocatable_clusters);
 
     gfx_text(&gfx_font_mono, col1_x + 14, col_y + 46, l1, s_diagnostic_report.valid_superblock ? 0x4ADE80 : 0xF87171);
-    gfx_text(&gfx_font_mono, col1_x + 14, col_y + 76, l2, TEXT);
-    gfx_text(&gfx_font_mono, col1_x + 14, col_y + 106, l3, TEXT);
-    gfx_text(&gfx_font_mono, col1_x + 14, col_y + 136, l4, TEXT2);
+    gfx_text(&gfx_font_mono, col1_x + 14, col_y + 46 + lp, l2, TEXT);
+    gfx_text(&gfx_font_mono, col1_x + 14, col_y + 46 + 2 * lp, l3, TEXT);
+    gfx_text(&gfx_font_mono, col1_x + 14, col_y + 46 + 3 * lp, l4, TEXT2);
 
     /* Coluna 2: Diagnóstico da FAT e Árvore de Diretórios */
     gfx_rect(col2_x, col_y, col_w, col_h, ROW);
     frame1(col2_x, col_y, col_w, col_h, EDGE);
-    gfx_text(&gfx_font_ui, col2_x + 14, col_y + 10, "Auditoria de Clusters & FAT", ACID);
+    ui_text(&gfx_font_ui, col2_x + 14, col_y + 10, col_w - 28, "Auditoria de Clusters & FAT", ACID);
     gfx_rect(col2_x + 14, col_y + 34, col_w - 28, 1, EDGE);
 
     char r1[64], r2[64], r3[64], r4[64];
@@ -3170,9 +3173,9 @@ static void draw_vmc_diagnostic_modal(void)
     snprintf(r4, sizeof(r4), "Orfaos / Ruins: %u / %u", (unsigned)s_diagnostic_report.orphaned_clusters, (unsigned)s_diagnostic_report.bad_chains);
 
     gfx_text(&gfx_font_mono, col2_x + 14, col_y + 46, r1, TEXT);
-    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 76, r2, 0x38BDF8);
-    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 106, r3, 0x4ADE80);
-    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 136, r4,
+    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 46 + lp, r2, 0x38BDF8);
+    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 46 + 2 * lp, r3, 0x4ADE80);
+    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 46 + 3 * lp, r4,
              (s_diagnostic_report.orphaned_clusters == 0 && s_diagnostic_report.bad_chains == 0) ? 0x4ADE80 : 0xF87171);
 
     /* Mensagem de Status e Diagnóstico */
@@ -3181,18 +3184,14 @@ static void draw_vmc_diagnostic_modal(void)
     frame1(mx + 24, sy, mw - 48, 30, EDGE);
     char status_line[160];
     snprintf(status_line, sizeof(status_line), "Diagnostico: %s", s_diagnostic_report.status_msg);
-    gfx_text(&gfx_font_mono, mx + 36, sy + 6, status_line, TEXT);
+    ui_text(&gfx_font_mono, mx + 36, sy + 6, mw - 72, status_line, TEXT);
 
 }
 
 static void draw_vmc_rename_modal(void)
 {
-    int dw = 740;
-    int dh = 340;
-    if (dw > gfx_w() - 24) dw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int dx = (gfx_w() - dw) / 2;
-    if (dh > gfx_h() - 24) dh = gfx_h() - 24;
-    const int dy = (gfx_h() - dh) / 2;
+    int dw, dh;
+    const int dx = modal_x(740, &dw), dy = modal_y(340, &dh);
 
     gfx_alpha(0x95);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -3206,7 +3205,7 @@ static void draw_vmc_rename_modal(void)
     gfx_rect(dx, dy + top_h, dw, 1, ACID);
 
     gfx_icon(UI_MEMCARD_18, dx + 16, dy + 10, ACID);
-    gfx_text(&gfx_font_title, dx + 44, dy + 8, "Renomear Pasta do Save no VMC", TEXT);
+    ui_bar_head(dx + 44, dy, top_h, dw - 44 - 16, "Renomear Pasta do Save no VMC", TEXT);
 
     /* Caixa de entrada */
     int ib_x = dx + 24;
@@ -3230,9 +3229,9 @@ static void draw_vmc_rename_modal(void)
     gfx_text(&gfx_font_mono, ib_x + ib_w - 12 - cw, ib_y + 8, cnt_str, LABEL);
 
     /* Matriz de teclas */
-    int key_w = 46;
+    int gap_x = (dw < 700) ? 4 : 6;
+    int key_w = (dw < 700) ? (dw - 24 - 12 * gap_x) / 13 : 46;
     int key_h = 34;
-    int gap_x = 6;
     int gap_y = 5;
     int start_x = dx + (dw - (13 * key_w + 12 * gap_x)) / 2;
     int start_y = dy + 96;
@@ -3288,12 +3287,8 @@ static void draw_vmc_rename_modal(void)
 
 static void draw_vmc_transfer_all_modal(void)
 {
-    int mw = 680;
-    int mh = 360;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(680, &mw), my = modal_y(360, &mh);
 
     gfx_alpha(0x90);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -3307,7 +3302,7 @@ static void draw_vmc_transfer_all_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, 0xA78BFA);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, 0xA78BFA);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, "Transferir TODOS os Saves para Outro VMC", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Transferir TODOS os Saves para Outro VMC", TEXT);
 
     int total_cards = vmc_manager_get_count();
     int other_cards[VMC_MAX_CARDS];
@@ -3317,8 +3312,7 @@ static void draw_vmc_transfer_all_modal(void)
     }
 
     if (other_count == 0) {
-        gfx_text(&gfx_font_ui, mx + 30, my + 60, "Nenhum outro VMC encontrado no USB ou Rede.", TEXT2);
-
+        ui_text(&gfx_font_ui, mx + 30, my + 60, mw - 60, "Nenhum outro VMC encontrado no USB ou Rede.", TEXT2);
         return;
     }
 
@@ -3328,6 +3322,7 @@ static void draw_vmc_transfer_all_modal(void)
         top_idx = s_vmc_transfer_target_sel - visible + 1;
     }
 
+    int n1 = ui_compact() ? 2 : 5, n2 = ui_compact() ? 23 : 26; /* nome e dados dentro da linha */
     for (int i = 0; i < visible; i++) {
         int idx = other_cards[top_idx + i];
         const VmcCardInfo *c = vmc_manager_get_card(idx);
@@ -3348,27 +3343,22 @@ static void draw_vmc_transfer_all_modal(void)
             gfx_rect(rx, ry, rw, rh, ROW);
             frame2(rx, ry, rw, rh, 0xA78BFA);
             gfx_rect(rx, ry, 4, rh, 0xA78BFA);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 5, c->filename, TEXT);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 26, subinfo, LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + n1, rw - 32, c->filename, TEXT);
+            ui_text(&gfx_font_mono, rx + 16, ry + n2, rw - 32, subinfo, LABEL);
         } else {
             gfx_rect(rx, ry, rw, rh, BG);
             frame1(rx, ry, rw, rh, EDGE);
-            gfx_text(&gfx_font_ui, rx + 16, ry + 5, c->filename, TEXT2);
-            gfx_text(&gfx_font_mono, rx + 16, ry + 26, subinfo, LABEL);
+            ui_text(&gfx_font_ui, rx + 16, ry + n1, rw - 32, c->filename, TEXT2);
+            ui_text(&gfx_font_mono, rx + 16, ry + n2, rw - 32, subinfo, LABEL);
         }
     }
-
-
+    ui_list_bar(mx + mw - 12, my + 48, 5 * 52 - 6, other_count, visible, top_idx);
 }
 
 static void draw_vmc_verify_backup_modal(void)
 {
-    int mw = 740;
-    int mh = 440;
-    if (mw > gfx_w() - 24) mw = gfx_w() - 24; /* cabe em 480i/576i */
-    const int mx = (gfx_w() - mw) / 2;
-    if (mh > gfx_h() - 24) mh = gfx_h() - 24;
-    const int my = (gfx_h() - mh) / 2;
+    int mw, mh;
+    const int mx = modal_x(740, &mw), my = modal_y(440, &mh);
 
     gfx_alpha(0x95);
     gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
@@ -3383,17 +3373,17 @@ static void draw_vmc_verify_backup_modal(void)
     gfx_rect(mx, my + top_mh, mw, 1, border_col);
 
     gfx_icon(UI_MEMCARD_18, mx + 16, my + 10, border_col);
-    gfx_text(&gfx_font_title, mx + 44, my + 8, "Auditoria e Verificacao de Backup (VMC vs MC)", TEXT);
+    ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, "Auditoria e Verificacao de Backup (VMC vs MC)", TEXT);
 
     const VmcCardInfo *ci = vmc_manager_get_card(s_vmc_sel);
 
     /* Cartão e Superblock */
     char card_hdr[128];
-    snprintf(card_hdr, sizeof(card_hdr), "Imagem: %-26.26s  |  CRC32: 0x%08X  |  Capacidade: %u MB",
+    snprintf(card_hdr, sizeof(card_hdr), "Imagem: %.26s  |  CRC32: 0x%08X  |  Capacidade: %u MB",
              ci ? ci->filename : "VMC",
              (unsigned)s_verify_report.vmc_crc32,
              (unsigned)(ci ? (ci->card_capacity / (1024 * 1024)) : 8));
-    gfx_text(&gfx_font_mono, mx + 24, my + 48, card_hdr, TEXT2);
+    ui_text(&gfx_font_mono, mx + 24, my + 48, mw - 48, card_hdr, TEXT2);
 
     /* Alternador de Slot de MC */
     int slot_y = my + 72;
@@ -3403,8 +3393,7 @@ static void draw_vmc_verify_backup_modal(void)
     char slot_str[128];
     snprintf(slot_str, sizeof(slot_str), "<-- Comparando com Memory Card Fisico: mc%d: (Slot %d) -->",
              s_verify_slot, s_verify_slot + 1);
-    int stw = gfx_text_width(&gfx_font_ui, slot_str);
-    gfx_text(&gfx_font_ui, mx + 24 + (slot_w - stw) / 2, slot_y + 5, slot_str, 0x38BDF8);
+    ui_center(&gfx_font_ui, mx + 32, slot_y + 5, slot_w - 16, slot_str, 0x38BDF8);
 
     /* Banner de Conformidade */
     int bar_x = mx + 24;
@@ -3417,15 +3406,16 @@ static void draw_vmc_verify_backup_modal(void)
     const char *banner_text = s_verify_report.is_identical
         ? "STATUS: 100% CONFORME -- TODOS OS ARQUIVOS E HASHES CONFEREM COM O CARTAO"
         : "STATUS: DIVERGENCIA DETECTADA OU BACKUP INCOMPLETO";
-    int btw = gfx_text_width(&gfx_font_ui, banner_text);
-    gfx_text(&gfx_font_ui, bar_x + (bar_w - btw) / 2, bar_y + 7, banner_text, border_col);
+    ui_center(&gfx_font_ui, bar_x + 8, bar_y + 7, bar_w - 16, banner_text, border_col);
 
     /* Colunas de Comparação */
     int col_w = (mw - 64) / 2;
     int col_y = my + 160;
     int col1_x = mx + 24;
     int col2_x = mx + 36 + col_w;
-    int col_h = 175;
+    int col_h = my + mh - 90 - col_y; /* ate a linha da auditoria */
+    if (col_h > 175) col_h = 175;
+    int lp = (col_h >= 160) ? 28 : (col_h - 44) / 4; /* distancia entre linhas da coluna 2 */
 
     /* Coluna 1: VMC Origem */
     gfx_rect(col1_x, col_y, col_w, col_h, ROW);
@@ -3456,9 +3446,9 @@ static void draw_vmc_verify_backup_modal(void)
     snprintf(r4, sizeof(r4), "Arquivos Divergentes: %d", s_verify_report.corrupted_files);
 
     gfx_text(&gfx_font_mono, col2_x + 14, col_y + 44, r1, TEXT);
-    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 72, r2, 0x4ADE80);
-    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 100, r3, (s_verify_report.missing_saves == 0) ? 0x4ADE80 : 0xF87171);
-    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 128, r4, (s_verify_report.corrupted_files == 0) ? 0x4ADE80 : 0xF87171);
+    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 44 + lp, r2, 0x4ADE80);
+    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 44 + 2 * lp, r3, (s_verify_report.missing_saves == 0) ? 0x4ADE80 : 0xF87171);
+    gfx_text(&gfx_font_mono, col2_x + 14, col_y + 44 + 3 * lp, r4, (s_verify_report.corrupted_files == 0) ? 0x4ADE80 : 0xF87171);
 
     /* Status detalhado */
     int sy = my + mh - 80;
@@ -3466,10 +3456,7 @@ static void draw_vmc_verify_backup_modal(void)
     frame1(mx + 24, sy, mw - 48, 30, EDGE);
     char status_line[160];
     snprintf(status_line, sizeof(status_line), "Auditoria: %s", s_verify_report.status_msg);
-    gfx_text(&gfx_font_mono, mx + 36, sy + 6, status_line, TEXT);
-
-    /* Rodapé */
-
+    ui_text(&gfx_font_mono, mx + 36, sy + 6, mw - 72, status_line, TEXT);
 }
 
 static void draw_vmc_view(void)
@@ -3515,12 +3502,13 @@ static void draw_toasts_and_footer_vmc(void)
     /* Toast de Notificacao */
     if (s_toast_timer > 0 && s_toast[0]) {
         int tw2 = gfx_text_width(&gfx_font_ui, s_toast) + 40;
+        if (tw2 > gw - 32) tw2 = gw - 32;
         int tx2 = (gw - tw2) / 2;
         int ty2 = footer_y - 42;
         gfx_alpha(0x95);
         gfx_rect(tx2, ty2, tw2, 34, BG);
         frame2(tx2, ty2, tw2, 34, ACID);
-        gfx_text(&gfx_font_ui, tx2 + 20, ty2 + 6, s_toast, ACID);
+        ui_text(&gfx_font_ui, tx2 + 20, ty2 + 6, tw2 - 40, s_toast, ACID);
     }
 
     /* Barra Dock Inferior Aurora */
@@ -3575,6 +3563,11 @@ static void draw_toasts_and_footer_vmc(void)
         rx = hint(rx, UI_TRIANGLE_14, NULL, "Operacoes");
         hint(rx, UI_CROSS_14, NULL, "Abrir");
     }
+}
+
+int utilities_uses_start(void)
+{
+    return (s_active_tab == 2 && s_hdd_modal == HDD_MODAL_OSK) || (s_active_tab == 3 && s_vmc_modal == VMC_MODAL_RENAME);
 }
 
 void utilities_update(float dt)
@@ -3805,58 +3798,10 @@ void utilities_draw(void)
 
     /* 2. HEADER NULD */
     gfx_alpha(0x80);
-    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, i18n("utils.title"), TEXT);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? ui_title_y() : 34, i18n("utils.title"), TEXT);
 
     /* Abas de categorias navegáveis com L1 / R1 */
-    int tab_x = compact ? (margin + 42) : 140;
-    int tab_y = compact ? 48 : 86;
-    int tab_gap = compact ? 4 : 8;
-    int tab_pad = compact ? 12 : 20;
-    int l1_w = gfx_text_width(&gfx_font_mono, "L1") + (compact ? 8 : 12);
-    if (theme_is_curved()) {
-        gfx_rrect(tab_x, tab_y, l1_w, 26, 6, (s_active_tab > 0) ? LABEL : EDGE, (s_active_tab > 0) ? LABEL : EDGE);
-        gfx_rrect(tab_x + 1, tab_y + 1, l1_w - 2, 24, 5, PANEL, PANEL);
-    } else {
-        frame1(tab_x, tab_y, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
-    }
-    gfx_text(&gfx_font_mono, tab_x + (compact ? 4 : 6), tab_y + 5, "L1", (s_active_tab > 0) ? ACID : DIM);
-    tab_x += l1_w + tab_gap;
-
-    for (int t = 0; t < UTILS_TAB_COUNT; t++) {
-        const char *tname = i18n(s_tab_keys[t]);
-        int tw = gfx_text_width(&gfx_font_ui, tname) + tab_pad;
-        int is_act_tab = (t == s_active_tab);
-
-        if (is_act_tab) {
-            if (theme_is_curved()) {
-                gfx_rrect(tab_x, tab_y, tw, 26, 13, ACID, ACID);
-            } else {
-                gfx_rect(tab_x, tab_y, tw, 26, ACID);
-            }
-            gfx_text(&gfx_font_ui, tab_x + tab_pad / 2, tab_y + 4, tname, theme_accent_contrast_text());
-        } else {
-            if (theme_is_curved()) {
-                gfx_rrect(tab_x, tab_y, tw, 26, 13, PANEL, PANEL);
-                gfx_alpha(0x80);
-                gfx_rrect(tab_x, tab_y, tw, 26, 13, EDGE, EDGE);
-                gfx_rrect(tab_x + 1, tab_y + 1, tw - 2, 24, 12, PANEL, PANEL);
-            } else {
-                gfx_rect(tab_x, tab_y, tw, 26, PANEL);
-                frame1(tab_x, tab_y, tw, 26, EDGE);
-            }
-            gfx_text(&gfx_font_ui, tab_x + tab_pad / 2, tab_y + 4, tname, TEXT2);
-        }
-        tab_x += tw + tab_gap;
-    }
-
-    int r1_w = gfx_text_width(&gfx_font_mono, "R1") + (compact ? 8 : 12);
-    if (theme_is_curved()) {
-        gfx_rrect(tab_x, tab_y, r1_w, 26, 6, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
-        gfx_rrect(tab_x + 1, tab_y + 1, r1_w - 2, 24, 5, PANEL, PANEL);
-    } else {
-        frame1(tab_x, tab_y, r1_w, 26, (s_active_tab < UTILS_TAB_COUNT - 1) ? LABEL : EDGE);
-    }
-    gfx_text(&gfx_font_mono, tab_x + (compact ? 4 : 6), tab_y + 5, "R1", (s_active_tab < UTILS_TAB_COUNT - 1) ? ACID : DIM);
+    ui_tabs(compact ? (margin + 42) : 140, compact ? 48 : 86, gw - margin, s_tab_keys, UTILS_TAB_COUNT, s_active_tab, 0);
 
     /* Linha divisora horizontal padrão NULD */
     gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
@@ -3935,16 +3880,19 @@ void utilities_draw(void)
         int lbl_y = compact ? (iy + 8) : (iy + 14);
         int sub_y = compact ? (iy + 34) : (iy + 46);
         int val_y = compact ? (iy + 21) : (iy + 28);
-        gfx_text(&gfx_font_ui, list_x + 22, lbl_y, r->label, is_sel ? TEXT : TEXT2);
-
-        char sub_short[64];
-        snprintf(sub_short, sizeof(sub_short), "%.56s", r->sublabel);
-        gfx_text(&gfx_font_mono, list_x + 22, sub_y, sub_short, LABEL);
 
         /* Valor / Opção ou Tag de Ação */
         const char *val_str = r->options[r->val_idx];
         int val_w = gfx_text_width(&gfx_font_mono, val_str);
         int val_x = list_x + list_w - val_w - 32;
+
+        /* O rótulo e o subrótulo terminam antes do valor. Em telas baixas, se o rótulo não cabe ao lado dele,
+         * usa a linha de cima inteira, e o valor desce para a linha do subrótulo */
+        int text_w = val_x - 28 - (list_x + 22);
+        int wide   = compact && gfx_text_width(&gfx_font_ui, r->label) > text_w;
+        if (wide) val_y = sub_y;
+        ui_text(&gfx_font_ui, list_x + 22, lbl_y, wide ? list_w - 44 : text_w, r->label, is_sel ? TEXT : TEXT2);
+        ui_text(&gfx_font_mono, list_x + 22, sub_y, text_w, r->sublabel, LABEL);
 
         if (is_sel) {
             if (r->val_count > 1) {
@@ -3986,12 +3934,14 @@ void utilities_draw(void)
     if (s_active_tab == 0) {
         /* ABA 0: VISÃO GERAL DAS FERRAMENTAS DO SISTEMA */
         draw_tools_icon_custom(det_x + 16, det_y + 8, 20, ACID);
-        gfx_text(&gfx_font_ui, det_x + 44, det_y + 8, sel_item ? sel_item->label : "Central de Utilidades", TEXT);
+        ui_text(&gfx_font_ui, det_x + 44, det_y + 8, det_w - 44 - 12, sel_item ? sel_item->label : "Central de Utilidades", TEXT);
 
-        int dy = det_y + 48;
+        int dy = det_y + (compact ? 43 : 48);
 
         /* Box de Resumo de Hardware */
-        int box_h = 176;
+        int lh    = compact ? 20 : 24;            /* distancia entre linhas */
+        int box_h = compact ? 5 * lh + 10 : 176;
+        int vw    = det_w - 140 - 24;             /* largura dos valores */
         if (theme_is_curved()) {
             gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, BG, BG);
             gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, EDGE, EDGE);
@@ -4001,49 +3951,40 @@ void utilities_draw(void)
             frame1(det_x + 14, dy, det_w - 28, box_h, EDGE);
         }
 
-        int sy = dy + 12;
+        int sy = dy + (compact ? 5 : 12);
         gfx_text(&gfx_font_mono, det_x + 24, sy, "HARDWARE DETECTADO:", LABEL);
 
-        sy += 24;
+        sy += lh;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "SLOT 1 (mc0:):", LABEL);
         const char *s1_str = (s_mc_type[0] == MC_TYPE_PS2) ? "PS2 MagicGate (8 MB)" :
                              (s_mc_type[0] == MC_TYPE_PSX) ? "PlayStation 1 (128 KB)" : "Slot Vazio";
-        gfx_text(&gfx_font_ui, det_x + 140, sy - 2, s1_str, (s_mc_type[0] != MC_TYPE_NONE) ? ACID : LABEL);
+        ui_text(&gfx_font_ui, det_x + 140, sy - 2, vw, s1_str, (s_mc_type[0] != MC_TYPE_NONE) ? ACID : LABEL);
 
-        sy += 24;
+        sy += lh;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "SLOT 2 (mc1:):", LABEL);
         const char *s2_str = (s_mc_type[1] == MC_TYPE_PS2) ? "PS2 MagicGate (8 MB)" :
                              (s_mc_type[1] == MC_TYPE_PSX) ? "PlayStation 1 (128 KB)" : "Slot Vazio";
-        gfx_text(&gfx_font_ui, det_x + 140, sy - 2, s2_str, (s_mc_type[1] != MC_TYPE_NONE) ? ACID : LABEL);
+        ui_text(&gfx_font_ui, det_x + 140, sy - 2, vw, s2_str, (s_mc_type[1] != MC_TYPE_NONE) ? ACID : LABEL);
 
-        sy += 24;
+        sy += lh;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "DISCO INTERNO:", LABEL);
-        gfx_text(&gfx_font_ui, det_x + 140, sy - 2, hdd_manager_get_state_str(), hdd_manager_is_present() ? ACID : LABEL);
+        ui_text(&gfx_font_ui, det_x + 140, sy - 2, vw, hdd_manager_get_state_str(), hdd_manager_is_present() ? ACID : LABEL);
 
-        sy += 24;
+        sy += lh;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "MOTOR DE MC:", LABEL);
-        gfx_text(&gfx_font_mono, det_x + 140, sy, "Annihilator v2.0 (libmc)", 0x3DD6A5);
+        ui_text(&gfx_font_mono, det_x + 140, sy, vw, "Annihilator v2.0 (libmc)", 0x3DD6A5);
 
-        dy += box_h + 14;
+        dy += box_h + (compact ? 8 : 14);
         gfx_rect(det_x + 14, dy, det_w - 28, 1, EDGE);
-        dy += 12;
+        dy += compact ? 8 : 12;
 
         /* Descrição Detalhada da Ferramenta */
         if (sel_item) {
             gfx_text(&gfx_font_mono, det_x + 16, dy, "DESCRICAO DETALHADA:", LABEL);
-            dy += 24;
+            dy += compact ? 20 : 24;
 
-            char l1[48] = {0}, l2[48] = {0}, l3[48] = {0}, l4[48] = {0};
-            int len = strlen(sel_item->desc);
-            snprintf(l1, sizeof(l1), "%.40s", sel_item->desc);
-            if (len > 40) snprintf(l2, sizeof(l2), "%.40s", sel_item->desc + 40);
-            if (len > 80) snprintf(l3, sizeof(l3), "%.40s", sel_item->desc + 80);
-            if (len > 120) snprintf(l4, sizeof(l4), "%.40s", sel_item->desc + 120);
-
-            gfx_text(&gfx_font_ui, det_x + 16, dy, l1, TEXT);
-            if (l2[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 22, l2, TEXT);
-            if (l3[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 44, l3, TEXT);
-            if (l4[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 66, l4, TEXT2);
+            /* A descrição inteira, na letra que couber até o fim do painel */
+            ui_text_block(det_x + 16, dy, det_w - 32, det_y + det_h - 8 - dy, sel_item->desc, TEXT);
         }
     } else if (s_active_tab == 1) {
         /* ABA 1: DETALHES DO MEMORY CARD */
@@ -4051,12 +3992,14 @@ void utilities_draw(void)
         gfx_icon(UI_MEMCARD_18, det_x + 16, det_y + 9, ACID);
         char panel_title[64];
         snprintf(panel_title, sizeof(panel_title), "Memory Card - Slot %d (mc%d:)", cur_port + 1, cur_port);
-        gfx_text(&gfx_font_ui, det_x + 44, det_y + 8, panel_title, TEXT);
+        ui_text(&gfx_font_ui, det_x + 44, det_y + 8, det_w - 44 - 12, panel_title, TEXT);
 
-        int dy = det_y + 48;
+        int dy = det_y + (compact ? 43 : 48);
 
         /* Box de Estado do Slot */
-        int box_h = 160;
+        int lh    = compact ? 20 : 24;            /* distancia entre linhas */
+        int box_h = compact ? 4 * lh + 10 : 160;
+        int vw    = det_w - 150 - 24;             /* largura dos valores */
         if (theme_is_curved()) {
             gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, BG, BG);
             gfx_rrect(det_x + 14, dy, det_w - 28, box_h, 10, EDGE, EDGE);
@@ -4066,61 +4009,50 @@ void utilities_draw(void)
             frame1(det_x + 14, dy, det_w - 28, box_h, EDGE);
         }
 
-        int sy = dy + 12;
+        int sy = dy + (compact ? 5 : 12);
         gfx_text(&gfx_font_mono, det_x + 24, sy, "TIPO DE CARTAO:", LABEL);
         const char *t_str = (s_mc_type[cur_port] == MC_TYPE_PS2) ? "PlayStation 2 (MagicGate)" :
                             (s_mc_type[cur_port] == MC_TYPE_PSX) ? "PlayStation 1 (PSX)" : "Nenhum cartao inserido";
-        gfx_text(&gfx_font_ui, det_x + 150, sy - 2, t_str, (s_mc_type[cur_port] != MC_TYPE_NONE) ? ACID : LABEL);
+        ui_text(&gfx_font_ui, det_x + 150, sy - 2, vw, t_str, (s_mc_type[cur_port] != MC_TYPE_NONE) ? ACID : LABEL);
 
-        sy += 24;
+        sy += lh;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "FORMATACAO:", LABEL);
         const char *fmt_str = (s_mc_formatted[cur_port]) ? "Formatado (Pronto)" : "Nao formatado / Virgem";
-        gfx_text(&gfx_font_mono, det_x + 150, sy, fmt_str, s_mc_formatted[cur_port] ? ACID : 0xF87171);
+        ui_text(&gfx_font_mono, det_x + 150, sy, vw, fmt_str, s_mc_formatted[cur_port] ? ACID : 0xF87171);
 
-        sy += 24;
+        sy += lh;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "ESPACO LIVRE:", LABEL);
         char sp_str[48];
         snprintf(sp_str, sizeof(sp_str), "%d KB livres (~%d MB)", s_mc_free[cur_port], s_mc_free[cur_port] / 1024);
-        gfx_text(&gfx_font_ui, det_x + 150, sy - 2, sp_str, TEXT);
+        ui_text(&gfx_font_ui, det_x + 150, sy - 2, vw, sp_str, TEXT);
 
-        sy += 24;
+        sy += lh;
         gfx_text(&gfx_font_mono, det_x + 24, sy, "AUTENTICACAO:", LABEL);
-        gfx_text(&gfx_font_mono, det_x + 150, sy, (s_mc_type[cur_port] == MC_TYPE_PS2) ? "MagicGate OK" : "Nao aplicavel", ACID);
+        ui_text(&gfx_font_mono, det_x + 150, sy, vw, (s_mc_type[cur_port] == MC_TYPE_PS2) ? "MagicGate OK" : "Nao aplicavel", ACID);
 
-        dy += box_h + 14;
+        dy += box_h + (compact ? 8 : 14);
         gfx_rect(det_x + 14, dy, det_w - 28, 1, EDGE);
-        dy += 12;
+        dy += compact ? 8 : 12;
 
         /* Ação Selecionada e Descrição */
         if (sel_item) {
             gfx_text(&gfx_font_mono, det_x + 16, dy, "OPERACAO EM FOCO:", LABEL);
             dy += 20;
-            gfx_text(&gfx_font_ui,   det_x + 16, dy, sel_item->label, ACID);
+            ui_text(&gfx_font_ui,   det_x + 16, dy, det_w - 32, sel_item->label, ACID);
             dy += 24;
             gfx_text(&gfx_font_mono, det_x + 16, dy, "DESCRICAO DA ACAO:", LABEL);
             dy += 22;
 
-            char l1[48] = {0}, l2[48] = {0}, l3[48] = {0}, l4[48] = {0};
-            int len = strlen(sel_item->desc);
-            snprintf(l1, sizeof(l1), "%.40s", sel_item->desc);
-            if (len > 40) snprintf(l2, sizeof(l2), "%.40s", sel_item->desc + 40);
-            if (len > 80) snprintf(l3, sizeof(l3), "%.40s", sel_item->desc + 80);
-            if (len > 120) snprintf(l4, sizeof(l4), "%.40s", sel_item->desc + 120);
-
-            gfx_text(&gfx_font_ui, det_x + 16, dy, l1, TEXT);
-            if (l2[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 22, l2, TEXT);
-            if (l3[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 44, l3, TEXT);
-            if (l4[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 66, l4, TEXT2);
+            /* A descrição inteira, na letra que couber até o fim do painel */
+            ui_text_block(det_x + 16, dy, det_w - 32, det_y + det_h - 8 - dy, sel_item->desc, TEXT);
         }
     }
     } /* if (has_det) */
 
     /* 5. MODAL DE CONFIRMAÇÃO */
     if (s_modal_open) {
-        int mw = (gw < 704) ? (gw - 24) : 680;
-        int mh = 220;
-        int mx = (gw - mw) / 2;
-        int my = (gh - mh) / 2;
+        int mw, mh;
+        int mx = modal_x(680, &mw), my = modal_y(220, &mh);
 
         gfx_alpha(0x90);
         gfx_rect(0, 0, gw, gh, BG);
@@ -4134,29 +4066,25 @@ void utilities_draw(void)
         gfx_rect(mx, my + top_mh, mw, 1, ACID);
 
         draw_tools_icon_custom(mx + 16, my + 10, 18, ACID);
-        gfx_text(&gfx_font_title, mx + 44, my + 8, s_modal_title, TEXT);
+        ui_bar_head(mx + 44, my, top_mh, mw - 44 - 16, s_modal_title, TEXT);
 
-        gfx_text(&gfx_font_ui, mx + 32, my + 64, s_modal_msg1, TEXT);
-        gfx_text(&gfx_font_mono, mx + 32, my + 98, s_modal_msg2, 0xF87171);
+        modal_msgs(mx, my, mw, s_modal_msg1, s_modal_msg2, 0xF87171);
 
         int by = my + mh - 44;
-        gfx_rect(mx + 32, by, 160, 28, ACID);
-        gfx_text(&gfx_font_ui, mx + 44, by + 4, "[X] Confirmar", theme_accent_contrast_text());
-
-        gfx_rect(mx + 210, by, 140, 28, ROW);
-        frame1(mx + 210, by, 140, 28, EDGE);
-        gfx_text(&gfx_font_ui, mx + 222, by + 4, "[O] Cancelar", TEXT2);
+        int bx = button(mx + 32, by, 28, 160, "[X] Confirmar", ACID, theme_accent_contrast_text(), 0);
+        button(bx + 18, by, 28, 140, "[O] Cancelar", ROW, TEXT2, 1);
     }
 
     /* 6. TOAST DE NOTIFICAÇÃO */
     if (s_toast_timer > 0 && s_toast[0]) {
         int tw2 = gfx_text_width(&gfx_font_ui, s_toast) + 40;
+        if (tw2 > gw - 32) tw2 = gw - 32;
         int tx2 = (gw - tw2) / 2;
         int ty2 = footer_y - 42;
         gfx_alpha(0x95);
         gfx_rect(tx2, ty2, tw2, 34, BG);
         frame2(tx2, ty2, tw2, 34, ACID);
-        gfx_text(&gfx_font_ui, tx2 + 20, ty2 + 6, s_toast, ACID);
+        ui_text(&gfx_font_ui, tx2 + 20, ty2 + 6, tw2 - 40, s_toast, ACID);
     }
 
     /* 7. BARRA DOCK INFERIOR AURORA */

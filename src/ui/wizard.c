@@ -1,4 +1,5 @@
 #include "ui/wizard.h"
+#include "ui/ui_text.h"
 #include "app.h"
 #include "fs/boot_installer.h"
 #include "gfx/gfx.h"
@@ -73,7 +74,7 @@ static const char *s_row_titles[] = {
 static const char *s_row_descs[] = {
     "Define a lingua de exibicao da interface, menus e descricoes.",
     "Pre-visualizacao em tempo real! Use Esq/Dir para testar; SELECT volta para 480i.",
-    "Grava o atalho BOOT/BOOT.ELF (~280KB) para IGR. Em SD2PSXTD use mc0: (ou mmce0:).",
+    "Grava o atalho BOOT/BOOT.ELF (~400KB) para IGR. Em SD2PSXTD use mc0: (ou mmce0:).",
     "Configura a inicializacao automatica ao ligar o PlayStation 2 pelo FMCB (mc0:/mc1:).",
     "Grava o atalho no dispositivo, salva as preferencias e inicia o PS2 HUB."
 };
@@ -128,6 +129,9 @@ static void wizard_finish(void)
     if (cfg) {
         cfg->lang = s_opt_lang;
         cfg->video_mode = s_opt_video;
+        if (!GFX_VIDEO_IS_SD(s_opt_video)) /* o usuario concluiu o assistente vendo este modo na tela */
+            cfg->video_ok = s_opt_video;
+        cfg->boot_video_pending = 0;
         gfx_set_video_mode(cfg->video_mode);
         cfg->wizard_completed = 1;
         cfg->boot_mc_installed = (s_opt_mc < MC_COUNT - 1) ? 1 : 0;
@@ -275,11 +279,8 @@ void wizard_draw(void)
 
     /* Ícone / Título */
     gfx_text(&gfx_font_ui, mx, compact ? 10 : 18, "PS2 HUB  |  ASSISTENTE INICIAL", ACID);
-    if (!compact) {
-        gfx_text(&gfx_font_mono, mx, 44, "Configuracao rapida de hardware, video e atalho de Memory Card", LABEL);
-    } else {
-        gfx_text(&gfx_font_mono, mx, 32, "Video ao vivo | SELECT = 480i", LABEL);
-    }
+    gfx_text(&gfx_font_mono, mx, compact ? 32 : 44,
+             gw < 880 ? "Video ao vivo | SELECT = 480i" : "Configuracao rapida de hardware, video e atalho de Memory Card", LABEL);
 
     /* Card Central */
     int card_x = compact ? 20 : 180;
@@ -374,25 +375,15 @@ void wizard_draw(void)
             gfx_rect(card_x + card_w - 1, info_y, 1, info_h, EDGE);
         }
 
-        if (!compact) {
+        if (info_h >= 88) { /* 720p e 480p inteiro: cartao completo */
+            const char *tip = (s_sel_row == 2 || s_sel_row == 4)
+                ? "[IGR Padrao]: Segure L1+L2+R1+R2+START+SELECT nos jogos para retornar instantaneamente!"
+                : "Utilize as setas Direita / Esquerda para alternar as opcoes.";
             gfx_text(&gfx_font_mono, card_x + 24, info_y + 14, "DETALHES DA CONFIGURACAO:", ACID);
-            gfx_text(&gfx_font_ui, card_x + 24, info_y + 36, s_row_descs[s_sel_row], TEXT);
+            int ty = 38 + ui_text_block(card_x + 24, info_y + 36, card_w - 48, info_h - 60, s_row_descs[s_sel_row], TEXT);
+            ui_text_wrap(&gfx_font_mono, card_x + 24, info_y + ty, card_w - 48, 18, (info_h - ty) / 18, tip, LABEL);
         } else {
-            gfx_scissor(card_x + 12, info_y + 6, card_x + card_w - 12, info_y + info_h - 6);
-            gfx_text(&gfx_font_mono, card_x + 14, info_y + 12, s_row_descs[s_sel_row], TEXT);
-            gfx_scissor(0, 0, gw - 1, gh - 1);
-        }
-    }
-
-    if (!compact && info_h > 70) {
-        if (s_sel_row == 2 || s_sel_row == 4) {
-            gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
-                     "[IGR Padrao]: Segure L1+L2+R1+R2+START+SELECT nos jogos para retornar instantaneamente!",
-                     LABEL);
-        } else {
-            gfx_text(&gfx_font_mono, card_x + 24, info_y + 60,
-                     "Utilize as setas Direita / Esquerda para alternar as opcoes.",
-                     LABEL);
+            ui_text_block(card_x + 14, info_y + 8, card_w - 28, info_h - 14, s_row_descs[s_sel_row], TEXT);
         }
     }
 
@@ -400,7 +391,7 @@ void wizard_draw(void)
     if (s_status_msg[0] != '\0') {
         gfx_rect(card_x + 20, card_y + card_h - 44, card_w - 40, 36, ROW);
         gfx_line(card_x + 20, card_y + card_h - 44, card_x + card_w - 20, card_y + card_h - 44, ACID, 0x80, 0x80);
-        gfx_text(&gfx_font_ui, card_x + 40, card_y + card_h - 36, s_status_msg, ACID);
+        ui_text(&gfx_font_ui, card_x + 40, card_y + card_h - 36, card_w - 80, s_status_msg, ACID);
     }
 
     /* Rodapé com atalhos de controle */
@@ -415,7 +406,7 @@ void wizard_draw(void)
     hx = wiz_hint(hx, hy, UI_CROSS_14, NULL, "Salvar");
     if (compact)
         hx = wiz_hint(hx, hy, -1, "SELECT", "480i");
-    else
+    if (gw >= 880)
         hx = wiz_hint(hx, hy, UI_TRIANGLE_14, NULL, "Pular Assistente");
     (void)hx;
 }

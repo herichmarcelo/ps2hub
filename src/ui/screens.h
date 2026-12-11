@@ -29,14 +29,19 @@ void downloads_draw(void);
 void settings_init(void);
 void settings_update(float dt);
 void settings_draw(void);
+void settings_video_sync(void); /* o modo de video mudou fora da tela de Configuracoes */
+int settings_uses_start(void);  /* 1 = teclado aberto: START confirma o texto, nao volta ao inicio */
 
 void filemanager_init(void);
 void filemanager_update(float dt);
+const char *filemanager_pane_path(int pane);
+void filemanager_diag_reset(void); /* volta a registrar os primeiros quadros */ /* diagnostico: caminho atual do painel 0/1 */
 void filemanager_draw(void);
 
 void utilities_init(void);
 void utilities_update(float dt);
 void utilities_draw(void);
+int utilities_uses_start(void); /* 1 = teclado aberto: START confirma o texto, nao volta ao inicio */
 
 void text_editor_init(void);
 void text_editor_update(float dt);

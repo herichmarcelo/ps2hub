@@ -1,10 +1,13 @@
 #include "ui/screens.h"
+#include "ui/ui_text.h"
 #include "ui/text_editor.h"
 #include "ui/utilities.h"
 #include "app.h"
 #include "fs/filer.h"
 #include "fs/filer_ops.h"
 #include "fs/hdd_manager.h"
+#include "games/launch.h"
+#include "irx/irx_modules.h"
 #include "gfx/gfx.h"
 #include "gfx/ui_data.h"
 #include "gfx/splash.h"
@@ -12,6 +15,7 @@
 #include "input/pad.h"
 #include "sound/sound.h"
 #include "util/log.h"
+#include "util/watchdog.h"
 
 #include <libpad.h>
 #include <dirent.h>
@@ -19,10 +23,10 @@
 #include <string.h>
 #include <math.h>
 #include <time.h>
+#include <unistd.h>
 
 #define PANE_LEFT 0
 #define PANE_RIGHT 1
-#define VISIBLE_ROWS 10
 #define ROW_H 40.0f
 
 typedef enum {
@@ -41,6 +45,20 @@ typedef enum {
 
 static FilePane s_panes[2];
 static int s_active_pane = PANE_LEFT;
+
+/* Altura do painel e linhas que cabem nele: 10 em 720p, 8 em 1080i, 5 em 480i. Ate a 1.0.86 eram sempre 10: em 480i a
+ * lista passava do painel e o item escolhido saia da tela. */
+static int pane_height(void)
+{
+    int gw = gfx_w(), gh = gfx_h();
+    return (gw < 1000 || gh < 600) ? (gh - 48) - 58 - 6 : 560;
+}
+
+static int visible_rows(void)
+{
+    int n = (pane_height() - 100) / (int)ROW_H; /* 72 px acima da lista, 28 px do rodape do painel */
+    return n > 10 ? 10 : n;
+}
 static ModalType s_modal = MODAL_NONE;
 static int s_action_idx = 0;
 
@@ -213,6 +231,10 @@ static void draw_progress_modal(void);
 
 static void on_filer_progress_cb(const char *filename, u64 bytes_done, u64 bytes_total, float speed_kbps)
 {
+    /* A copia roda dentro de um quadro so e pode durar minutos: sem isto o vigia acusaria uma parada */
+    watchdog_main_tick();
+    watchdog_step_main("Arquivos: gravando");
+
     strncpy(s_progress.filename, filename, sizeof(s_progress.filename) - 1);
     s_progress.filename[sizeof(s_progress.filename) - 1] = '\0';
     s_progress.bytes_done = bytes_done;
@@ -224,6 +246,22 @@ static void on_filer_progress_cb(const char *filename, u64 bytes_done, u64 bytes
     draw_progress_modal();
     gfx_end();
     gfx_flip();
+}
+
+/* Copiar ou Mover nao deu certo em algum item. Ate a 1.0.86 nada aparecia na tela. */
+static void report_failed(int failed, int why, int moving)
+{
+    if (failed == 0)
+        return;
+    char msg[64]; /* em 480 linhas cabem 71 letras por linha */
+    const char *reason = "Confira se o destino esta ligado e com espaco livre.";
+    if (why == FILER_ERR_SAME) reason = "O destino e a propria origem ou fica dentro dela.";
+    if (why == FILER_ERR_NAME) reason = "No memory card o nome vai ate 32 letras.";
+    if (why == FILER_ERR_LIST) reason = "A pasta nao foi lida inteira.";
+    snprintf(msg, sizeof(msg), moving ? "%d ITEM(NS) NAO MOVIDO(S). O ORIGINAL CONTINUA NO LUGAR."
+                                      : "%d ITEM(NS) NAO COPIADO(S)", failed);
+    launch_show_note("ARQUIVOS", msg, reason);
+    usleep(2500000);
 }
 
 void filemanager_init(void)
@@ -248,9 +286,45 @@ void filemanager_init(void)
     s_action_idx = 0;
 }
 
+const char *filemanager_pane_path(int pane)
+{
+    return (pane == 0 || pane == 1) ? s_panes[pane].current_path : "?";
+}
+
+/* Diagnostico: registra os primeiros quadros apos entrar, para achar onde trava */
+static int s_fm_diag_frames = 0;
+void filemanager_diag_reset(void) { s_fm_diag_frames = 0; }
+
+/* Aba MX4SIO sem cartao: carrega o driver quando o usuario para nela (passar com L2/R2 nao toma o slot 2) e
+ * abre o cartao assim que ele aparece. Quem procura o cartao e games/mx4sio_auto.c. */
+static void mx4sio_pane_tick(float dt)
+{
+    static float s_stay = 0.0f;
+    static int s_asked = 0;
+    int waiting = 0;
+    for (int i = 0; i < 2; i++) {
+        if (strcmp(s_panes[i].current_path, FILER_MX4SIO_WAIT) != 0)
+            continue;
+        if (mx4sio_get_unit() >= 0)
+            filer_init_pane(&s_panes[i], 3);
+        else
+            waiting = 1;
+    }
+    if (!waiting) {
+        s_stay = 0.0f;
+        s_asked = 0;
+        return;
+    }
+    s_stay += dt;
+    if (!s_asked && s_stay >= 0.7f && iop_mod_is_free()) {
+        s_asked = 1; /* uma tentativa por visita: sem o driver, a frase na tela diz o motivo */
+        mx4sio_ensure_loaded();
+    }
+}
+
 void filemanager_update(float dt)
 {
-    (void)dt;
+    if (s_fm_diag_frames < 3) log_info("Gerenciador: update quadro %d inicio", s_fm_diag_frames);
     FilePane *act = &s_panes[s_active_pane];
     FilePane *other = &s_panes[1 - s_active_pane];
 
@@ -428,7 +502,8 @@ void filemanager_update(float dt)
                 }
                 s_modal = MODAL_PROGRESS;
                 s_progress.is_move = 0;
-                filer_copy(act, other, on_filer_progress_cb);
+                int why = 0, failed = filer_copy(act, other, on_filer_progress_cb, &why);
+                report_failed(failed, why, 0);
                 s_modal = MODAL_NONE;
             } else if (s_action_idx == 1) {
                 /* Mover */
@@ -444,7 +519,8 @@ void filemanager_update(float dt)
                 }
                 s_modal = MODAL_PROGRESS;
                 s_progress.is_move = 1;
-                filer_move(act, other, on_filer_progress_cb);
+                int why = 0, failed = filer_move(act, other, on_filer_progress_cb, &why);
+                report_failed(failed, why, 1);
                 s_modal = MODAL_NONE;
             } else if (s_action_idx == 2) {
                 /* Criar Nova Pasta */
@@ -562,6 +638,8 @@ void filemanager_update(float dt)
     }
     s_fm_last_hdd_state = cur_h_st;
 
+    mx4sio_pane_tick(dt);
+
     /* L1 e R1 alternam o painel ativo */
     if (pad_pressed(PAD_L1) || pad_pressed(PAD_R1)) {
         sound_play(SFX_PANEL, 70);
@@ -586,8 +664,8 @@ void filemanager_update(float dt)
         if (act->selected < act->count - 1) {
             act->selected++;
             sound_play(SFX_MOVE, 70);
-            if (act->selected >= act->scroll + VISIBLE_ROWS)
-                act->scroll = act->selected - VISIBLE_ROWS + 1;
+            if (act->selected >= act->scroll + visible_rows())
+                act->scroll = act->selected - visible_rows() + 1;
         } else {
             sound_play(SFX_EDGE, 80);
         }
@@ -679,14 +757,17 @@ void filemanager_update(float dt)
 
 static void draw_header(void)
 {
+    int gw = gfx_w();
+    int margin = (gw < 1000) ? ((gw < 800) ? 16 : 36) : 64;
+
     /* Barras verticais estilizadas à esquerda */
-    gfx_rect(64, 34, 4, 18, 0x29B6F6);
-    gfx_rect(71, 34, 4, 18, 0x26C6DA);
-    gfx_rect(78, 34, 4, 18, 0xFFCA28);
-    gfx_rect(85, 34, 4, 18, 0xFF7043);
+    gfx_rect(margin,      34, 4, 18, 0x29B6F6);
+    gfx_rect(margin + 7,  34, 4, 18, 0x26C6DA);
+    gfx_rect(margin + 14, 34, 4, 18, 0xFFCA28);
+    gfx_rect(margin + 21, 34, 4, 18, 0xFF7043);
 
     /* Título do wLaunchELF Modern */
-    gfx_text(&gfx_font_ui, 100, 32, "wLaunchELF Modern  v4.43x_MX4", TEXT);
+    gfx_text(&gfx_font_ui, margin + 36, 32, "wLaunchELF Modern  v4.43x_MX4", TEXT);
 
     /* Status do sistema à direita (relógio RTC real com fallback seguro) */
     char status_str[48];
@@ -698,8 +779,6 @@ static void draw_header(void)
     } else {
         snprintf(status_str, sizeof(status_str), "v%s   IOP: 36.8MHz", APP_VERSION);
     }
-    int gw = gfx_w();
-    int margin = (gw < 1000) ? ((gw < 800) ? 16 : 36) : 64;
     int sw = gfx_text_width(&gfx_font_mono, status_str);
     gfx_text(&gfx_font_mono, gw - margin - sw, 34, status_str, TEXT2);
 }
@@ -715,38 +794,49 @@ static void draw_file_badge(FileType type, int x, int y)
     case FT_ELF:
         /* Badge verde esmeralda ELF */
         gfx_rect(x - 2, y + 1, 28, 16, 0x00E676);
-        gfx_text(&gfx_font_mono, x + 2, y + 2, "ELF", BG);
+        gfx_text(&gfx_font_mono, x, ui_mid(&gfx_font_mono, y + 1, 16), "ELF", BG);
         break;
     case FT_ISO:
         /* Badge vermelho ISO */
         gfx_rect(x - 2, y + 1, 28, 16, 0xFF5252);
-        gfx_text(&gfx_font_mono, x + 2, y + 2, "ISO", TEXT);
+        gfx_text(&gfx_font_mono, x, ui_mid(&gfx_font_mono, y + 1, 16), "ISO", TEXT);
         break;
     case FT_CFG:
         /* Badge ciano CFG */
         gfx_rect(x - 2, y + 1, 28, 16, 0x00E5FF);
-        gfx_text(&gfx_font_mono, x + 2, y + 2, "CFG", BG);
+        gfx_text(&gfx_font_mono, x, ui_mid(&gfx_font_mono, y + 1, 16), "CFG", BG);
         break;
     case FT_TXT:
         /* Badge âmbar TXT */
         gfx_rect(x - 2, y + 1, 28, 16, 0xF59E0B);
-        gfx_text(&gfx_font_mono, x + 2, y + 2, "TXT", BG);
+        gfx_text(&gfx_font_mono, x, ui_mid(&gfx_font_mono, y + 1, 16), "TXT", BG);
         break;
     case FT_PSU:
         /* Badge roxo PSU */
         gfx_rect(x - 2, y + 1, 28, 16, 0xAB47BC);
-        gfx_text(&gfx_font_mono, x + 2, y + 2, "PSU", TEXT);
+        gfx_text(&gfx_font_mono, x, ui_mid(&gfx_font_mono, y + 1, 16), "PSU", TEXT);
         break;
     case FT_VMC:
         /* Badge azul VMC */
         gfx_rect(x - 2, y + 1, 28, 16, 0x38BDF8);
-        gfx_text(&gfx_font_mono, x + 2, y + 2, "VMC", BG);
+        gfx_text(&gfx_font_mono, x, ui_mid(&gfx_font_mono, y + 1, 16), "VMC", BG);
         break;
     default:
         /* Arquivo genérico cinza */
         gfx_rect(x, y + 2, 14, 14, 0x78909C);
         break;
     }
+}
+
+/* A unidade do cartao do MX4SIO (massN:) muda conforme o que esta ligado: na tela aparece o nome da midia */
+static const char *pane_path_text(const FilePane *pane, char *buf, size_t size)
+{
+    const char *p = pane->current_path;
+    if (strncmp(p, "mass", 4) == 0 && p[4] >= '0' && p[4] <= '3' && mx4sio_is_mass_unit(p[4] - '0')) {
+        snprintf(buf, size, "MX4SIO%s", p + 5);
+        return buf;
+    }
+    return p;
 }
 
 static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int is_active)
@@ -812,21 +902,21 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
         }
     }
 
-    /* Linha de caminho atual em amarelo ouro (com scissor para não vazar ao outro painel) */
+    /* Linha de caminho atual em amarelo ouro: caminho comprido perde o comeco, nao o nome da pasta aberta */
     int path_y = tab_y + 34;
-    gfx_scissor(px + 10, path_y - 2, px + pw - 10, path_y + 24);
-    gfx_text(&gfx_font_ui, px + 14, path_y, pane->current_path, 0xFFCA28);
-    gfx_scissor(0, 0, gfx_w() - 1, gfx_h() - 1);
+    char path_buf[PATH_MAX_LEN + 8];
+    ui_path(&gfx_font_ui, px + 14, path_y, pw - 28, pane_path_text(pane, path_buf, sizeof(path_buf)), 0xFFCA28);
 
     /* Linhas de arquivos */
     int list_y = path_y + 26;
     if (pane->device_idx == 5) {
         HddState h_st = hdd_manager_get_state();
+        const char *head = NULL, *tip = NULL;
+        unsigned mark = 0, head_col = TEXT, tip_col = TEXT2;
         if (h_st == HDD_STATE_IDLE) {
-            gfx_icon(UI_CHIP_18, px + 24, list_y + 36, 0x38BDF8);
-            gfx_text(&gfx_font_ui, px + 52, list_y + 34, "Disco Rigido em repouso (Modo Lazy)", TEXT);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Pressione [X] para carregar drivers e acessar", 0x38BDF8);
-            return;
+            head = "Disco Rigido em repouso (Modo Lazy)";
+            tip = "Pressione [X] para carregar drivers e acessar";
+            tip_col = 0x38BDF8;
         } else if (h_st == HDD_STATE_LOADING) {
             static int s_spin_tick = 0;
             s_spin_tick = (s_spin_tick + 4) % 360;
@@ -836,38 +926,53 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
             float sy = cy + sinf(rad) * 12.0f;
             gfx_rect((int)cx - 10, (int)cy - 10, 20, 20, 0x182436);
             gfx_rect((int)sx - 3, (int)sy - 3, 6, 6, ACID);
-            gfx_text(&gfx_font_ui, px + 64, list_y + 34, "Inicializando HDD e montando particoes...", 0x38BDF8);
-            gfx_text(&gfx_font_mono, px + 64, list_y + 64, "Aguarde o spin-up do disco ATA...", TEXT2);
+            int n = ui_text_wrap(&gfx_font_ui, px + 64, list_y + 34, pw - 84, 22, 2, "Inicializando HDD e montando particoes...", 0x38BDF8);
+            ui_text_wrap(&gfx_font_mono, px + 64, list_y + 42 + 22 * n, pw - 84, 18, 2, "Aguarde o spin-up do disco ATA...", TEXT2);
             return;
         } else if (h_st == HDD_STATE_NO_DISK) {
-            gfx_rect(px + 24, list_y + 38, 16, 16, 0xFF5252);
-            gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Nenhum disco ATA conectado", 0xFF5252);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Conecte o adaptador com um HD IDE/SATA", TEXT2);
-            return;
+            mark = head_col = 0xFF5252;
+            head = "Nenhum disco ATA conectado";
+            tip = "Conecte o adaptador com um HD IDE/SATA";
         } else if (h_st == HDD_STATE_UNFORMATTED) {
-            gfx_rect(px + 24, list_y + 38, 16, 16, 0xFFA000);
-            gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Disco NAO formatado no padrao APA", 0xFFA000);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Formate em Utilidades > HDD Manager", TEXT2);
-            return;
+            mark = head_col = 0xFFA000;
+            head = "Disco NAO formatado no padrao APA";
+            tip = "Formate em Utilidades > HDD Manager";
         } else if (h_st == HDD_STATE_ERROR) {
-            gfx_rect(px + 24, list_y + 38, 16, 16, 0xFF1744);
-            gfx_text(&gfx_font_ui, px + 50, list_y + 34, "Erro ao iniciar controladores ATA/DEV9", 0xFF1744);
-            gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Verifique o adaptador e alimentacao do HD", TEXT2);
+            mark = head_col = 0xFF1744;
+            head = "Erro ao iniciar controladores ATA/DEV9";
+            tip = "Verifique o adaptador e alimentacao do HD";
+        }
+        if (head) {
+            if (mark) gfx_rect(px + 24, list_y + 38, 16, 16, mark);
+            else      gfx_icon(UI_CHIP_18, px + 24, list_y + 36, 0x38BDF8);
+            int n = ui_text_wrap(&gfx_font_ui, px + 52, list_y + 34, pw - 72, 22, 2, head, head_col);
+            ui_text_wrap(&gfx_font_mono, px + 24, list_y + 46 + 22 * n, pw - 44, 18, 2, tip, tip_col);
             return;
         }
     }
 
     if (pane->count == 0) {
-        gfx_text(&gfx_font_ui, px + 24, list_y + 40, "(Diretorio vazio ou dispositivo desconectado)", LABEL);
-        gfx_text(&gfx_font_mono, px + 24, list_y + 68, "Pressione L2 / R2 para alternar dispositivos", TEXT2);
+        const char *why = "(Diretorio vazio ou dispositivo desconectado)";
+        if (strcmp(pane->current_path, FILER_MX4SIO_WAIT) == 0)
+            why = mx4sio_status_text();
+        else if (strncmp(pane->current_path, "mc1:", 4) == 0 && mx4sio_is_loaded())
+            why = "Slot 2 em uso pelo MX4SIO";
+        else if (strncmp(pane->current_path, "mmce", 4) == 0 && !mmce_is_loaded() && mx4sio_is_loaded())
+            why = "Para usar o MMCE junto com o MX4SIO, abra o HUB pelo MMCE";
+        int n = ui_text_wrap(&gfx_font_ui, px + 24, list_y + 40, pw - 44, 24, 5, why, LABEL);
+        ui_text_wrap(&gfx_font_mono, px + 24, list_y + 44 + 24 * n, pw - 44, 24, 3, "Pressione L2 / R2 para alternar dispositivos", TEXT2);
     }
 
-    int end_row = pane->scroll + VISIBLE_ROWS;
+    int first = pane->scroll;
+    if (pane->selected >= first + visible_rows()) /* a resolucao mudou com a lista rolada */
+        first = pane->selected - visible_rows() + 1;
+    int end_row = first + visible_rows();
     if (end_row > pane->count)
         end_row = pane->count;
+    ui_list_bar(px + pw - 7, list_y, visible_rows() * (int)ROW_H - 8, pane->count, visible_rows(), first);
 
-    for (i = pane->scroll; i < end_row; i++) {
-        int ry = list_y + (int)((i - pane->scroll) * ROW_H);
+    for (i = first; i < end_row; i++) {
+        int ry = list_y + (int)((i - first) * ROW_H);
         int is_sel = (is_active && i == pane->selected);
         const FileEntry *ent = &pane->items[i];
 
@@ -891,42 +996,36 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
             unsigned badge_col = is_sys ? 0xF87171 : ACID;
             const char *badge_str = is_sys ? "SYS" : "PFS";
             gfx_rect(px + 40, ry + 7, 28, 16, badge_col);
-            gfx_text(&gfx_font_mono, px + 44, ry + 8, badge_str, BG);
+            gfx_text(&gfx_font_mono, px + 42, ui_mid(&gfx_font_mono, ry + 7, 16), badge_str, BG);
         } else {
             draw_file_badge(ent->type, px + 42, ry + 6);
         }
 
-        /* Nome do arquivo */
-        char short_name[40];
-        snprintf(short_name, sizeof(short_name), "%.36s", ent->name);
-        unsigned name_col = is_sel ? TEXT : (is_hdd_root && strncmp(ent->name, "__", 2) == 0 ? 0xF87171 : 0xD0D6E2);
-        gfx_text(&gfx_font_ui, px + 76, ry + 5, short_name, name_col);
-
         /* Tipo/Tamanho à direita */
-        if (is_hdd_root && ent->size_bytes > 0) {
-            char sz_buf[16];
-            filer_format_size(ent->size_bytes, sz_buf, sizeof(sz_buf));
-            int sw = gfx_text_width(&gfx_font_mono, sz_buf);
-            gfx_text(&gfx_font_mono, px + pw - 20 - sw, ry + 6, sz_buf, ACID);
-        } else if (ent->type == FT_DIR) {
-            int dw = gfx_text_width(&gfx_font_mono, "DIR");
-            gfx_text(&gfx_font_mono, px + pw - 20 - dw, ry + 6, "DIR", 0xFFCA28);
-        } else {
-            char sz_buf[16];
-            filer_format_size(ent->size_bytes, sz_buf, sizeof(sz_buf));
-            int sw = gfx_text_width(&gfx_font_mono, sz_buf);
-            gfx_text(&gfx_font_mono, px + pw - 20 - sw, ry + 6, sz_buf, TEXT2);
+        char right[16] = "DIR";
+        unsigned right_col = 0xFFCA28;
+        if (is_hdd_root ? ent->size_bytes > 0 : ent->type != FT_DIR) {
+            filer_format_size(ent->size_bytes, right, sizeof(right));
+            right_col = is_hdd_root ? ACID : TEXT2;
         }
+        int right_w = gfx_text_width(&gfx_font_mono, right);
+        gfx_text(&gfx_font_mono, px + pw - 20 - right_w, ry + 6, right, right_col);
+
+        /* Nome do arquivo, cortado antes do tamanho */
+        unsigned name_col = is_sel ? TEXT : (is_hdd_root && strncmp(ent->name, "__", 2) == 0 ? 0xF87171 : 0xD0D6E2);
+        ui_text(&gfx_font_ui, px + 76, ry + 5, pw - 104 - right_w, ent->name, name_col);
     }
 
     /* Rodapé do painel: espaço livre e contagem */
-    int foot_y = py + ph - 28;
-    char free_str[32];
+    int foot_y = py + ph - 28, free_w = 0;
     char count_str[32];
 
-    filer_format_size(pane->free_bytes, free_str, sizeof(free_str));
-    char free_msg[48];
-    snprintf(free_msg, sizeof(free_msg), "%s livres", free_str);
+    if (pane->free_bytes > 0) { /* só a raiz do HD é medida; nos outros o número seria um 0 falso */
+        char free_str[32], free_msg[48];
+        filer_format_size(pane->free_bytes, free_str, sizeof(free_str));
+        snprintf(free_msg, sizeof(free_msg), "%s livres", free_str);
+        free_w = ui_text(&gfx_font_mono, px + 14, foot_y, pw - 28, free_msg, LABEL) + 10;
+    }
     int marked = filer_count_marked(pane);
     if (marked > 0) {
         snprintf(count_str, sizeof(count_str), "%d itens (%d marcados)", pane->count, marked);
@@ -934,7 +1033,8 @@ static void draw_pane(const FilePane *pane, int px, int py, int pw, int ph, int 
         snprintf(count_str, sizeof(count_str), "%d itens", pane->count);
     }
 
-    gfx_text(&gfx_font_mono, px + 14, foot_y, free_msg, LABEL);
+    if (gfx_text_width(&gfx_font_mono, count_str) > pw - 28 - free_w) /* painel estreito: so os marcados */
+        snprintf(count_str, sizeof(count_str), "%d marc.", marked);
     int cw = gfx_text_width(&gfx_font_mono, count_str);
     gfx_text(&gfx_font_mono, px + pw - 14 - cw, foot_y, count_str, LABEL);
 }
@@ -1140,14 +1240,20 @@ static void draw_keyboard_modal(void)
     int div_y = dy + 322;
     gfx_rect(dx + 24, div_y, dw - 48, 1, EDGE);
 
-    int hy = dy + 342;
-    int rx = dx + dw - 32;
-    rx = hint_at(rx, hy, UI_CIRCLE_14, NULL, "Cancelar", 18);
-    rx = hint_at(rx, hy, -1, "L1/R1", "Cursor", 18);
-    rx = hint_at(rx, hy, -1, "L2/R2", "Caps", 18);
-    rx = hint_at(rx, hy, UI_TRIANGLE_14, NULL, "Apagar", 18);
-    rx = hint_at(rx, hy, UI_SQUARE_14, NULL, "Espaco", 18);
-    hint_at(rx, hy, -1, "START", "Confirmar", 18);
+    int two = dw < 760; /* as seis dicas pedem 743 pontos: na janela estreita vao em duas linhas */
+    int gap = two ? 18 : 16;
+    int hy = dy + (two ? 330 : 342);
+    int rx = dx + dw - (two ? 32 : 22); /* numa linha so, a mesma folga dos dois lados */
+    rx = hint_at(rx, hy, UI_CIRCLE_14, NULL, "Cancelar", gap);
+    rx = hint_at(rx, hy, -1, "L1/R1", "Cursor", gap);
+    rx = hint_at(rx, hy, -1, "L2/R2", "Caps", gap);
+    if (two) {
+        rx = dx + dw - 32;
+        hy += 34;
+    }
+    rx = hint_at(rx, hy, UI_TRIANGLE_14, NULL, "Apagar", gap);
+    rx = hint_at(rx, hy, UI_SQUARE_14, NULL, "Espaco", gap);
+    hint_at(rx, hy, -1, "START", "Confirmar", gap);
 }
 
 static void draw_delete_modal(void)
@@ -1183,8 +1289,8 @@ static void draw_delete_modal(void)
         snprintf(msg, sizeof(msg), "Nenhum arquivo selecionado.");
     }
 
-    gfx_text(&gfx_font_ui, dx + 24, dy + 70, msg, TEXT);
-    gfx_text(&gfx_font_mono, dx + 24, dy + 104, "ATENCAO: Esta acao e irreversivel e nao pode ser desfeita!", 0xFFCA28);
+    int n = ui_text_wrap(&gfx_font_ui, dx + 24, dy + 66, dw - 48, 22, 2, msg, TEXT);
+    ui_text(&gfx_font_mono, dx + 24, dy + 82 + 22 * n, dw - 48, "ATENCAO: Esta acao e irreversivel e nao pode ser desfeita!", 0xFFCA28);
 
     /* Botões: Não / Sim */
     int bw = 160;
@@ -1245,7 +1351,7 @@ static void draw_progress_modal(void)
     /* Nome do arquivo em transferência */
     char fn_str[80];
     snprintf(fn_str, sizeof(fn_str), "Arquivo: %.48s", s_progress.filename);
-    gfx_text(&gfx_font_ui, dx + 24, dy + 68, fn_str, 0xFFCA28);
+    ui_text(&gfx_font_ui, dx + 24, dy + 68, dw - 48, fn_str, 0xFFCA28);
 
     /* Barra de Progresso */
     int bx = dx + 24;
@@ -1308,10 +1414,10 @@ static void draw_psu_restore_modal(void)
     snprintf(dest_str, sizeof(dest_str), "Destino: [ %s ]  (Pressione [[]] para alternar)",
              (s_psu_target_slot == 1) ? "mc1:/" : "mc0:/");
 
-    gfx_text(&gfx_font_ui, dx + 24, dy + 66, fn_str, TEXT);
-    gfx_text(&gfx_font_ui, dx + 24, dy + 94, dir_str, 0xFFCA28);
-    gfx_text(&gfx_font_mono, dx + 24, dy + 124, dest_str, 0x38BDF8);
-    gfx_text(&gfx_font_mono, dx + 24, dy + 152, "Nota: Se a pasta ja existir no MC, sera limpa antes de gravar.", TEXT2);
+    ui_text(&gfx_font_ui, dx + 24, dy + 66, dw - 48, fn_str, TEXT);
+    ui_text(&gfx_font_ui, dx + 24, dy + 94, dw - 48, dir_str, 0xFFCA28);
+    ui_text(&gfx_font_mono, dx + 24, dy + 124, dw - 48, dest_str, 0x38BDF8);
+    ui_text(&gfx_font_mono, dx + 24, dy + 152, dw - 48, "Nota: Se a pasta ja existir no MC, sera limpa antes de gravar.", TEXT2);
 
     /* Botões: Restaurar / Cancelar */
     int bw = 170;
@@ -1352,6 +1458,10 @@ void filemanager_draw(void)
     int compact = (gw < 1000 || gh < 600);
     int margin = compact ? ((gw < 800) ? 16 : 36) : 64;
     int footer_y = compact ? (gh - 48) : 636;
+    if (s_fm_diag_frames < 3) {
+        log_info("Gerenciador: draw quadro %d (%dx%d)", s_fm_diag_frames, gw, gh);
+        s_fm_diag_frames++;
+    }
 
     /* Fundo OLED profundo com grid 3D */
     splash_floor(0.0f, TEXT, 0x08);
@@ -1364,7 +1474,7 @@ void filemanager_draw(void)
     int total_w = gw - margin * 2;
     int pane_w = (total_w - gap) / 2;
     int top_y = compact ? 58 : 70;
-    int pane_h = compact ? (footer_y - top_y - 6) : 560;
+    int pane_h = pane_height();
 
     draw_pane(&s_panes[PANE_LEFT], margin, top_y, pane_w, pane_h, s_active_pane == PANE_LEFT);
     draw_pane(&s_panes[PANE_RIGHT], margin + pane_w + gap, top_y, pane_w, pane_h, s_active_pane == PANE_RIGHT);

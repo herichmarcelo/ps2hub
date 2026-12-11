@@ -1,5 +1,18 @@
 # Execução de Jogos de PS1 via POPStarter — Plano A (Zero Cópias em Disco)
 
+> **Correção de 2026-12-10 (1.0.87).** Três pontos deste documento estavam errados. As provas estão em
+> `docs/sources.md`, "Abertura de jogos e programas", e no teste 16 de `docs/testes_1.0.87.md`.
+>
+> 1. **§1 e §6:** `LoadELFFromFile` não entrega o nome do jogo em `argv[0]`. Ela põe ali o caminho do arquivo, e o nome
+>    do jogo vai para `argv[1]`. Por isso o POPStarter entrava no modo HDD e desistia. A 1.0.87 abre com `run_loader`
+>    (`src/games/popstarter.c`), que entrega o nome em `argv[0]`.
+> 2. **§2.1, passo 3:** o POPStarter não procura o jogo na pasta escrita em `argv[0]`. Ele procura em `mass:/POPS/` e em
+>    `mass:/POPS0/` a `mass:/POPS9/`.
+> 3. **§3:** os arquivos de suporte também são lidos de `mass:/POPS/`, e não de `SYS-LOAD/pops/`.
+>
+> Para um jogo de PS1 abrir, o `POPS.ELF` e o `POPS_IOX.PAK` precisam estar em `mass:/POPS/`, e o `.VCD` ali ou em
+> `POPS0` a `POPS9`. Nenhum jogo de PS1 foi aberto de verdade nestes testes.
+
 Este documento descreve a arquitetura, o fluxo de execução e a validação de jogos de PlayStation 1 (.VCD) na **Central de Emuladores** do PS2 HUB utilizando o **Plano A**.
 
 ---

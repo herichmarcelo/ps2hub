@@ -35,6 +35,7 @@ EE_OBJS = \
 	src/gfx/gfx.o \
 	src/gfx/font_data.o \
 	src/gfx/font_data_sd.o \
+	src/gfx/font_data_480p.o \
 	src/gfx/ui_data.o \
 	src/gfx/hub_icons_data.o \
 	src/gfx/sly_hub_icons_data.o \
@@ -64,6 +65,10 @@ EE_OBJS = \
 	src/games/config.o \
 	src/games/gsm.o \
 	src/games/save_icon.o \
+	src/games/launch.o \
+	src/games/igr.o \
+	src/games/ee_core_hub.o \
+	src/games/mx4sio_auto.o \
 	src/games/neutrino.o \
 	src/games/opl_smb.o \
 	src/games/popstarter.o \
@@ -88,6 +93,7 @@ EE_OBJS = \
 	ref_SMS3.0/src/SMS_VideoBuffer.o \
 	ref_SMS3.0/src/SMS_Data.o \
 	ref_SMS3.0/src/SMS_OGG.o \
+	src/ui/ui_text.o \
 	src/ui/hub.o \
 	src/ui/games.o \
 	src/ui/emulators.o \
@@ -105,6 +111,8 @@ EE_OBJS = \
 	src/loader.o \
 	src/loader_elf.o \
 	src/util/log.o \
+	src/util/watchdog.o \
+	src/util/sysinfo.o \
 	src/util/ini.o \
 	src/util/i18n.o
 
@@ -130,7 +138,9 @@ else
 endif
 
 EE_INCS    += -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -Iref_SMS3.0/include -I$(PS2SDK)/ports/include
-EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lmad -lid3tag -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -lmpeg -laudsrv -lelf-loader2 -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read
+EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lmad -lid3tag -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -lmpeg -laudsrv -lelf-loader2 -ldebug -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read -Xlinker --wrap=_open -Xlinker --wrap=_read -Xlinker --wrap=_write -Xlinker --wrap=_close -Xlinker --wrap=_stat
+# Mapa de simbolos (o ELF sai sem simbolos): traduz o f=0x... do retrato do vigia em nome de funcao
+EE_LDFLAGS += -Wl,-Map=launcher.map
 
 .PHONY: all debug release do_release clean clean_objs clean_all
 .DEFAULT_GOAL := debug
@@ -182,7 +192,22 @@ release:
 	@echo "--- [3/3] Compilando Release $(APP_VERSION) (-O2, stripped, logs reduzidos) ---"
 	$(MAKE) do_release MODE=release
 
-do_release: $(BOOT_BIN) $(EE_BIN)
+# ee_core.elf do Neutrino com a volta direta ao HUB durante o jogo (modules/ee_core_igr), feito do original
+EE_CORE_ORIG = debug/SYS-LOAD/neutrino/modules/ee_core.elf
+EE_CORE_HUB = modules/ee_core_igr/ee_core_hub.elf
+$(EE_CORE_HUB): $(EE_CORE_ORIG) modules/ee_core_igr/Makefile $(wildcard modules/ee_core_igr/*.c modules/ee_core_igr/*.h) modules/ee_core_igr/core.S modules/ee_core_igr/link.ld src/games/igr_report.h
+	$(MAKE) -C modules/ee_core_igr EE_CORE=$(CURDIR)/$(EE_CORE_ORIG) OUT=ee_core_hub.elf
+
+# O launcher.elf leva uma copia para trocar o arquivo antigo do cartao (src/games/igr.c). Sem o original, vai vazia.
+ifneq ($(wildcard $(EE_CORE_ORIG)),)
+src/games/ee_core_hub.c: $(EE_CORE_HUB)
+	bin2c $< $@ ee_core_hub_elf
+else
+src/games/ee_core_hub.c:
+	printf 'unsigned int size_ee_core_hub_elf = 0;\nunsigned char ee_core_hub_elf[1];\n' > $@
+endif
+
+do_release: $(BOOT_BIN) $(EE_BIN) $(if $(wildcard $(EE_CORE_ORIG)),$(EE_CORE_HUB))
 	@mkdir -p Release/$(APP_VERSION)/BOOT Release/$(APP_VERSION)/PADS/GAMES
 	$(EE_STRIP) --strip-all -o Release/$(APP_VERSION)/launcher.elf $(EE_BIN)
 	$(EE_STRIP) --strip-all -o Release/$(APP_VERSION)/BOOT/BOOT.ELF $(BOOT_BIN)
@@ -190,9 +215,10 @@ do_release: $(BOOT_BIN) $(EE_BIN)
 	@cp -rf SYS-CONF/* Release/$(APP_VERSION)/SYS-CONF/ 2>/dev/null || true
 	@if [ -d "PADS" ]; then cp -rf PADS/* Release/$(APP_VERSION)/PADS/ 2>/dev/null || true; fi
 	@if [ -d "debug/SYS-LOAD" ]; then cp -rf debug/SYS-LOAD Release/$(APP_VERSION)/; fi
+	@if [ -f "$(EE_CORE_HUB)" ]; then cp -f $(EE_CORE_HUB) Release/$(APP_VERSION)/SYS-LOAD/neutrino/modules/ee_core.elf; fi
 	@if [ -d "debug/THEMES" ]; then cp -rf debug/THEMES Release/$(APP_VERSION)/; fi
 	@if [ -d "debug/ART" ]; then cp -rf debug/ART Release/$(APP_VERSION)/; fi
-	@if [ -d "debug/covers" ]; then cp -rf debug/covers Release/$(APP_VERSION)/; fi
+	@if [ -d "debug/covers" ]; then mkdir -p Release/$(APP_VERSION)/COVER && cp -rf debug/covers/. Release/$(APP_VERSION)/COVER/; fi
 	@if [ -f "debug/LEIAME.txt" ]; then cp -f debug/LEIAME.txt Release/$(APP_VERSION)/; fi
 	@if [ -f "debug/launcher.ini" ]; then cp -f debug/launcher.ini Release/$(APP_VERSION)/; fi
 	@if [ -f "CHANGELOG.md" ]; then \
@@ -223,7 +249,7 @@ src/boot_stub_elf.c: $(BOOT_BIN)
 	bin2c $(BOOT_BIN) $@ boot_stub_elf
 
 clean_objs:
-	rm -f $(EE_BIN) $(EE_OBJS) $(BOOT_BIN) $(BOOT_OBJS) src/boot_stub_elf.c
+	rm -f $(EE_BIN) $(EE_OBJS) $(BOOT_BIN) $(BOOT_OBJS) src/boot_stub_elf.c src/games/ee_core_hub.c
 
 clean: clean_objs
 	rm -f debug/$(EE_BIN) debug/BOOT/BOOT.ELF
@@ -263,7 +289,11 @@ src/irx/usbmass_bd_irx.c: $(PS2SDK)/iop/irx/usbmass_bd.irx
 	@mkdir -p src/irx
 	bin2c $< $@ usbmass_bd_irx
 
-src/irx/mx4sio_bd_irx.c: $(PS2SDK)/iop/irx/mx4sio_bd.irx
+# Driver do MX4SIO compilado aqui (modules/mx4sio_bd, ver ORIGIN.md), e nao o pronto do PS2SDK
+modules/mx4sio_bd/mx4sio_bd.irx: $(wildcard modules/mx4sio_bd/src/*.c modules/mx4sio_bd/src/*.h) modules/mx4sio_bd/src/imports.lst modules/mx4sio_bd/Makefile
+	$(MAKE) -C modules/mx4sio_bd mx4sio_bd.irx
+
+src/irx/mx4sio_bd_irx.c: modules/mx4sio_bd/mx4sio_bd.irx
 	@mkdir -p src/irx
 	bin2c $< $@ mx4sio_bd_irx
 

@@ -8,6 +8,7 @@
 #include "hub_icons_data.h"
 #include "sly_hub_icons_data.h"
 #include "theme.h"
+#include "util/log.h"
 #ifndef SELFTEST
 #include <math.h>
 #endif
@@ -41,8 +42,20 @@ static int next_glyph(const gfx_font *f, const char **ps)
 			if (font_extras[i] == cp) return f->g[95 + i].adv ? 95 + i : font_fallback[i] - 32;
 		return -1;
 	}
-	for (*ps += 1; (**(const unsigned char **)ps & 0xC0) == 0x80; *ps += 1) {} // skip other sequences
-	return -1;
+	int g = -1;
+	if (*s == 0xE2 && s[1] == 0x80) switch (s[2]) { // typographic signs are not in the fonts: the plain one instead
+	case 0x93: case 0x94: g = '-' - 32; break;  // en dash, em dash
+	case 0x98: case 0x99: g = '\'' - 32; break; // single quotes
+	case 0x9C: case 0x9D: g = '"' - 32; break;  // double quotes
+	case 0xA2: g = '|' - 32; break;             // bullet
+	case 0xA6: g = '.' - 32; break;             // ellipsis
+	}
+	// Skip the whole sequence. Walk with s, not with *ps seen through an unsigned char **: the compiler took the two
+	// pointer types as unrelated, kept the first address and never left the loop. Up to 1.0.87 a bullet or a long dash
+	// on the screen froze the HUB (docs/sources.md, "Travamentos observados").
+	do s++; while ((*s & 0xC0) == 0x80);
+	*ps = (const char *)s;
+	return g;
 }
 
 static int out_w = GFX_W;
@@ -65,6 +78,25 @@ static int cur_video_mode_for_view(void);
 #define HWPOS_MAX_Y 60
 static int hw_position_mode(int m) { return m == 0; }
 
+/* Menu inteiro em 480p (modo 2): as telas sao montadas em 960x540 pontos, a arrumacao do 1080i e a proporcao do 720p,
+ * e desenhadas nos 720x480 pixels da saida. Em 720x480 pontos a tela tem so 37% da area do 720p: abas, paineis e
+ * opcoes ficavam de fora. As letras tem um atlas proprio no tamanho de saida (tools/font_480p.py): encolher a letra
+ * do 720p deu 4,5 pixels de largura e ficou ilegivel (1.0.66 a 1.0.70).
+ * Nos outros modos, ou com "Letra grande", um ponto continua sendo um pixel e nada muda. */
+#define MENU480_MODE 2
+#define MENU480_W 960
+#define MENU480_H 540
+static int s_menu480 = 1;                  /* escolha do usuario (Configuracoes) */
+static int cv_on = 0;                      /* 1 = o modo atual usa os 960x540 pontos */
+static int log_w = GFX_W, log_h = GFX_H;   /* area visivel em pontos: gfx_w() e gfx_h() */
+
+static int fdiv(int a, int b) { int r = a / b; return r - (a % b < 0); } /* arredonda para baixo tambem nos negativos */
+/* ponto -> pixel, para posicoes inteiras (arredonda) e em 1/16 (so o modo 480p tem escala: 3/4 e 8/9) */
+static int pix_x(int x) { return cv_on ? fdiv(x * 3 + 2, 4) : x; }
+static int pix_y(int y) { return cv_on ? fdiv(y * 16 + 9, 18) : y; }
+static int pix_x16(int x16) { return cv_on ? fdiv(x16 * 3, 4) : x16; }
+static int pix_y16(int y16) { return cv_on ? fdiv(y16 * 8, 9) : y16; }
+
 static void apply_view(void)
 {
 	int m = cur_video_mode_for_view();
@@ -79,6 +111,9 @@ static void apply_view(void)
 	view_y = free_y / 2 + (hw ? 0 : s_adj_y[m]);
 	view_x = view_x < 0 ? 0 : view_x > free_x ? free_x : view_x;
 	view_y = view_y < 0 ? 0 : view_y > free_y ? free_y : view_y;
+	cv_on = (m == MENU480_MODE && s_menu480);
+	log_w = cv_on ? view_w * MENU480_W / out_w : view_w;
+	log_h = cv_on ? view_h * MENU480_H / out_h : view_h;
 }
 
 static int is_sd_font_mode(void)
@@ -87,10 +122,18 @@ static int is_sd_font_mode(void)
 }
 
 extern const gfx_font gfx_font_title_sd, gfx_font_ui_sd, gfx_font_mono_sd, gfx_font_logo_sd;
+extern const gfx_font gfx_font_title_480p, gfx_font_ui_480p, gfx_font_mono_480p;
 
 static const gfx_font *active_font_for(const gfx_font *f)
 {
-	if (!f || !is_sd_font_mode()) return f;
+	if (!f) return f;
+	if (cv_on) {
+		if (f == &gfx_font_title || f == &gfx_font_logo) return &gfx_font_title_480p;
+		if (f == &gfx_font_ui)    return &gfx_font_ui_480p;
+		if (f == &gfx_font_mono)  return &gfx_font_mono_480p;
+		return f;
+	}
+	if (!is_sd_font_mode()) return f;
 	if (f == &gfx_font_title) return &gfx_font_title_sd;
 	if (f == &gfx_font_ui)    return &gfx_font_ui_sd;
 	if (f == &gfx_font_mono)  return &gfx_font_mono_sd;
@@ -98,15 +141,50 @@ static const gfx_font *active_font_for(const gfx_font *f)
 	return f;
 }
 
+/* gfx_tracking() e pedido em pontos; as letras andam em pixels */
+static int tracking_px(void) { return cv_on ? (tracking * 3 + 2) / 4 : tracking; }
+
 int gfx_text_width(const gfx_font *f, const char *s)
 {
 	const gfx_font *af = active_font_for(f);
-	int w = 0;
+	int w = 0, tr = tracking_px();
 	while (*s && *s != '\n') {
 		int g = next_glyph(af, &s);
-		if (g >= 0) w += af->g[g].adv + tracking;
+		if (g >= 0) w += af->g[g].adv + tr;
 	}
-	return w > 0 ? w - tracking : 0;
+	if (w <= 0) return 0;
+	w -= tr;
+	return cv_on ? (w * 4 + 2) / 3 : w; /* em pontos, para cima: alinhar a direita nao passa da borda */
+}
+
+int gfx_text_fit(const gfx_font *f, const char *s, int max_w)
+{
+	const gfx_font *af = active_font_for(f);
+	int w = 0, tr = tracking_px(), max = cv_on ? max_w * 3 / 4 : max_w;
+	const char *p = s;
+	while (*p && *p != '\n') {
+		const char *next = p;
+		int g = next_glyph(af, &next);
+		if (g >= 0) {
+			if (w + af->g[g].adv > max) break;
+			w += af->g[g].adv + tr;
+		}
+		p = next;
+	}
+	return p - s;
+}
+
+int gfx_text_height(const gfx_font *f)
+{
+	int h = active_font_for(f)->line_h;
+	return cv_on ? (h * 9 + 7) / 8 : h;
+}
+
+int gfx_text_mid(const gfx_font *f)
+{
+	const gfx_glyph *h = &active_font_for(f)->g['H' - 32];
+	int m = h->yo * 2 + h->h; // dobro, para nao perder o meio pixel
+	return cv_on ? (m * 9 + 8) / 16 - 1 : (m + 1) / 2;
 }
 
 // ---- Floyd-Steinberg straight to the CT16 levels k*8 (the GS truncates 8 -> 5 bits), as tools/covers.py does
@@ -169,6 +247,8 @@ int main(void)
 	assert(next_glyph(f, &s) == 'a' - 32 && next_glyph(f, &s) == 95 + 1 && next_glyph(f, &s) == 'b' - 32 && !*s);
 	s = "\xE2\x82\xAC!";                                 // 3-byte sequence (euro): skipped as one unknown
 	assert(next_glyph(f, &s) == -1 && next_glyph(f, &s) == '!' - 32);
+	s = "\xE2\x80\x94\xE2\x80\xA2\xE2\x84\xA2!";     // em dash, bullet, trade mark: '-', '|', skipped
+	assert(next_glyph(f, &s) == '-' - 32 && next_glyph(f, &s) == '|' - 32 && next_glyph(f, &s) == -1 && *s == '!');
 	assert(gfx_text_width(f, "AB") == f->g['A' - 32].adv + f->g['B' - 32].adv);
 	assert(gfx_text_width(f, "AB\nCCCC") == gfx_text_width(f, "AB")); // first line only
 	tracking = 4;
@@ -221,8 +301,10 @@ extern const unsigned char font_atlas[];
 extern const int font_atlas_h;
 extern const unsigned char font_sd_atlas[];
 extern const int font_sd_atlas_h;
+extern const unsigned char font_480p_atlas[];
+extern const int font_480p_atlas_h;
 static unsigned font_pal[16] __attribute__((aligned(16)));
-static int font_vram_ad = -1, font_vram_cl = -1, font_loaded_sd = -1;
+static int font_vram_ad = -1, font_vram_cl = -1, font_loaded = -1; /* font_loaded: 0 = 720p, 1 = SD, 2 = 480p inteiro */
 
 static framebuffer_t fb[2];
 static zbuffer_t z;
@@ -319,6 +401,8 @@ static int vsync_handler(int cause) // VBLANK_S: wake the render thread (gfx_fli
 	ExitHandler();
 	return 0;
 }
+
+int gfx_vsync_sema_id(void) { return vsync_sema; } /* diagnostico (vigia) */
 
 // CRT (480i / 576i by the console's region): composite and RF show no 720p at all, only black. The buffers stay
 // 1280 wide (NTSC and PAL lines are 2560 VCK: MAGH x2) and every Y is scaled to out_h lines in xyz16.
@@ -433,6 +517,16 @@ static void set_mode_ex(int mode) // graph_set_mode resets the GS: everything be
 			*GS_REG_DISPLAY2 = d;
 		}
 	}
+	/* Diagnostico (registradores do GS sao so de escrita: registra o que foi escrito) */
+	if (hw_mode == 0)
+		log_info("Video: modo %d '%s' DX=%d DY=%d DW=%d DH=%d MAGH=1 adj=%d,%d", mode, gfx_video_mode_name(mode),
+		         DISPLAY_DX + s_adj_x[0], DISPLAY_DY + s_adj_y[0], GFX_W, GFX_H, s_adj_x[0], s_adj_y[0]);
+	else if (hw_mode == 5)
+		log_info("Video: modo %d '%s' DX=184 DY=35 DW=%d DH=%d MAGH=2 (timings 576p manuais)", mode,
+		         gfx_video_mode_name(mode), out_w * 2, out_h);
+	else
+		log_info("Video: modo %d '%s' (hw=%d) quadro %dx%d, posicao pelo graph_set_screen", mode,
+		         gfx_video_mode_name(mode), hw_mode, out_w, out_h);
 	graph_set_bgcolor(0, 0, 0);
 	graph_set_framebuffer(0, fb[back ^ 1].address, GFX_W, GS_PSM_16, 0, 0);
 	graph_set_framebuffer(1, fb[back ^ 1].address, GFX_W, GS_PSM_16, 0, 0);
@@ -451,14 +545,15 @@ static void set_mode_ex(int mode) // graph_set_mode resets the GS: everything be
 static void upload_active_font_atlas(void)
 {
 	if (font_vram_ad < 0 || font_vram_cl < 0) return;
-	int want_sd = is_sd_font_mode();
-	if (font_loaded_sd == want_sd) return;
-	const unsigned char *src = want_sd ? font_sd_atlas : font_atlas;
-	int h = want_sd ? font_sd_atlas_h : font_atlas_h;
+	static const char *const names[] = { "HD 720p", "SD 1:1", "480p inteiro" };
+	int want = cv_on ? 2 : is_sd_font_mode();
+	if (font_loaded == want) return;
+	const unsigned char *src = want == 2 ? font_480p_atlas : want ? font_sd_atlas : font_atlas;
+	int h = want == 2 ? font_480p_atlas_h : want ? font_sd_atlas_h : font_atlas_h;
 	upload(src, 512 * h / 2, 512, h, GS_PSM_4, font_vram_ad, 512);
 	font_tex0 = GS_SET_TEX0(font_vram_ad >> 6, 512 / 64, GS_PSM_4, 9, log2up(h), 1, 0, font_vram_cl >> 6, GS_PSM_32, 0, 0, 1);
-	font_loaded_sd = want_sd;
-	printf("gfx: Atlas de fonte ativo = %s (512x%d em 0x%x)\n", want_sd ? "SD 1:1" : "HD 720p", h, font_vram_ad);
+	font_loaded = want;
+	log_info("Video: letras %s, tela de %dx%d pontos em %dx%d pixels", names[want], log_w, log_h, view_w, view_h);
 }
 
 static void clear_full_framebuffers(void)
@@ -495,12 +590,38 @@ int gfx_get_video_mode(void)
 
 int gfx_w(void)
 {
-	return view_w;
+	return log_w;
 }
 
 int gfx_h(void)
 {
+	return log_h;
+}
+
+int gfx_pix_w(void)
+{
+	return view_w;
+}
+
+int gfx_pix_h(void)
+{
 	return view_h;
+}
+
+int gfx_pix_y(int y)
+{
+	return pix_y(y);
+}
+
+void gfx_set_menu480(int full) // between frames, from the render thread
+{
+	full = full != 0;
+	if (full == s_menu480) return;
+	s_menu480 = full;
+	if (cur_video_mode != MENU480_MODE || !pk) return;
+	apply_view();
+	upload_active_font_atlas();
+	clear_full_framebuffers();
 }
 
 void gfx_screen_adjust_get(int video_mode, int *x, int *y, int *pct)
@@ -592,7 +713,7 @@ int gfx_init_mode(int video_mode)
 	font_vram_cl = vram_alloc(16, 1);
 	if (slot < 0 || font_vram_ad < 0 || font_vram_cl < 0) return 0;
 	upload(font_pal, 16 * 4, 8, 2, GS_PSM_32, font_vram_cl, 64);
-	font_loaded_sd = -1;
+	font_loaded = -1;
 	upload_active_font_atlas();
 	gfx_tex t;
 	if (!gfx_tex_upload(&t, ui_atlas, UI_ATLAS_W, UI_ATLAS_H, GS_PSM_4, font_pal)) return 0;
@@ -655,15 +776,28 @@ static unsigned half(unsigned rgb) // textured draws: MODULATE by 0x80 = x1, so 
 {
 	return ((rgb >> 16 & 255) + 1) >> 1 << 16 | ((rgb >> 8 & 255) + 1) >> 1 << 8 | ((rgb & 255) + 1) >> 1;
 }
-static void xyz16_snap(int x16, int y16, int snap) // coordenadas 1:1 pixel-exact na resolucao ativa out_w x out_h
+static void out16(int x16, int y16, int snap) // pixels da saida em 1/16, a partir do canto da area visivel (Ajustar Tela)
 {
 	if (snap) {
 		x16 = (x16 + 8) & ~15;
 		y16 = (y16 + 8) & ~15;
 	}
-	PACK_GIFTAG(q, GIF_SET_XYZ(x16 + ((2048 + view_x) << 4), y16 + ((2048 + view_y) << 4), 0), GIF_REG_XYZ2); q++; // area visivel (Ajustar Tela)
+	PACK_GIFTAG(q, GIF_SET_XYZ(x16 + ((2048 + view_x) << 4), y16 + ((2048 + view_y) << 4), 0), GIF_REG_XYZ2); q++;
 }
-static void xyz16(int x16, int y16) { xyz16_snap(x16, y16, 0); }
+static void xyz16(int x16, int y16) { out16(pix_x16(x16), pix_y16(y16), 0); } // pontos em 1/16
+
+/* Bordas de um retangulo em pixels. No 480p inteiro elas sao arredondadas (caixas encostadas continuam encostadas) e
+ * nada com 1 ponto ou mais some: sem isso uma linha vertical de 1 ponto em cada 4 cairia entre dois pixels. */
+typedef struct { int x0, y0, x1, y1; } box_t;
+static box_t box(int x, int y, int w, int h)
+{
+	box_t b = { pix_x(x), pix_y(y), pix_x(x + w), pix_y(y + h) };
+	if (cv_on) {
+		if (w > 0 && b.x1 <= b.x0) b.x1 = b.x0 + 1;
+		if (h > 0 && b.y1 <= b.y0) b.y1 = b.y0 + 1;
+	}
+	return b;
+}
 static void uv16(int u16, int v16) { PACK_GIFTAG(q, GIF_SET_UV(u16, v16), GIF_REG_UV); q++; }
 static unsigned lerp(unsigned a, unsigned b, int t, int n) // colour a -> b at t / n
 {
@@ -687,20 +821,22 @@ static void filter(int linear) // TEX1_1 MMAG/MMIN, written only when it changes
 void gfx_rect(int x, int y, int w, int h, unsigned rgb)
 {
 	if (!room(6)) return;
+	box_t b = box(x, y, w, h);
 	prim(GS_PRIM_SPRITE, 0, 0, alpha < 0x80, 0);
 	rgba(rgb);
-	xyz16(x << 4, y << 4);
-	xyz16((x + w) << 4, (y + h) << 4);
+	out16(b.x0 << 4, b.y0 << 4, 0);
+	out16(b.x1 << 4, b.y1 << 4, 0);
 }
 
 void gfx_grad(int x, int y, int w, int h, unsigned a, unsigned b, int vertical)
 {
 	if (!room(9)) return;
+	box_t r = box(x, y, w, h);
 	prim(GS_PRIM_TRIANGLE_STRIP, 1, 0, alpha < 0x80, 0);
-	rgba(a); xyz16(x << 4, y << 4);
-	rgba(vertical ? b : a); xyz16(x << 4, (y + h) << 4);
-	rgba(vertical ? a : b); xyz16((x + w) << 4, y << 4);
-	rgba(b); xyz16((x + w) << 4, (y + h) << 4);
+	rgba(a); out16(r.x0 << 4, r.y0 << 4, 0);
+	rgba(vertical ? b : a); out16(r.x0 << 4, r.y1 << 4, 0);
+	rgba(vertical ? a : b); out16(r.x1 << 4, r.y0 << 4, 0);
+	rgba(b); out16(r.x1 << 4, r.y1 << 4, 0);
 }
 
 void gfx_line(float x0, float y0, float x1, float y1, unsigned rgb, int a0, int a1)
@@ -783,13 +919,14 @@ void gfx_strip(const float *xy, const unsigned *rgb, int n)
 void gfx_scissor(int x0, int y0, int x1, int y1)
 {
 	if (!room(1)) return;
+	if (cv_on) x1 = pix_x(x1 + 1) - 1, y1 = pix_y(y1 + 1) - 1, x0 = pix_x(x0), y0 = pix_y(y0);
 	x0 = x0 < 0 ? 0 : x0, y0 = y0 < 0 ? 0 : y0; // a box partly off screen: the register takes no negatives
 	x1 = x1 > view_w - 1 ? view_w - 1 : x1, y1 = y1 > view_h - 1 ? view_h - 1 : y1;
 	PACK_GIFTAG(q, GS_SET_SCISSOR(view_x + x0, view_x + x1, view_y + y0, view_y + y1), GS_REG_SCISSOR); q++;
 }
 
-// textured quad, screen rect in 1/16 px, texels (u, v)-(u2, v2) in 1/16, colour top -> bottom (true RGB), blended
-static void tquad16(unsigned long long tex0, int x0, int y0, int x1, int y1, int u, int v, int u2, int v2,
+// textured quad, output rect in 1/16 px, texels (u, v)-(u2, v2) in 1/16, colour top -> bottom (true RGB), blended
+static void pquad16(unsigned long long tex0, int x0, int y0, int x1, int y1, int u, int v, int u2, int v2,
                     unsigned top, unsigned bottom, int linear)
 {
 	if (!tex0 || !room(16)) return;
@@ -799,10 +936,42 @@ static void tquad16(unsigned long long tex0, int x0, int y0, int x1, int y1, int
 	if (tex0 != cur_tex0) { PACK_GIFTAG(q, tex0, GS_REG_TEX0); q++; cur_tex0 = tex0; }
 	top = half(top), bottom = half(bottom);
 	prim(GS_PRIM_TRIANGLE_STRIP, 1, 1, 1, 0);
-	rgba(top); uv16(u, v); xyz16_snap(x0, y0, !linear);
-	rgba(bottom); uv16(u, v2); xyz16_snap(x0, y1, !linear);
-	rgba(top); uv16(u2, v); xyz16_snap(x1, y0, !linear);
-	rgba(bottom); uv16(u2, v2); xyz16_snap(x1, y1, !linear);
+	rgba(top); uv16(u, v); out16(x0, y0, !linear);
+	rgba(bottom); uv16(u, v2); out16(x0, y1, !linear);
+	rgba(top); uv16(u2, v); out16(x1, y0, !linear);
+	rgba(bottom); uv16(u2, v2); out16(x1, y1, !linear);
+}
+
+// Faixa da textura (1/16 de texel) para n pixels com o filtro ligado. Reduzindo, o centro de cada pixel cai no centro do
+// pedaco que ele representa; ampliando, o primeiro e o ultimo pixel mostram o texel da borda. Nos dois casos nada de fora
+// do desenho (o vizinho no atlas, ou a capa anterior que ficou na memoria de video) e lido.
+static void fit_uv(int *a, int *b, int n)
+{
+	int w = *b - *a;
+	if (n < 1) return;
+	if (w >= n * 16 || w <= 16 || n == 1) {
+		int d = w / (2 * n);
+		*a += d, *b += d;
+	} else {
+		*a += 8;
+		*b = *a + n * (w - 16) / (n - 1);
+	}
+}
+
+// o mesmo quad, com o retangulo em pontos. No 480p inteiro toda imagem muda de tamanho: bordas no pixel, filtro ligado
+static void tquad16(unsigned long long tex0, int x0, int y0, int x1, int y1, int u, int v, int u2, int v2,
+                    unsigned top, unsigned bottom, int linear)
+{
+	if (cv_on) {
+		x0 = (pix_x16(x0) + 8) & ~15, x1 = (pix_x16(x1) + 8) & ~15;
+		y0 = (pix_y16(y0) + 8) & ~15, y1 = (pix_y16(y1) + 8) & ~15;
+		if (x1 <= x0) x1 = x0 + 16;
+		if (y1 <= y0) y1 = y0 + 16;
+		fit_uv(&u, &u2, (x1 - x0) >> 4);
+		fit_uv(&v, &v2, (y1 - y0) >> 4);
+		linear = 1;
+	}
+	pquad16(tex0, x0, y0, x1, y1, u, v, u2, v2, top, bottom, linear);
 }
 
 void gfx_icon(int id, int x, int y, unsigned rgb)
@@ -872,8 +1041,13 @@ void gfx_rrect(int x, int y, int w, int h, int r, unsigned top, unsigned bottom)
 	                                 {26, UI_DISC_26}, {28, UI_DISC_28}, {30, UI_DISC_30}, {36, UI_DISC_36},
 	                                 {38, UI_DISC_38}, {42, UI_DISC_42}, {44, UI_DISC_44}};
 	int id = UI_DISC_64, lin = 1;
-	for (unsigned i = 0; i < sizeof(discs) / sizeof(discs[0]); i++)
-		if (discs[i][0] == 2 * r) id = discs[i][1], lin = 0;
+	for (unsigned i = 0; i < sizeof(discs) / sizeof(discs[0]); i++) {
+		if (cv_on) { // 480p inteiro: o menor disco que ainda reduz (a saida tem 2r * 8/9 linhas)
+			if (discs[i][0] * 9 >= 16 * r) { id = discs[i][1]; break; }
+		} else if (discs[i][0] == 2 * r) {
+			id = discs[i][1], lin = 0;
+		}
+	}
 	const unsigned short *d = ui_rect[id];
 	int u0 = d[0] << 4, v0 = d[1] << 4, um = (d[0] + d[2] / 2) << 4, vm = (d[1] + d[3] / 2) << 4;
 	int u1 = (d[0] + d[2]) << 4, v1 = (d[1] + d[3]) << 4;
@@ -967,7 +1141,7 @@ static void band(const void *pix, int w, int h) // upload one image band (w <= 2
 	dma_wait_fast();
 }
 
-void gfx_image_tiled(const unsigned short *tiles, int w, int h, int x, int y) // gfx_tiles_from layout, 1:1
+void gfx_image_tiled(const unsigned short *tiles, int w, int h, int x, int y) // gfx_tiles_from layout, 1:1 in output px
 {
 	if (slot < 0) return;
 	unsigned long long tex0 = GS_SET_TEX0(slot >> 6, SLOT_W / 64, GS_PSM_16, log2up(SLOT_W), log2up(SLOT_H), 0, 0, 0,
@@ -976,7 +1150,7 @@ void gfx_image_tiled(const unsigned short *tiles, int w, int h, int x, int y) //
 		for (int tx = 0; tx < w; tx += SLOT_W) {
 			int tw = w - tx < SLOT_W ? w - tx : SLOT_W, th = h - ty < SLOT_H ? h - ty : SLOT_H;
 			band(tiles, tw, th);
-			tquad16(tex0, (x + tx) << 4, (y + ty) << 4, (x + tx + tw) << 4, (y + ty + th) << 4, 0, 0, tw << 4, th << 4,
+			pquad16(tex0, (x + tx) << 4, (y + ty) << 4, (x + tx + tw) << 4, (y + ty + th) << 4, 0, 0, tw << 4, th << 4,
 			        0xFFFFFF, 0xFFFFFF, 0);
 			tiles += tw * th;
 		}
@@ -1012,7 +1186,7 @@ int gfx_mesh(const unsigned short *tex, const gfx_vtx *v, int n, int x, int y)
 		float z = v[i].z < 0 ? 0 : v[i].z > 1 ? 1 : v[i].z;
 		rgba_a((unsigned)v[i].r << 16 | v[i].g << 8 | v[i].b, 0x80); // alpha 0x80: A bit 1
 		if (tex) uv16((int)(v[i].u * 16), (int)(v[i].v * 16));
-		PACK_GIFTAG(q, GIF_SET_XYZ((int)(v[i].x * 16) + (2048 << 4), (int)(v[i].y * 16) + (2048 << 4),
+		PACK_GIFTAG(q, GIF_SET_XYZ(pix_x16((int)(v[i].x * 16)) + (2048 << 4), pix_y16((int)(v[i].y * 16)) + (2048 << 4),
 		                           256 + (unsigned)(z * 65000)), GIF_REG_XYZ2);
 		q++;
 	}
@@ -1024,12 +1198,14 @@ int gfx_mesh(const unsigned short *tex, const gfx_vtx *v, int n, int x, int y)
 	ad(GS_SET_TEST(1, ATEST_METHOD_NOTEQUAL, 0, ATEST_KEEP_FRAMEBUFFER, 0, 0, 1, ZTEST_METHOD_ALLPASS), GS_REG_TEST);
 	ad(GS_SET_TEXFLUSH(1), GS_REG_TEXFLUSH); // the target was just written: drop cached texels
 	ad(GS_SET_TEXA(0, 0, 0x80), GS_REG_TEXA); // CT16 texel alpha: A 0 -> 0, A 1 -> 0x80
-	tquad16(GS_SET_TEX0(mesh_fb >> 6, 1, GS_PSM_16, 6, 6, 1, 0, 0, 0, 0, 0, 0), x << 4, y << 4, (x + 64) << 4,
-	        (y + 64) << 4, 0, 0, 64 << 4, 64 << 4, 0xFFFFFF, 0xFFFFFF, 0);
+	// a malha ja foi montada no tamanho de saida (48x57 pixels no 480p inteiro): copia 1:1
+	int mw = pix_x(64), mh = pix_y(64), mx = pix_x(x), my = pix_y(y);
+	pquad16(GS_SET_TEX0(mesh_fb >> 6, 1, GS_PSM_16, 6, 6, 1, 0, 0, 0, 0, 0, 0), mx << 4, my << 4, (mx + mw) << 4,
+	        (my + mh) << 4, 0, 0, mw << 4, mh << 4, 0xFFFFFF, 0xFFFFFF, 0);
 	return 1;
 }
 
-void gfx_hstrip(const unsigned short *pix, int w, int h, int y) // w-wide strip (power of 2) repeated across the screen
+void gfx_hstrip(const unsigned short *pix, int w, int h, int y) // w-wide strip (power of 2) repeated across the screen, output px
 {
 	if (slot < 0 || w > SLOT_W) return;
 	unsigned long long tex0 = GS_SET_TEX0(slot >> 6, SLOT_W / 64, GS_PSM_16, log2up(w), log2up(SLOT_H), 0, 0, 0, 0, 0,
@@ -1039,7 +1215,7 @@ void gfx_hstrip(const unsigned short *pix, int w, int h, int y) // w-wide strip 
 		band(pix + r0 * w, w, bh);
 		if (!room(2)) return;
 		PACK_GIFTAG(q, GS_SET_CLAMP(0, 1, 0, 0, 0, 0), GS_REG_CLAMP); q++; // U repeats every w texels
-		tquad16(tex0, 0, (y + r0) << 4, view_w << 4, (y + r0 + bh) << 4, 0, 0, view_w << 4, bh << 4, 0xFFFFFF, 0xFFFFFF, 0);
+		pquad16(tex0, 0, (y + r0) << 4, view_w << 4, (y + r0 + bh) << 4, 0, 0, view_w << 4, bh << 4, 0xFFFFFF, 0xFFFFFF, 0);
 		if (!room(1)) return;
 		PACK_GIFTAG(q, GS_SET_CLAMP(1, 1, 0, 0, 0, 0), GS_REG_CLAMP); q++;
 	}
@@ -1048,6 +1224,9 @@ void gfx_hstrip(const unsigned short *pix, int w, int h, int y) // w-wide strip 
 static void text(const gfx_font *f, int x, int y, const char *s, unsigned rgb, int chrome)
 {
 	const gfx_font *af = active_font_for(f);
+	int tr = tracking_px();
+	x = pix_x(x), y = pix_y(y - cv_on); // daqui em diante tudo em pixels: cada letra e desenhada 1:1
+	                                    // (1 ponto acima: o meio das maiusculas fica na altura da letra do 720p)
 	// chrome: canvas .chrome-text stops; white -> #E3EAF8 above the split, #9FADCB -> #F2F6FF below it
 	int split = y + af->asc * 55 / 100, bot = y + af->line_h;
 	for (int x0 = x; *s;) {
@@ -1055,24 +1234,24 @@ static void text(const gfx_font *f, int x, int y, const char *s, unsigned rgb, i
 		int gi = next_glyph(af, &s);
 		if (gi < 0) continue;
 		const gfx_glyph *g = &af->g[gi];
-		if (!g->w) { x += g->adv + tracking; continue; }
+		if (!g->w) { x += g->adv + tr; continue; }
 		int gx0 = x + g->xo, gy0 = y + g->yo, gx1 = gx0 + g->w, gy1 = gy0 + g->h;
 		if (!chrome) {
-			tquad16(font_tex0, gx0 << 4, gy0 << 4, gx1 << 4, gy1 << 4, g->u << 4, g->v << 4, (g->u + g->w) << 4,
+			pquad16(font_tex0, gx0 << 4, gy0 << 4, gx1 << 4, gy1 << 4, g->u << 4, g->v << 4, (g->u + g->w) << 4,
 			        (g->v + g->h) << 4, rgb, rgb, 0);
 		} else {
 			int top = split - y, all = bot - y;
 			unsigned ca = 0xFFFFFF, cb = 0xE3EAF8, cc = 0x9FADCB, cd = 0xF2F6FF;
 			#define AT(yy) ((yy) < split ? lerp(ca, cb, (yy) - y, top) : lerp(cc, cd, (yy) - split, all - top))
 			int ys = gy0 < split && gy1 > split ? split : gy1; // first part ends at the split when the glyph spans it
-			tquad16(font_tex0, gx0 << 4, gy0 << 4, gx1 << 4, ys << 4, g->u << 4, g->v << 4, (g->u + g->w) << 4,
+			pquad16(font_tex0, gx0 << 4, gy0 << 4, gx1 << 4, ys << 4, g->u << 4, g->v << 4, (g->u + g->w) << 4,
 			        (g->v + ys - gy0) << 4, AT(gy0), ys == split ? cb : AT(gy1), 0);
 			if (ys < gy1)
-				tquad16(font_tex0, gx0 << 4, ys << 4, gx1 << 4, gy1 << 4, g->u << 4, (g->v + ys - gy0) << 4,
+				pquad16(font_tex0, gx0 << 4, ys << 4, gx1 << 4, gy1 << 4, g->u << 4, (g->v + ys - gy0) << 4,
 				        (g->u + g->w) << 4, (g->v + g->h) << 4, cc, AT(gy1), 0);
 			#undef AT
 		}
-		x += g->adv + tracking;
+		x += g->adv + tr;
 	}
 }
 void gfx_text(const gfx_font *f, int x, int y, const char *s, unsigned rgb) { text(f, x, y, s, rgb, 0); }

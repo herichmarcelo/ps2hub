@@ -22,8 +22,14 @@ int gfx_init_mode(int video_mode); // 0..6 Component/HDMI/Auto, 7..19 VGA (see g
 void gfx_set_video_mode(int video_mode); // live switch between frames
 int gfx_get_video_mode(void);
 const char *gfx_video_mode_name(int video_mode);
-int gfx_w(void);     // largura logica ativa (1280 em 720p, 960 em 1080i, 640..720 em SD/EDTV)
-int gfx_h(void);     // altura logica ativa (720 em 720p, 540 em 1080i, 448..576 em SD/EDTV)
+int gfx_w(void);     // largura em pontos (1280 em 720p, 960 em 1080i e no 480p inteiro, 640..720 em SD/EDTV)
+int gfx_h(void);     // altura em pontos (720 em 720p, 540 em 1080i e no 480p inteiro, 448..576 em SD/EDTV)
+int gfx_pix_w(void); // a mesma area em pixels da saida (720x480 em 480p): para imagens geradas no tamanho final
+int gfx_pix_h(void);
+int gfx_pix_y(int y); // a linha de pixel onde cai o ponto y, com o mesmo arredondamento dos retangulos
+// Menu em 480p (modo 2): 1 = inteiro, 960x540 pontos desenhados em 720x480 pixels com letra propria (padrao);
+// 0 = letra grande, 720x480 pontos, como ate a 1.0.87. Vale na hora. Nos outros modos nao muda nada.
+void gfx_set_menu480(int full);
 int gfx_is_sd(void); // 1 quando largura < 1280 (SD/EDTV/1080i), 0 em 720p
 // Ajuste de tela (overscan) por modo de video: tamanho pct (GFX_ADJ_MIN_PCT..100) e deslocamento em pixels
 // a partir do centro. gfx_w()/gfx_h() passam a ser o tamanho da area visivel. Aplica na hora se for o modo atual.
@@ -72,6 +78,7 @@ void gfx_tiles_from(unsigned short *tiles, const unsigned short *lin, int w, int
 // A picture as the IPU decodes it (ps2sdk libmpeg: RGBA32 in 16x16 macroblocks, row-major) at (x, y) sized dw x dh,
 // bilinear when scaled. Streamed in 256x64 CT32 bands straight from pix by DMA; pix 16-byte aligned, not in the D-cache.
 void gfx_mb32(const void *pix, int w, int h, int x, int y, int dw, int dh);
+// these two take output pixels, not points (gfx_pix_w/h): dithered pictures must not be scaled
 void gfx_image_tiled(const unsigned short *tiles, int w, int h, int x, int y);     // any size, 1:1, pixel-exact
 void gfx_hstrip(const unsigned short *pix, int w, int h, int y); // w-px strip (power of 2) tiled across the width
 // 3D mesh (save icons): triangle list in a 64x64 box, x/y in box pixels, z 0..1 (1 = nearest), u/v texels of a
@@ -82,7 +89,11 @@ int gfx_mesh(const unsigned short *tex, const gfx_vtx *v, int n, int x, int y);
 // UTF-8 text; y = top of the line. chrome: the canvas's chrome fill (white over steel, split at 55 % of the ascent)
 void gfx_text(const gfx_font *f, int x, int y, const char *s, unsigned rgb);
 void gfx_text_chrome(const gfx_font *f, int x, int y, const char *s);
-int gfx_text_width(const gfx_font *f, const char *s); // first line, in pixels, with the current tracking
+int gfx_text_width(const gfx_font *f, const char *s); // first line, in points, with the current tracking
+int gfx_text_fit(const gfx_font *f, const char *s, int max_w); // how many bytes of the first line of s fit in max_w
+int gfx_text_height(const gfx_font *f); // line height, in points, of the letters the current mode really uses
+int gfx_text_mid(const gfx_font *f); // from the top of the line to the middle of the capital letters, in points
 void gfx_end(void);   // sends the frame and waits until the GS has drawn it
 void gfx_flip(void);
+int gfx_vsync_sema_id(void); /* diagnostico (vigia) */
 void gfx_shutdown(void); // remove the vsync interrupt handler before LoadELFFromFile / ExecPS2  // sleeps until vsync (other threads run meanwhile) and shows the frame just drawn

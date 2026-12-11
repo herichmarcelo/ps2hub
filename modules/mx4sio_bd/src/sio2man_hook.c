@@ -45,6 +45,9 @@ struct sio2man_hook_data
 };
 
 static struct sio2man_hook_data g_hook_data[2];
+// PS2 HUB: lock/unlock of the 1.2 table (exports 46 and 50), see sio2man_hook_sio2_lock
+static psio2_transfer_init g_lock;
+static psio2_transfer_reset g_unlock;
 static iop_library_t *g_loadcore_lib;
 #if SIO2MAN_HOOK_SUPPORT_SET_INTR_HANDLER
 static iop_library_t *g_intrman_lib;
@@ -113,6 +116,10 @@ static void _sio2man_hook(iop_library_t *lib)
             g_hook_data[major_version - 1].m_25_psio2_transfer           = ioplib_hookSameExportEntries(lib, 25, (major_version == 1) ? &_1_25_sio2_transfer : &_2_25_sio2_transfer);
 #endif
             g_hook_data[major_version - 1].m_26_psio2_transfer_reset     = lib->exports[26];
+            if (major_version == 1) {
+                g_lock   = lib->exports[46];
+                g_unlock = lib->exports[50];
+            }
 #ifdef PORT_NR
             ioplib_relinkExports(lib);
 #endif
@@ -286,17 +293,25 @@ void sio2man_hook_deinit()
 #endif
 }
 
+// PS2 HUB: sio2man registers two tables, 1.2 and 2.7. mmceman replaces the functions of the 1.2 table only, and its
+// own transfers take only the semaphore of those replacements. Locking through the 2.7 table, as upstream does, leaves
+// mmceman free to drive the bus at the same time. Loaded after mmceman, the 1.2 table has its replacements: the pads,
+// the memory cards, mmceman and this driver then wait for the same semaphore (docs/sources.md, "MX4SIO e MMCE").
 void sio2man_hook_sio2_lock()
 {
     // Lock sio2man driver so we can use it exclusively
-    if (g_hook_data[1].m_23_psio2_pad_transfer_init)
+    if (g_lock && g_unlock)
+        g_lock();
+    else if (g_hook_data[1].m_23_psio2_pad_transfer_init)
         g_hook_data[1].m_23_psio2_pad_transfer_init();
 }
 
 void sio2man_hook_sio2_unlock()
 {
     // Unlock sio2man driver
-    if (g_hook_data[1].m_26_psio2_transfer_reset)
+    if (g_lock && g_unlock)
+        g_unlock();
+    else if (g_hook_data[1].m_26_psio2_transfer_reset)
         g_hook_data[1].m_26_psio2_transfer_reset();
 }
 

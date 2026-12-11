@@ -1,5 +1,6 @@
 #include "ui/hms.h"
 #include "ui/screens.h"
+#include "ui/ui_text.h"
 #include "media/hms_engine.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
@@ -21,7 +22,6 @@
 
 #define HMS_MAX_ENTRIES   256
 #define HMS_MAX_PLAYLIST  256
-#define HMS_VISIBLE_ROWS  12
 
 typedef struct {
     char      name[128];
@@ -46,6 +46,13 @@ static const char *s_dev_labels[] = {
     "REDE"
 };
 #define HMS_DEV_COUNT 5
+#define HMS_ROW_H 38
+
+/* Linhas da lista que cabem no painel: 12 em 720p, 9 em 960x540, 6 em 480i */
+static int visible_rows(void)
+{
+    return ui_compact() ? (gfx_h() - 192) / HMS_ROW_H : 12; /* 92 acima, 44 do caminho, 8 + 48 embaixo */
+}
 
 static int  s_dev_idx = 0;
 static char s_cur_dir[512] = "mass:/";
@@ -105,7 +112,7 @@ static int hint_btn(int x, int key_icon, const char *key_text, const char *label
         gfx_text(&gfx_font_mono, x - kw + 8, y + 5, key_text, ACID);
         x -= kw;
     }
-    return x - 24;
+    return x - (gfx_w() < 1000 ? 12 : 24); /* em 960 pontos as 7 dicas so cabem mais juntas */
 }
 
 static const char *fmt_tag(HmsFormat fmt, int is_dir, int is_pl) {
@@ -541,14 +548,14 @@ void hms_update(float dt) {
         if (s_entry_count > 0) {
             s_sel = (s_sel - 1 + s_entry_count) % s_entry_count;
             if (s_sel < s_scroll) s_scroll = s_sel;
-            if (s_sel >= s_scroll + HMS_VISIBLE_ROWS) s_scroll = s_sel - HMS_VISIBLE_ROWS + 1;
+            if (s_sel >= s_scroll + visible_rows()) s_scroll = s_sel - visible_rows() + 1;
             sound_play(SFX_MOVE, 65);
         }
     } else if (go_dn) {
         if (s_entry_count > 0) {
             s_sel = (s_sel + 1) % s_entry_count;
             if (s_sel < s_scroll) s_scroll = s_sel;
-            if (s_sel >= s_scroll + HMS_VISIBLE_ROWS) s_scroll = s_sel - HMS_VISIBLE_ROWS + 1;
+            if (s_sel >= s_scroll + visible_rows()) s_scroll = s_sel - visible_rows() + 1;
             sound_play(SFX_MOVE, 65);
         }
     } else if (pad_pressed(PAD_CROSS)) {
@@ -604,10 +611,8 @@ void hms_draw(void) {
             gfx_glow(gw / 2 - 220, 120, 440, 280, ACID, 0x26C6DA);
             gfx_alpha(0x80);
 
-            int tw = gfx_text_width(&gfx_font_title, st.title);
-            gfx_text(&gfx_font_title, (gw - tw) / 2, gh * 110 / GFX_H, st.title, TEXT);
-            int aw = gfx_text_width(&gfx_font_ui, st.artist);
-            gfx_text(&gfx_font_ui, (gw - aw) / 2, gh * 162 / GFX_H, st.artist, ACID);
+            ui_head_center(gh * 110 / GFX_H, st.title, TEXT);
+            ui_center(&gfx_font_ui, margin, gh * 162 / GFX_H, gw - margin * 2, st.artist, ACID);
 
             int bar_w = compact ? 26 : 46;
             int gap = compact ? 8 : 14;
@@ -627,7 +632,7 @@ void hms_draw(void) {
             gfx_alpha(0x70);
             gfx_rrect(margin, gh - 96, gw - margin * 2, 72, 12, PANEL, BG);
             gfx_alpha(0x80);
-            gfx_text(&gfx_font_ui, margin + 24, gh - 84, st.title, TEXT);
+            ui_text(&gfx_font_ui, margin + 24, gh - 84, gw - margin * 2 - 48, st.title, TEXT);
 
             char t_el[16], t_tot[16], tline[48];
             fmt_time(t_el, sizeof(t_el), st.elapsed_sec);
@@ -654,7 +659,7 @@ void hms_draw(void) {
     splash_mark(compact ? (float)(margin + 16) : 82.0f,
                 compact ? 42.0f : 56.0f,
                 compact ? 16.0f : 24.0f);
-    gfx_text(&gfx_font_title, compact ? (margin + 42) : 118, compact ? 10 : 28, compact ? "HMS Media" : "HMS  Hub Media System", TEXT);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 118, compact ? ui_title_y() : 28, compact ? "HMS Media" : "HMS  Hub Media System", TEXT);
     if (!compact) {
         gfx_text(&gfx_font_mono, 118, 70, "MP3  •  OGG  •  WAV  •  AVI  •  MPEG  •  M3U", TEXT2);
     }
@@ -665,7 +670,7 @@ void hms_draw(void) {
     int dx = gw - margin - dev_tot_w;
     int dy_dev = compact ? 48 : 36;
     gfx_rrect(dx, dy_dev, 36, 26, 6, PANEL, PANEL);
-    gfx_text(&gfx_font_mono, dx + 8, dy_dev + 5, "L1", ACID);
+    gfx_text(&gfx_font_mono, dx + 8, ui_mid(&gfx_font_mono, dy_dev, 26), "L1", ACID);
     dx += 44;
 
     for (int i = 0; i < HMS_DEV_COUNT; i++) {
@@ -674,16 +679,16 @@ void hms_draw(void) {
             if (is_curved) theme_halo(dx, dy_dev, bw_dev, 26, ACID, 13);
             gfx_rrect(dx, dy_dev, bw_dev, 26, 13, ACID, ACID);
             gfx_text(&gfx_font_mono, dx + (bw_dev - gfx_text_width(&gfx_font_mono, s_dev_labels[i])) / 2,
-                     dy_dev + 5, s_dev_labels[i], theme_accent_contrast_text());
+                     ui_mid(&gfx_font_mono, dy_dev, 26), s_dev_labels[i], theme_accent_contrast_text());
         } else {
             gfx_rrect(dx, dy_dev, bw_dev, 26, 13, PANEL, PANEL);
             gfx_text(&gfx_font_mono, dx + (bw_dev - gfx_text_width(&gfx_font_mono, s_dev_labels[i])) / 2,
-                     dy_dev + 5, s_dev_labels[i], TEXT2);
+                     ui_mid(&gfx_font_mono, dy_dev, 26), s_dev_labels[i], TEXT2);
         }
         dx += bw_dev + 6;
     }
     gfx_rrect(dx, dy_dev, 36, 26, 6, PANEL, PANEL);
-    gfx_text(&gfx_font_mono, dx + 8, dy_dev + 5, "R1", ACID);
+    gfx_text(&gfx_font_mono, dx + 8, ui_mid(&gfx_font_mono, dy_dev, 26), "R1", ACID);
 
     gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
@@ -703,23 +708,24 @@ void hms_draw(void) {
     }
 
     gfx_rrect(lx + 1, ly + 1, lw - 2, 34, 10, ROW, PANEL);
-    gfx_scissor(lx + 12, ly, lx + lw - 12, ly + 36);
-    gfx_text(&gfx_font_mono, lx + 14, ly + 10, s_cur_dir, ACID);
-    gfx_scissor(0, 0, gw - 1, gh - 1);
+    ui_path(&gfx_font_mono, lx + 14, ui_mid(&gfx_font_mono, ly + 1, 34), lw - 28, s_cur_dir, ACID);
 
     if (s_entry_count == 0) {
-        if (strncmp(s_cur_dir, "smb:", 4) == 0 && !smb_manager_is_connected()) {
-            gfx_text(&gfx_font_ui, lx + 24, ly + 72, smb_manager_get_status_str(), ACID);
-            gfx_text(&gfx_font_mono, lx + 24, ly + 102, "Aguardando conexao SMB2/SMB3...", LABEL);
-        } else {
-            gfx_text(&gfx_font_ui, lx + 24, ly + 72, "Nenhum arquivo de midia encontrado.", TEXT2);
-            gfx_text(&gfx_font_mono, lx + 24, ly + 102, "Formatos: .mp3 .ogg .wav .mpg .mpeg .m3u", LABEL);
-        }
+        int smb_off = strncmp(s_cur_dir, "smb:", 4) == 0 && !smb_manager_is_connected();
+        int n = ui_text_wrap(&gfx_font_ui, lx + 24, ly + 72, lw - 48, 24, 4,
+                             smb_off ? smb_manager_get_status_str() : "Nenhum arquivo de midia encontrado.",
+                             smb_off ? ACID : TEXT2);
+        ui_text_wrap(&gfx_font_mono, lx + 24, ly + 78 + 24 * n, lw - 48, 20, 3,
+                     smb_off ? "Aguardando conexao SMB2/SMB3..." : "Formatos: .mp3 .ogg .wav .mpg .mpeg .m3u", LABEL);
     } else {
         int row_y0 = ly + 44;
-        int row_h = 38;
-        for (int v = 0; v < HMS_VISIBLE_ROWS && (s_scroll + v) < s_entry_count; v++) {
-            int idx = s_scroll + v;
+        int row_h = HMS_ROW_H;
+        int vis = visible_rows();
+        int first = s_scroll;
+        if (s_sel >= first + vis) first = s_sel - vis + 1; /* a resolucao mudou com a lista rolada */
+        ui_list_bar(lx + lw - 8, row_y0, vis * row_h - 4, s_entry_count, vis, first);
+        for (int v = 0; v < vis && (first + v) < s_entry_count; v++) {
+            int idx = first + v;
             HmsBrowserItem *it = &s_entries[idx];
             int ry = row_y0 + v * row_h;
             int sel = (idx == s_sel);
@@ -738,11 +744,9 @@ void hms_draw(void) {
             const char *tag = fmt_tag(it->fmt, it->is_dir, it->is_playlist);
             unsigned tcol = fmt_color(it->fmt, it->is_dir, it->is_playlist);
             gfx_rrect(lx + 20, ry + 7, 42, 20, 5, BG, BG);
-            gfx_text(&gfx_font_mono, lx + 27, ry + 10, tag, tcol);
+            gfx_text(&gfx_font_mono, lx + 27, ui_mid(&gfx_font_mono, ry + 7, 20), tag, tcol);
 
-            gfx_scissor(lx + 72, ry, lx + lw - 16, ry + row_h);
-            gfx_text(&gfx_font_ui, lx + 72, ry + 7, it->name, sel ? TEXT : TEXT2);
-            gfx_scissor(0, 0, gw - 1, gh - 1);
+            ui_text(&gfx_font_ui, lx + 72, ry + 7, lw - 88, it->name, sel ? TEXT : TEXT2);
         }
     }
 
@@ -763,29 +767,28 @@ void hms_draw(void) {
     gfx_rrect(rx + 1, ry + 1, rw - 2, 34, 10, ROW, PANEL);
     gfx_icon(UI_PLAY_18, rx + 14, ry + 9, ACID);
     const char *panel_title = "Pronto para Reproduzir";
-    if (st.active) {
+    if (rw < 400) { /* 480i: ao lado fica o modo de repeticao */
+        panel_title = !st.active ? "Pronto" : st.paused ? "Pausado" : "Tocando";
+    } else if (st.active) {
         if (st.is_video) panel_title = st.paused ? "Player de Video (Pausado)" : "Player de Video";
         else             panel_title = st.paused ? "Player de Audio (Pausado)" : "Player de Audio";
     }
-    gfx_text(&gfx_font_ui, rx + 40, ry + 8, panel_title, TEXT);
+    ui_text(&gfx_font_ui, rx + 40, ry + 8, rw - 152, panel_title, TEXT);
 
     const char *rep_str = (s_repeat == HMS_REPEAT_ONE) ? "REP: 1" : (s_repeat == HMS_REPEAT_ALL ? "REP: ALL" : "REP: OFF");
     gfx_rrect(rx + rw - 104, ry + 6, 88, 22, 11, BG, BG);
-    gfx_text(&gfx_font_mono, rx + rw - 92, ry + 10, rep_str, ACID);
+    gfx_text(&gfx_font_mono, rx + rw - 92, ui_mid(&gfx_font_mono, ry + 6, 22), rep_str, ACID);
 
     if (st.active && st.is_video) {
         /* Modo Player de Video */
-        int vh = compact ? (rh - 140) : 316;
+        int vh = compact ? (rh - 168) : 316; /* sobra lugar para titulo, formato e progresso embaixo */
         if (vh < 120) vh = 120;
         gfx_rrect(rx + 16, ry + 46, rw - 32, vh, 8, 0x040508, 0x040508);
         frame1(rx + 16, ry + 46, rw - 32, vh, EDGE);
         hms_engine_draw_video(rx + 20, ry + 50, rw - 40, vh - 8);
 
         if (st.error_msg[0]) {
-            int ew = gfx_text_width(&gfx_font_mono, st.error_msg);
-            int ex = rx + (rw - ew) / 2;
-            if (ex < rx + 24) ex = rx + 24;
-            gfx_text(&gfx_font_mono, ex, ry + 46 + vh / 2, st.error_msg, 0xFF6B6B);
+            ui_center(&gfx_font_mono, rx + 24, ry + 46 + vh / 2, rw - 48, st.error_msg, 0xFF6B6B);
         } else if (st.paused) {
             gfx_alpha(0x68);
             gfx_rrect(rx + rw / 2 - 70, ry + 46 + vh / 2 - 17, 140, 34, 10, BG, BG);
@@ -795,13 +798,11 @@ void hms_draw(void) {
         }
 
         int vty = ry + 46 + vh + 6;
-        gfx_scissor(rx + 20, vty, rx + rw - 20, vty + 50);
-        gfx_text(&gfx_font_ui, rx + 20, vty + 2, st.title, TEXT);
+        ui_text(&gfx_font_ui, rx + 20, vty + 2, rw - 40, st.title, TEXT);
         char vinfo[96];
         snprintf(vinfo, sizeof(vinfo), "%s  %dx%d  |  START: Tela Cheia",
                  st.format == HMS_FMT_AVI ? "AVI (MPEG4/XviD)" : "MPEG Video", st.video_w, st.video_h);
-        gfx_text(&gfx_font_mono, rx + 20, vty + 26, vinfo, ACID);
-        gfx_scissor(0, 0, gw - 1, gh - 1);
+        ui_text(&gfx_font_mono, rx + 20, vty + 26, rw - 40, vinfo, ACID);
     } else {
         /* Card de Album / Metadados */
         if (!compact) {
@@ -813,20 +814,19 @@ void hms_draw(void) {
         }
 
         int tx_meta = compact ? (rx + 18) : (rx + 158);
-        gfx_scissor(tx_meta, ry + 46, rx + rw - 16, ry + (compact ? 140 : 185));
-        gfx_text(&gfx_font_ui, tx_meta, ry + (compact ? 48 : 56), st.active ? st.title : "Selecione uma faixa ou video", TEXT);
-        gfx_text(&gfx_font_ui, tx_meta, ry + (compact ? 74 : 86), st.active ? st.artist : "Navegue pelo painel esquerdo", ACID);
+        int mw = rx + rw - 16 - tx_meta;
+        ui_text(&gfx_font_ui, tx_meta, ry + (compact ? 48 : 56), mw, st.active ? st.title : "Selecione uma faixa ou video", TEXT);
+        ui_text(&gfx_font_ui, tx_meta, ry + (compact ? 74 : 86), mw, st.active ? st.artist : "Navegue pelo painel esquerdo", ACID);
         if (!compact) {
-            gfx_text(&gfx_font_mono, tx_meta, ry + 116, st.active ? st.album : "USB (mass:/) / MC / HDD / HOST", TEXT2);
+            ui_text(&gfx_font_mono, tx_meta, ry + 116, mw, st.active ? st.album : "USB (mass:/) / MC / HDD / HOST", TEXT2);
         }
 
         if (st.active && st.sample_rate > 0) {
             char tech[96];
             snprintf(tech, sizeof(tech), "%d Hz  •  %s  •  %d kbps",
                      st.sample_rate, st.channels >= 2 ? "Stereo" : "Mono", st.bitrate_kbps);
-            gfx_text(&gfx_font_mono, tx_meta, ry + (compact ? 102 : 144), tech, LABEL);
+            ui_text(&gfx_font_mono, tx_meta, ry + (compact ? 102 : 144), mw, tech, LABEL);
         }
-        gfx_scissor(0, 0, gw - 1, gh - 1);
 
         /* Espectro de Audio 16 Bandas em Tempo Real */
         int sx = rx + 18, sy = ry + (compact ? 132 : 190), sw = rw - 36, sh = compact ? (rh - 208) : 190;
@@ -871,11 +871,11 @@ void hms_draw(void) {
     int info_y = compact ? (ry + rh - 30) : (ry + 462);
     if (st.error_msg[0]) {
         snprintf(pl_info, sizeof(pl_info), "Erro: %.127s", st.error_msg);
-        gfx_text(&gfx_font_mono, rx + 20, info_y, pl_info, 0xFF5252);
+        ui_text(&gfx_font_mono, rx + 20, info_y, rw - 40, pl_info, 0xFF5252);
     } else {
-        snprintf(pl_info, sizeof(pl_info), "Faixa %d / %d  •  Vol %d%%  •  START: Tela Cheia",
-                 s_pl_idx >= 0 ? s_pl_idx + 1 : 0, s_pl_count, st.volume);
-        gfx_text(&gfx_font_mono, rx + 20, info_y, pl_info, LABEL);
+        snprintf(pl_info, sizeof(pl_info), "Faixa %d / %d  •  Vol %d%%%s",
+                 s_pl_idx >= 0 ? s_pl_idx + 1 : 0, s_pl_count, st.volume, rw < 400 ? "" : "  •  START: Tela Cheia");
+        ui_text(&gfx_font_mono, rx + 20, info_y, rw - 40, pl_info, LABEL);
     }
 
     /* Rodape padrao NULD */

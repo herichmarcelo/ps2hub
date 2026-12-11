@@ -1,0 +1,2 @@
+# Os Makefiles rodam no Linux do Docker: com fim de linha CRLF o make le nomes errados
+Makefile text eol=lf

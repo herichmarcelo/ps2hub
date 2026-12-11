@@ -8,6 +8,7 @@
  */
 
 #include "ui/screens.h"
+#include "ui/ui_text.h"
 #include "ui/downloads.h"
 #include "app.h"
 #include "gfx/gfx.h"
@@ -30,6 +31,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <math.h>
+#include <time.h>
 
 extern void *_gp;
 
@@ -243,6 +245,30 @@ static void start_download_thread(void)
     }
 }
 
+#define DL_STOP_MAX_MS 10000 /* o mesmo limite das tarefas de capas e de icones */
+
+void downloads_shutdown(void)
+{
+    if (!s_dl_thread_running) return;
+    s_dl_should_stop = 1; /* o callback devolve 1: fecha o arquivo e guarda o .part */
+    clock_t t0 = clock();
+    int ms = 0;
+    while (s_dl_thread_running && ms < DL_STOP_MAX_MS) {
+        usleep(10000);
+        ms = (int)(((long long)(clock() - t0) * 1000) / CLOCKS_PER_SEC);
+    }
+    if (s_dl_thread_running)
+        log_warn("Partida: fila de downloads nao parou em %d ms (tid=%d); segue sem ser derrubada", ms, s_dl_tid);
+    else
+        log_info("Partida: fila de downloads parada em %d ms", ms);
+}
+
+void downloads_resume(void)
+{
+    if (s_dl_thread_running) s_dl_should_stop = 0;
+    else if (s_queue_count > 0) start_download_thread();
+}
+
 void downloads_set_from_store(int from_store)
 {
     s_from_store = from_store;
@@ -376,7 +402,7 @@ void downloads_draw(void)
                 compact ? 16.0f : 24.0f);
 
     /* 2. Header */
-    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, "Meus Downloads", TEXT);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? ui_title_y() : 34, "Meus Downloads", TEXT);
 
     char header_info[96];
     snprintf(header_info, sizeof(header_info), "Fila: %d item(ns)  |  Interface eth0", s_queue_count);
@@ -404,8 +430,10 @@ void downloads_draw(void)
         gfx_text(&gfx_font_ui,   list_x + (list_w - m1_w) / 2, list_y + 110, m1, TEXT);
         gfx_text(&gfx_font_mono, list_x + (list_w - m2_w) / 2, list_y + 144, m2, LABEL);
     } else {
-        int start_i = (s_sel >= 4) ? (s_sel - 3) : 0;
-        for (int i = start_i; i < s_queue_count && i < start_i + 4; i++) {
+        int vis = (footer_y - list_y + 8) / (item_h + 12); /* 4 itens; 3 em 480i */
+        int start_i = (s_sel >= vis) ? (s_sel - vis + 1) : 0;
+        ui_list_bar(list_x + list_w + 8, list_y, vis * (item_h + 12) - 12, s_queue_count, vis, start_i);
+        for (int i = start_i; i < s_queue_count && i < start_i + vis; i++) {
             DownloadItem *e = &s_queue[i];
             int iy = list_y + (i - start_i) * (item_h + 12);
             int is_sel = (i == s_sel);
@@ -425,14 +453,13 @@ void downloads_draw(void)
 
             gfx_icon(ic, list_x + 20, iy + 24, ic_col);
 
-            gfx_text(&gfx_font_ui, list_x + 52, iy + 16, e->title, is_sel ? TEXT : TEXT2);
-            gfx_text(&gfx_font_mono, list_x + 52, iy + 44, e->dest, LABEL);
-
+            int y1 = iy + (compact ? 10 : 16), y2 = iy + (compact ? 36 : 44);
             const char *st_txt = (e->state == DL_COMPLETED)   ? "Concluido" :
                                  (e->state == DL_DOWNLOADING) ? "Baixando..." :
                                  (e->state == DL_PAUSED)      ? "Pausado" : "Na fila";
             int st_w = gfx_text_width(&gfx_font_mono, st_txt);
-            gfx_text(&gfx_font_mono, list_x + list_w - st_w - 24, iy + 16, st_txt, ic_col);
+            gfx_text(&gfx_font_mono, list_x + list_w - st_w - 24, y1, st_txt, ic_col);
+            ui_text(&gfx_font_ui, list_x + 52, y1, list_w - 92 - st_w, e->title, is_sel ? TEXT : TEXT2);
 
             char stat_str[96];
             char dl_str[24], tot_str[24];
@@ -453,11 +480,12 @@ void downloads_draw(void)
                 snprintf(stat_str, sizeof(stat_str), "%d%%  |  %s  |  %s", e->progress, e->speed, e->size_str);
             }
             int sw = gfx_text_width(&gfx_font_mono, stat_str);
-            gfx_text(&gfx_font_mono, list_x + list_w - sw - 24, iy + 44, stat_str, TEXT2);
+            gfx_text(&gfx_font_mono, list_x + list_w - sw - 24, y2, stat_str, TEXT2);
+            ui_path(&gfx_font_mono, list_x + 52, y2, list_w - 92 - sw, e->dest, LABEL);
 
             /* Barra de Progresso */
             int bar_x = list_x + 52;
-            int bar_y = iy + 72;
+            int bar_y = iy + (compact ? 62 : 72);
             int bar_w = list_w - 76;
             int bar_h = 8;
 

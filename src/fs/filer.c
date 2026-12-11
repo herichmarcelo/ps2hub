@@ -1,11 +1,15 @@
 #include "fs/filer.h"
+#include "util/log.h"
+#include "util/watchdog.h"
 #include "fs/filer_ops.h"
 #include "fs/hdd_manager.h"
+#include "games/launch.h"
 #include "irx/irx_modules.h"
 #include "net/smb_manager.h"
 #include "net/net_manager.h"
 #include "input/pad.h"
 #include "sound/sound.h"
+#include "ui/ui_text.h"
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "util/log.h"
@@ -13,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <ctype.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -361,19 +366,20 @@ void filer_init_pane(FilePane *pane, int dev_idx)
         }
     }
 
-    if (dev_idx == 3 || dev_idx == 6) {
-        /* MX4SIO / DEVS: garante driver mx4sio_bd carregado */
-        mx4sio_ensure_loaded();
-    } else if (dev_idx == 7) {
-        /* MMCE: garante mmceman (recusado se o MX4SIO ja ocupa o SIO2 neste boot) */
+    /* MX4SIO: quem carrega o driver e a tela (filemanager.c, mx4sio_pane_tick), depois que o usuario para
+     * nesta aba: so passar por ela com L2/R2 nao toma o slot 2. */
+    if (dev_idx == 7)
         mmce_ensure_loaded();
-    }
 
     pane->device_idx = dev_idx;
     strncpy(pane->device_name, s_device_names[dev_idx], sizeof(pane->device_name) - 1);
     if (dev_idx == 3) {
+        /* Sem cartao, um caminho que nao existe: antes caia em mass1:, que pode ser outro pendrive */
         int mx_unit = mx4sio_get_unit();
-        snprintf(pane->current_path, sizeof(pane->current_path), "mass%d:/", mx_unit >= 0 ? mx_unit : 1);
+        if (mx_unit >= 0)
+            snprintf(pane->current_path, sizeof(pane->current_path), "mass%d:/", mx_unit);
+        else
+            snprintf(pane->current_path, sizeof(pane->current_path), "%s", FILER_MX4SIO_WAIT);
     } else if (dev_idx == 2 && mx4sio_is_mass_unit(0)) {
         int usb_unit = -1;
         for (int u = 1; u < 4; u++) {
@@ -386,10 +392,11 @@ void filer_init_pane(FilePane *pane, int dev_idx)
         }
         snprintf(pane->current_path, sizeof(pane->current_path), "mass%d:/", usb_unit >= 0 ? usb_unit : 0);
     } else if (dev_idx == 7) {
-        /* mmce0: (slot 1) ou, se nao houver, mmce1: (slot 2) */
+        /* mmce0: (slot 1) ou, se nao houver, mmce1: (slot 2, quando o MX4SIO nao esta la) */
         DIR *dm = opendir("mmce0:/");
         if (dm) closedir(dm);
-        snprintf(pane->current_path, sizeof(pane->current_path), "%s", dm ? "mmce0:/" : "mmce1:/");
+        snprintf(pane->current_path, sizeof(pane->current_path), "%s",
+                 (dm || !mmce1_allowed()) ? "mmce0:/" : "mmce1:/");
     } else {
         strncpy(pane->current_path, s_device_roots[dev_idx], sizeof(pane->current_path) - 1);
     }
@@ -458,10 +465,21 @@ void filer_sort_pane(FilePane *pane)
     qsort(pane->items, pane->count, sizeof(FileEntry), compare_file_entries);
 }
 
+static int filer_refresh_pane_impl(FilePane *pane);
+
 int filer_refresh_pane(FilePane *pane)
 {
     if (!pane)
         return -1;
+    log_info("Filer: listar '%s' inicio", pane->current_path);
+    watchdog_step_main("Filer: listando pasta");
+    int r = filer_refresh_pane_impl(pane);
+    log_info("Filer: listar '%s' fim (%d itens, ret=%d)", pane->current_path, pane->count, r);
+    return r;
+}
+
+static int filer_refresh_pane_impl(FilePane *pane)
+{
 
     pane->count = 0;
     pane->selected = 0;
@@ -470,9 +488,10 @@ int filer_refresh_pane(FilePane *pane)
 
     /* Caso especial DEVS (estilo wLaunchELF/LaunchStation): lista dinâmica de dispositivos montados */
     if (strcmp(pane->current_path, "devs:/") == 0 || strcmp(pane->current_path, "devs:") == 0) {
-        mx4sio_ensure_loaded();
+        mx4sio_poll(); /* o cartao pode ter aparecido agora */
         add_item(pane, "mc0:/", FT_DIR, 0);
-        add_item(pane, "mc1:/", FT_DIR, 0);
+        if (!mx4sio_is_loaded()) /* com o MX4SIO o slot 2 nao responde como Memory Card */
+            add_item(pane, "mc1:/", FT_DIR, 0);
         for (int u = 0; u < 4; u++) {
             char mp_test[16];
             snprintf(mp_test, sizeof(mp_test), "mass%d:/", u);
@@ -492,7 +511,7 @@ int filer_refresh_pane(FilePane *pane)
                 }
             }
         }
-        for (int u = 0; u < 2; u++) {
+        for (int u = 0; u < (mmce1_allowed() ? 2 : 1); u++) {
             char mm_test[16];
             snprintf(mm_test, sizeof(mm_test), "mmce%d:/", u);
             DIR *dmm = opendir(mm_test);
@@ -519,6 +538,12 @@ int filer_refresh_pane(FilePane *pane)
         }
         return 0;
     }
+
+    /* Sem cartao no MX4SIO, ou mc1: com o slot 2 tomado pelo MX4SIO: nada para listar */
+    if (strcmp(pane->current_path, FILER_MX4SIO_WAIT) == 0)
+        return 0;
+    if (strncmp(pane->current_path, "mc1:", 4) == 0 && mx4sio_is_loaded())
+        return 0;
 
     /* Caso especial SMB: Se estiver navegando em smb:/ ou subpasta de rede */
     if (strncmp(pane->current_path, "smb:", 4) == 0 || strncmp(pane->current_path, "smb0:", 5) == 0) {
@@ -838,12 +863,13 @@ int filer_rename_selected(FilePane *pane, const char *new_name)
     return ret;
 }
 
-int filer_copy(FilePane *src, FilePane *dst, FilerProgressCallback cb)
+int filer_copy(FilePane *src, FilePane *dst, FilerProgressCallback cb, int *why)
 {
     if (!src || !dst)
         return -1;
 
     int marked_count = filer_count_marked(src);
+    int failed = 0;
     int dst_len = strlen(dst->current_path);
     char dst_base[PATH_MAX_LEN];
     strncpy(dst_base, dst->current_path, sizeof(dst_base) - 1);
@@ -867,7 +893,8 @@ int filer_copy(FilePane *src, FilePane *dst, FilerProgressCallback cb)
                     snprintf(target_path, sizeof(target_path), "%.180s/%.70s", dst_base, clean_name);
                 }
 
-                filer_op_copy(src->items[i].full_path, target_path, cb);
+                int ret = filer_op_copy(src->items[i].full_path, target_path, cb);
+                if (ret < 0) { failed++; *why = ret; }
                 src->items[i].is_marked = 0;
             }
         }
@@ -886,20 +913,22 @@ int filer_copy(FilePane *src, FilePane *dst, FilerProgressCallback cb)
             snprintf(target_path, sizeof(target_path), "%.180s/%.70s", dst_base, clean_name);
         }
 
-        filer_op_copy(e->full_path, target_path, cb);
+        int ret = filer_op_copy(e->full_path, target_path, cb);
+        if (ret < 0) { failed++; *why = ret; }
     }
 
     filer_refresh_pane(src);
     filer_refresh_pane(dst);
-    return 0;
+    return failed;
 }
 
-int filer_move(FilePane *src, FilePane *dst, FilerProgressCallback cb)
+int filer_move(FilePane *src, FilePane *dst, FilerProgressCallback cb, int *why)
 {
     if (!src || !dst)
         return -1;
 
     int marked_count = filer_count_marked(src);
+    int failed = 0;
     int dst_len = strlen(dst->current_path);
     char dst_base[PATH_MAX_LEN];
     strncpy(dst_base, dst->current_path, sizeof(dst_base) - 1);
@@ -923,7 +952,8 @@ int filer_move(FilePane *src, FilePane *dst, FilerProgressCallback cb)
                     snprintf(target_path, sizeof(target_path), "%.180s/%.70s", dst_base, clean_name);
                 }
 
-                filer_op_move(src->items[i].full_path, target_path, cb);
+                int ret = filer_op_move(src->items[i].full_path, target_path, cb);
+                if (ret < 0) { failed++; *why = ret; }
                 src->items[i].is_marked = 0;
             }
         }
@@ -942,12 +972,13 @@ int filer_move(FilePane *src, FilePane *dst, FilerProgressCallback cb)
             snprintf(target_path, sizeof(target_path), "%.180s/%.70s", dst_base, clean_name);
         }
 
-        filer_op_move(e->full_path, target_path, cb);
+        int ret = filer_op_move(e->full_path, target_path, cb);
+        if (ret < 0) { failed++; *why = ret; }
     }
 
     filer_refresh_pane(src);
     filer_refresh_pane(dst);
-    return 0;
+    return failed;
 }
 
 int filer_delete(FilePane *pane)
@@ -978,12 +1009,11 @@ static size_t s_last_dl_draw = 0;
 
 static void smb_elf_draw_progress(const char *name, size_t done, size_t total)
 {
+    int gw = gfx_w(), gh = gfx_h();
     gfx_begin();
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
+    gfx_rect(0, 0, gw, gh, BG);
 
-    const char *title = "CARREGANDO DA REDE...";
-    int tw = gfx_text_width(&gfx_font_title, title);
-    gfx_text(&gfx_font_title, (GFX_W - tw) / 2, 280, title, TEXT);
+    ui_head_center(gh / 2 - 80, "CARREGANDO DA REDE...", TEXT);
 
     char msg[128];
     if (total > 0) {
@@ -994,13 +1024,12 @@ static void smb_elf_draw_progress(const char *name, size_t done, size_t total)
         snprintf(msg, sizeof(msg), "Baixando %s: %u KB...",
                  name, (unsigned int)(done / 1024));
     }
-    int mw = gfx_text_width(&gfx_font_mono, msg);
-    gfx_text(&gfx_font_mono, (GFX_W - mw) / 2, 340, msg, ACID);
+    ui_center(&gfx_font_mono, 20, gh / 2 - 20, gw - 40, msg, ACID);
 
     int bar_w = 460;
     int bar_h = 10;
-    int bar_x = (GFX_W - bar_w) / 2;
-    int bar_y = 375;
+    int bar_x = (gw - bar_w) / 2;
+    int bar_y = gh / 2 + 15;
     gfx_rect(bar_x, bar_y, bar_w, bar_h, 0x22262B);
     if (total > 0 && done > 0) {
         int fill = (int)((done * bar_w) / total);
@@ -1127,7 +1156,10 @@ int filer_launch_elf(const char *path)
         log_warn("Filer: tentando abrir '%s' diretamente com o carregador", valid_path);
     }
 
-    /* 1. Desliga rede, SMB, HDD e perifericos antes de passar o controle ao ELF */
+    /* 1. Para as tarefas de fundo e so depois desliga SMB, rede, HDD e perifericos */
+    const char *elf_name = strrchr(valid_path, '/');
+    launch_show(elf_name ? elf_name + 1 : valid_path, "INICIANDO PROGRAMA...");
+    launch_stop_tasks("ELF");
     smb_manager_shutdown();
     net_manager_shutdown();
     if (hdd_manager_is_present() && hdd_manager_get_state() != HDD_STATE_IDLE) {
@@ -1146,6 +1178,7 @@ int filer_launch_elf(const char *path)
     argv[0] = valid_path;
 
     /* 3. Executa o ELF utilizando libelf-loader2 (padrão oficial wLaunchELF) */
+    watchdog_stop(); /* o vigia nao age durante a troca de programa */
     int ret = LoadELFFromFile(valid_path, 1, argv);
 
     /* Se LoadELFFromFile retornar, houve falha catastrófica */
@@ -1154,6 +1187,10 @@ int filer_launch_elf(const char *path)
     /* Restaura controles e gráficos caso retorne */
     gfx_init();
     pad_init();
+    launch_show_note(elf_name ? elf_name + 1 : valid_path, "ESTE PROGRAMA NAO ABRIU",
+                     "Pode estar danificado ou nao ser um programa do PS2");
+    usleep(2500000);
+    launch_resume_tasks();
 
     return ret;
 }

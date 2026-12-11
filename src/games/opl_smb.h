@@ -33,14 +33,9 @@ int opl_smb_build_argv(const char *elf_path,
                        int err_len);
 
 /**
- * Sincroniza as configuracoes de rede e SMB do PS2 HUB para o arquivo
- * conf_network.cfg do OPL (na pasta do OPNPS2LD.ELF e em mc0:/OPL/ se existir).
- * Retorna 0 em sucesso ou negativo se SMB nao estiver configurado/erro de I/O.
- */
-int opl_smb_sync_network_cfg(const char *elf_path_opt);
-
-/**
  * Lanca o OPL diretamente no modo autolaunch SMB para o jogo informado.
+ * Antes, passa a rede e o SMB do HUB para o conf_network.cfg (na pasta do OPNPS2LD.ELF e em mc0:/OPL/,
+ * se existir), gravando so se mudou. E o unico lugar que grava esse arquivo.
  * Nao faz fallback para outros dispositivos ou modos.
  * Retorna 0 apenas se nunca deveria retornar (execucao bem-sucedida substitui o processo),
  * ou negativo em erro (sempre com log claro; opcionalmente preenche err_out).

@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #define NEWLIB_PORT_AWARE
+#include <io_common.h>
 #include <fileXio_rpc.h>
 
 extern char g_boot_path[256];
@@ -69,6 +70,19 @@ static void make_path(char *dst, int max_len, const char *dir, const char *file)
     }
 }
 
+/* O mesmo arquivo pode ser achado por dois caminhos (mass: e mass0:, DVD e ./DVD): entra uma vez so. O cartao
+ * do MX4SIO e outra midia: um jogo que tambem esta no pendrive ou no MMCE aparece nos dois. */
+static int already_listed(const char *filename, GameDevice dev)
+{
+    for (int k = 0; k < s_total_games; k++) {
+        if (dev == DEV_MX4SIO && s_games[k].device != DEV_MX4SIO)
+            continue;
+        if (strcmp(s_games[k].filename, filename) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 static void add_game(const char *title, const char *game_id, const char *path,
                      const char *filename, GamePlatform plat, GameFormat fmt,
                      GameRunner runner, GameDevice dev, u32 size_mb)
@@ -76,14 +90,12 @@ static void add_game(const char *title, const char *game_id, const char *path,
     if (s_total_games >= MAX_GAMES)
         return;
 
-    /* Evita duplicatas se o mesmo jogo foi achado por aliases de caminho */
-    for (int i = 0; i < s_total_games; i++) {
-        if (strcmp(s_games[i].filename, filename) == 0)
-            return;
-    }
+    if (already_listed(filename, dev))
+        return;
 
-    /* Calcula tamanho real do arquivo via stat se possível */
-    if (dev != DEV_SMB) {
+    /* Calcula tamanho real do arquivo via stat se possível. MMCE e MX4SIO: scan_directory ja mediu com a trava
+     * do barramento; aqui seria um acesso sem ela, junto com a tarefa de capas. */
+    if (dev != DEV_SMB && !sio2_path_uses_bus(path)) {
         struct stat st;
         if (stat(path, &st) == 0 && st.st_size > 0) {
             size_mb = (u32)(st.st_size / (1024 * 1024));
@@ -113,21 +125,30 @@ static void add_game(const char *title, const char *game_id, const char *path,
              s_total_games, g->title, g->game_id, g->size_mb, (int)dev);
 }
 
+/* Dispositivos do SIO2 (MMCE, MX4SIO): cada acesso individual pega a trava do barramento,
+ * para que as threads de icones/capas nao usem o SIO2 ao mesmo tempo (travava o console).
+ * A trava nunca fica presa durante a recursao. */
+#define SIO2_CALL(bus, expr) do { if (bus) sio2_lock(); expr; if (bus) sio2_unlock(); } while (0)
+
 static void scan_directory(const char *base_path, int depth, GameDevice dev)
 {
     DIR *d;
     struct dirent *ent;
+    int bus = sio2_path_uses_bus(base_path);
 
     if (depth > 4 || s_total_games >= MAX_GAMES)
         return;
 
-    d = opendir(base_path);
+    SIO2_CALL(bus, d = opendir(base_path));
     if (!d)
         return;
 
     log_info("Varrendo pasta: %s", base_path);
 
-    while ((ent = readdir(d)) != NULL) {
+    for (;;) {
+        SIO2_CALL(bus, ent = readdir(d));
+        if (!ent)
+            break;
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
             continue;
 
@@ -139,20 +160,15 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
         int is_iso = (dot && (strcasecmp(dot, ".iso") == 0 || strcasecmp(dot, ".zso") == 0));
 
         if (is_iso) {
-            int exists = 0;
-            for (int k = 0; k < s_total_games; k++) {
-                if (strcmp(s_games[k].filename, ent->d_name) == 0) {
-                    exists = 1;
-                    break;
-                }
-            }
-            if (!exists) {
+            if (!already_listed(ent->d_name, dev)) {
                 char title[GAME_TITLE_LEN];
                 char id[GAME_ID_LEN] = {0};
                 clean_title(ent->d_name, title, sizeof(title));
 
                 /* 1. Extrai ID do SYSTEM.CNF via 64-bit ISO9660 */
-                if (iso9660_extract_id(full_path, id, sizeof(id)) != 0 || id[0] == '\0') {
+                int id_ret;
+                SIO2_CALL(bus, id_ret = iso9660_extract_id(full_path, id, sizeof(id)));
+                if (id_ret != 0 || id[0] == '\0') {
                     /* 2. Fallback: extrai do nome do arquivo (OPL naming) */
                     if (!iso9660_name_serial(ent->d_name, id, sizeof(id))) {
                         id[0] = '\0';
@@ -161,15 +177,20 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
 
                 unsigned int mb = 0;
                 struct stat iso_st;
-                if (stat(full_path, &iso_st) == 0 && iso_st.st_size > 0) {
+                int st_ret;
+                SIO2_CALL(bus, st_ret = stat(full_path, &iso_st));
+                if (st_ret == 0 && iso_st.st_size > 0) {
                     mb = (unsigned int)((u64)iso_st.st_size / (1024ULL * 1024ULL));
                 } else {
-                    int fd_sz = fileXioOpen(full_path, O_RDONLY, 0666);
+                    s64 sz64 = 0;
+                    if (bus) sio2_lock();
+                    int fd_sz = fileXioOpen(full_path, FIO_O_RDONLY, 0666); /* O_RDONLY do C e 0 (filer_ops.c) */
                     if (fd_sz >= 0) {
-                        s64 sz64 = fileXioLseek64(fd_sz, 0, SEEK_END);
+                        sz64 = fileXioLseek64(fd_sz, 0, SEEK_END);
                         fileXioClose(fd_sz);
-                        if (sz64 > 0) mb = (unsigned int)((u64)sz64 / (1024ULL * 1024ULL));
                     }
+                    if (bus) sio2_unlock();
+                    if (sz64 > 0) mb = (unsigned int)((u64)sz64 / (1024ULL * 1024ULL));
                 }
                 if (mb == 0) mb = 1;
 
@@ -185,7 +206,9 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
             is_dir = 1;
         } else if (ent->d_type == DT_UNKNOWN || ent->d_type == 0) {
             struct stat st;
-            if (stat(full_path, &st) == 0) {
+            int sd_ret;
+            SIO2_CALL(bus, sd_ret = stat(full_path, &st));
+            if (sd_ret == 0) {
                 if (S_ISDIR(st.st_mode))
                     is_dir = 1;
             } else if (!dot) {
@@ -198,7 +221,7 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
         }
     }
 
-    closedir(d);
+    SIO2_CALL(bus, closedir(d));
 }
 
 void games_scan_init(void)
@@ -212,8 +235,8 @@ int games_scan_quick(void)
     s_total_games = 0;
     log_info("Iniciando varredura rapida de boot (USB, MX4SIO, HostFS)...");
 
-    /* Garante driver MX4SIO ativo antes de varrer mass0..mass3 */
-    mx4sio_ensure_loaded();
+    /* O driver do MX4SIO entra depois do boot (games/mx4sio_auto.c); aqui so ve se o cartao ja apareceu */
+    mx4sio_poll();
 
     /* 1. Se g_boot_path estiver definido, escaneia relativo ao executável */
     if (g_boot_path[0] != '\0') {
@@ -351,6 +374,28 @@ int games_scan_hdd_only(void)
 
     int added = s_total_games - prev_count;
     log_info("Varredura HDD concluida: %d novo(s) jogo(s) adicionado(s) (total=%d)", added, s_total_games);
+    return added;
+}
+
+int games_scan_mx4sio_only(void)
+{
+    int unit = mx4sio_get_unit();
+    if (unit < 0) {
+        log_info("Varredura MX4SIO ignorada: nenhum cartao SD encontrado");
+        return 0;
+    }
+
+    int prev_count = s_total_games;
+    log_info("Iniciando varredura do cartao do MX4SIO (mass%d:)...", unit);
+    static const char *const s_dirs[] = { "DVD", "CD", NULL };
+    for (int i = 0; s_dirs[i]; i++) {
+        char dir[24];
+        snprintf(dir, sizeof(dir), "mass%d:/%s", unit, s_dirs[i]);
+        scan_directory(dir, 0, DEV_MX4SIO);
+    }
+
+    int added = s_total_games - prev_count;
+    log_info("Varredura MX4SIO concluida: %d novo(s) jogo(s) adicionado(s) (total=%d)", added, s_total_games);
     return added;
 }
 

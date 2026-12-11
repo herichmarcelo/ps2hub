@@ -1,5 +1,6 @@
 #include "ui/usb_pad_wizard.h"
 #include "ui/pad_art.h"
+#include "ui/ui_text.h"
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "gfx/splash.h"
@@ -7,6 +8,7 @@
 #include "input/pad.h"
 #include "input/usb_pad_mgr.h"
 #include "input/padfile.h"
+#include "irx/irx_modules.h"
 #include "sound/sound.h"
 #include "util/log.h"
 
@@ -351,17 +353,16 @@ static void wiz_generate_pad_text(void)
     padDefParse(s_wiz.pad_text, len, s_wiz.vid, s_wiz.pid, &s_wiz.def, err, sizeof(err));
 }
 
-static int wiz_save_file(void)
+/* Grava o perfil em <dir>. Funcao folha: segura a trava do barramento quando a pasta fica no MMCE ou no MX4SIO. */
+static int wiz_write_profile(const char *dir, char *path, size_t path_len)
 {
-    const char *pads_dir = usb_pad_mgr_get_pads_dir();
-    char dir[256];
-    char path[320];
     char bak[320];
+    /* O driver do MMCE falhou ao gravar a partir de memoria sem alinhamento (boot_installer.c) */
+    static char out[sizeof(s_wiz.pad_text) + 64] __attribute__((aligned(64)));
 
-    strncpy(dir, pads_dir, sizeof(dir) - 1);
     mkdir(dir, 0777);
 
-    snprintf(path, sizeof(path), "%s/%04X_%04X.pad", dir, s_wiz.vid, s_wiz.pid);
+    snprintf(path, path_len, "%s/%04X_%04X.pad", dir, s_wiz.vid, s_wiz.pid);
 
     /* Rotacao de backup .bak */
     int fd = open(path, O_RDONLY);
@@ -380,19 +381,43 @@ static int wiz_save_file(void)
         rename(path, bak);
     }
 
-    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0) {
         snprintf(s_wiz.error_msg, sizeof(s_wiz.error_msg), "Falha ao criar %s", path);
         return 0;
     }
 
-    int written = write(fd, s_wiz.pad_text, s_wiz.pad_text_len);
+    memcpy(out, s_wiz.pad_text, s_wiz.pad_text_len);
+    int written = write(fd, out, s_wiz.pad_text_len);
     close(fd);
 
     if (written != s_wiz.pad_text_len) {
         snprintf(s_wiz.error_msg, sizeof(s_wiz.error_msg), "Erro de gravacao em %s", path);
         return 0;
     }
+    return 1;
+}
+
+static int wiz_save_file(void)
+{
+    /* A pasta PADS em uso (a da casa do HUB quando ainda nao ha nenhuma); se a gravacao falhar, o pendrive */
+    const char *dirs[2] = { usb_pad_mgr_get_pads_dir(), "mass:/PADS" };
+    char path[320];
+    int ok = 0;
+
+    for (int i = 0; i < 2 && !ok; i++) {
+        if (i == 1 && strcmp(dirs[0], dirs[1]) == 0)
+            break;
+        int bus = sio2_path_uses_bus(dirs[i]);
+        if (bus)
+            sio2_lock();
+        ok = wiz_write_profile(dirs[i], path, sizeof(path));
+        if (bus)
+            sio2_unlock();
+        log_info("USB PAD: perfil %s: %s", path, ok ? "gravado" : s_wiz.error_msg);
+    }
+    if (!ok)
+        return 0;
 
     strncpy(s_wiz.saved_path, path, sizeof(s_wiz.saved_path) - 1);
     usb_pad_mgr_reload_profiles();
@@ -762,7 +787,8 @@ void usb_pad_wizard_draw(void)
 
     /* 2. Cabeçalho alinhado */
     gfx_alpha(0x80);
-    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 10 : 34, "Mapeador de Controles USB", TEXT);
+    int tx = compact ? (margin + 42) : 140;
+    ui_head(tx, compact ? ui_title_y() : 34, gw - margin - tx, "Mapeador de Controles USB", TEXT);
 
     const char *status_sub = "Assistente de Calibracao e Mapeamento de Controles USB HID";
     if (s_wiz.state == WIZ_STATE_WAIT_DEVICE)
@@ -778,14 +804,14 @@ void usb_pad_wizard_draw(void)
     else if (s_wiz.state == WIZ_STATE_ERROR)
         status_sub = "Ocorreu um erro durante a gravacao!";
 
-    gfx_text(&gfx_font_mono, compact ? (margin + 42) : 140, compact ? 48 : 86, status_sub, ACID);
+    ui_text(&gfx_font_mono, tx, compact ? 50 : 86, gw - margin - tx, status_sub, ACID);
     gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
     /* 3. Layout e desenho do controle DualShock 2 */
     int ban_y = compact ? (footer_y - 68) : 538;
     int ban_h = compact ? 62 : 80;
     padart_layout_t L;
-    pad_art_layout(margin + 12, header_h + 8, gw - margin - 12, ban_y - 6, compact ? 100 : 160, 23, &L);
+    pad_art_layout(margin + 12, header_h + 8, gw - margin - 12, ban_y - 6, gw < 880 ? 140 : 160, 23, &L);
 
     /* Linhas-guia (leaders) inativas */
     for (int i = 0; i < PA_F_COUNT; i++) {
@@ -827,13 +853,14 @@ void usb_pad_wizard_draw(void)
             gfx_rrect(x + 1, y + 1, w - 2, h - 2, 3, PANEL, PANEL);
         }
 
-        /* Nome do botão (lado esquerdo da caixa) */
-        gfx_text(&gfx_font_ui, x + 8, y + 3, L.f[i].name, on ? ACCENT : TEXT);
-
-        /* Valor mapeado (lado direito da caixa) */
         const char *val_str = known ? s_wiz.field_vals[i] : "?";
         int val_w = gfx_text_width(&gfx_font_mono, val_str);
-        gfx_text(&gfx_font_mono, x + w - val_w - 8, y + 4, val_str,
+
+        /* Nome do botão (lado esquerdo da caixa) */
+        ui_text(&gfx_font_ui, x + 8, ui_mid(&gfx_font_ui, y, h), w - 24 - val_w, L.f[i].name, on ? ACCENT : TEXT);
+
+        /* Valor mapeado (lado direito da caixa) */
+        gfx_text(&gfx_font_mono, x + w - val_w - 8, ui_mid(&gfx_font_mono, y, h), val_str,
                  known ? (on ? ACCENT : TEXT2) : DIM);
     }
 
@@ -878,8 +905,8 @@ void usb_pad_wizard_draw(void)
         snprintf(line2, sizeof(line2), "Pressione [X] ou [CIRCULO] para fechar.");
     }
 
-    gfx_text(&gfx_font_ui, ban_x + 16, ban_y + (compact ? 8 : 12), line1, TEXT);
-    gfx_text(&gfx_font_ui, ban_x + 16, ban_y + (compact ? 34 : 42), line2, ACCENT);
+    ui_text_block(ban_x + 16, ban_y + (compact ? 8 : 12), ban_w - 32, 22, line1, TEXT);
+    ui_text_block(ban_x + 16, ban_y + (compact ? 34 : 42), ban_w - 32, 22, line2, ACCENT);
 
     /* 5. Barra Dock Inferior Padrão NULD */
     gfx_alpha(0x70);

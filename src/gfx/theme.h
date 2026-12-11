@@ -5,7 +5,7 @@
 
 #define THEME_MAX_NAME 32
 #define THEME_MAX_KEY  32
-#define THEME_MAX_PATH 128
+#define THEME_MAX_PATH 256
 #define THEME_MAX_TOTAL 32
 
 /* ─── Paleta de Cores Dinâmica (11 Cores NULD v1.3) ─── */
@@ -35,6 +35,7 @@ typedef struct {
     int has_image;                    /* 1 se possui imagem de fundo */
     int hub_cards;                    /* 1 = caixas de PS2 completas; 0 = modo limpo (somente ícones) */
     int hub_icon_size;                /* Tamanho customizado do ícone ativo em px (0 = padrão) */
+    char dir[THEME_MAX_PATH];         /* Pasta onde o theme.ini foi achado ("" = tema do programa) */
 } ThemeDef;
 
 /* Paleta ativa global acessível pela GPU/UI */

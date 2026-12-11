@@ -1,32 +1,28 @@
 schema: spec-driven
 
-# Project context (optional)
-# Add only constraints that should guide OpenSpec artifacts and workflows.
-# Include constraints an agent cannot infer by reading the code.
-# Keep general project documentation and discoverable codebase facts out.
-# Example:
-#   context: |
-#     Designs and tasks must cover Windows, macOS, and Linux
-#     Write all artifacts in Spanish
+# Regras de fatos do PS2 HUB (adaptadas do openspec/config.yaml do NULD, pasta ref_nuld).
+# O registro das provas fica em docs/sources.md.
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+context: |
+  PS2 HUB: launcher de PS2 escrito em C com ps2sdk. Build no Docker (imagem ps2hub-builder,
+  "make release", saida em Release/<VERSION>/). Jogos PS2 abrem pelo Neutrino.
+  A tela Meus Jogos veio do NULD (pasta ref_nuld). O NULD e so referencia: copiamos ideias, nao dependencias.
+  Console de teste do usuario: SCPH-90001 com adaptador HDMI, MMCE (SD2PSX) no slot 1 de memory card,
+  MX4SIO interno no slot 2 e pendrive USB (mass0:). Hoje o HUB inicia de mmce0:/launcher.elf.
+  Provas vindas do console: mass0:/launcher.log, mass0:/launcher_prev.log, mass0:/vigia.txt e fotos da tela do vigia.
+  Escrever todos os artefatos em portugues simples.
+  A pasta das capas se chama COVER (maiusculas), nunca covers.
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+rules:
+  proposal:
+    - Separar FATO (com prova) de SUSPEITA. Suspeita nunca aparece como causa.
+    - Dizer o que fica fora da mudanca.
+  specs:
+    - Nenhum limite numerico sem fonte em docs/sources.md ou sem medida.
+  design:
+    - Todo fato (hardware, log, foto ou codigo) cita uma linha de docs/sources.md, um arquivo:linha ou uma linha de log.
+    - Estimativa fica marcada como estimativa (E), nunca como fato.
+    - Toda decisao de desempenho cita uma medida (log do console ou PCSX2) e diz qual. Sem medida, diz que falta medir.
+  tasks:
+    - Toda fase termina com um teste de aprovacao no console, com numero medido (tempo, contagem ou minutos sem travar).
+    - Tarefa so fica marcada como feita com prova (build, log, foto ou binario). O que falta testar no console fica escrito.

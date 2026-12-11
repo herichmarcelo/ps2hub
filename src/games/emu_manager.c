@@ -10,6 +10,7 @@
 #include "games/popstarter.h"
 #include "games/ember.h"
 #include "games/config.h"
+#include "games/launch.h"
 #include "loader.h"
 #include "util/log.h"
 #include "util/ini.h"
@@ -897,17 +898,11 @@ int emu_launch_game(const char *console_id, const GameItem *game)
     fclose(f_rom);
 
     /* 3. Feedback visual imediato de boot antes de gravações em disco */
-    gfx_begin();
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
-    int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 300 / GFX_H, game->title, TEXT);
-
     char launch_str[128];
     snprintf(launch_str, sizeof(launch_str), "INICIANDO %s...", c->name);
-    int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (gfx_w() - lw) / 2, gfx_h() * 355 / GFX_H, launch_str, ACID);
-    gfx_end();
-    gfx_flip();
+    launch_show(game->title, launch_str);
+
+    launch_stop_tasks(console_id);
 
     /* 4. Grava último console e último jogo em launcher.ini */
     LauncherConfig *cfg = ini_get();

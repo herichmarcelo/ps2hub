@@ -8,6 +8,9 @@
 #define PATH_MAX_LEN 256
 #define NAME_MAX_LEN 64
 
+/* Caminho do painel MX4SIO enquanto o cartao SD nao apareceu */
+#define FILER_MX4SIO_WAIT "MX4SIO:/"
+
 typedef enum {
     FT_DIR = 0,
     FT_ELF,
@@ -72,9 +75,10 @@ void filer_switch_device(FilePane *pane, int dev_idx);
 /* Executa um arquivo ELF */
 int filer_launch_elf(const char *elf_path);
 
-/* Ações entre painéis com suporte a callbacks de progresso */
-int filer_copy(FilePane *src, FilePane *dst, FilerProgressCallback cb);
-int filer_move(FilePane *src, FilePane *dst, FilerProgressCallback cb);
+/* Ações entre painéis com suporte a callbacks de progresso. Devolvem quantos itens falharam (0 = tudo certo) e, em
+ * *why, o motivo do ultimo (FILER_ERR_*). */
+int filer_copy(FilePane *src, FilePane *dst, FilerProgressCallback cb, int *why);
+int filer_move(FilePane *src, FilePane *dst, FilerProgressCallback cb, int *why);
 int filer_delete(FilePane *pane);
 
 /* Cria uma nova pasta no painel ativo */

@@ -2,21 +2,33 @@
 
 #include "fs/filer_ops.h"
 #include "fs/filer.h"
+#include "irx/irx_modules.h"
 #include "util/log.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <malloc.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <time.h>
 #include <tamtypes.h>
+#include <io_common.h>
 #include <fileXio_rpc.h>
 #include <libmc.h>
 
 #define CHUNK_BUFFER_SIZE (256 * 1024) /* 256 KB equilibrado para DMA estável e renderização GS */
+#define BUS_CHUNK_SIZE (64 * 1024)     /* barramento lento e dividido: trecho menor, trava mais curta */
+#define MMCE_WRITE_BLOCK 2048          /* um pedido grande ao MMCE ja perdeu dados sem avisar (boot_installer.c) */
+#define MC_NAME_MAX 32                 /* o memory card corta o resto do nome */
+
+/* fileXioOpen usa os codigos FIO_O_* (leitura 1, gravacao 2), e nao os O_* do C (0 e 1). Ate a 1.0.86 iam os do C: a
+ * leitura devolvia 0 bytes, a copia criava um arquivo vazio sem erro, e Mover apagava o original. */
+#define XIO_READ  FIO_O_RDONLY
+#define XIO_WRITE (FIO_O_WRONLY | FIO_O_CREAT | FIO_O_TRUNC)
 
 static int is_directory_path(const char *path)
 {
@@ -85,8 +97,9 @@ int filer_op_rename(const char *old_path, const char *new_path)
         return -1;
 
     char real_old[256], real_new[256];
-    filer_translate_path(old_path, real_old, sizeof(real_old), "pfs2:");
-    filer_translate_path(new_path, real_new, sizeof(real_new), "pfs2:");
+    if (filer_translate_path(old_path, real_old, sizeof(real_old), "pfs2:") != 0 ||
+        filer_translate_path(new_path, real_new, sizeof(real_new), "pfs2:") != 0)
+        return -1;
 
     log_info("FilerOps: renomeando '%s' -> '%s'", real_old, real_new);
     int ret = fileXioRename(real_old, real_new);
@@ -155,19 +168,87 @@ int filer_op_delete(const char *path)
     }
 }
 
-static int copy_single_file(const char *src_file, const char *dst_file, FilerProgressCallback cb)
+/* Tamanho do arquivo no dispositivo, ou -1 se nao abriu */
+static s64 real_file_size(const char *real_path)
 {
-    char real_src[256], real_dst[256];
-    filer_translate_path(src_file, real_src, sizeof(real_src), "pfs2:");
-    filer_translate_path(dst_file, real_dst, sizeof(real_dst), "pfs3:");
+    s64 n = -1;
+    int fd = fileXioOpen(real_path, XIO_READ, 0666);
+    if (fd >= 0) {
+        n = fileXioLseek64(fd, 0, SEEK_END);
+        fileXioClose(fd);
+    }
+    struct stat st;
+    if (n <= 0 && stat(real_path, &st) == 0)
+        n = st.st_size;
+    return n;
+}
 
+/* Grava size bytes em pedidos de ate block bytes. Devolve quantos foram. */
+static int write_blocks(int fd, int is_fio, const char *data, int size, int block)
+{
+    int done = 0;
+    while (done < size) {
+        int n = (size - done < block) ? size - done : block;
+        int w = is_fio ? fileXioWrite(fd, data + done, n) : (int)write(fd, data + done, n);
+        if (w <= 0)
+            break;
+        done += w;
+    }
+    return done;
+}
+
+/* 1 = o destino e a propria origem ou fica dentro dela: a copia zeraria o arquivo, ou nao teria fim numa pasta */
+static int same_or_inside(const char *src, const char *dst)
+{
+    size_t n = strlen(src);
+    while (n > 0 && src[n - 1] == '/')
+        n--;
+    return strncasecmp(src, dst, n) == 0 && (dst[n] == '\0' || dst[n] == '/');
+}
+
+static const char *base_name(const char *path)
+{
+    const char *p = strrchr(path, '/');
+    if (!p) p = strrchr(path, ':');
+    return p ? p + 1 : path;
+}
+
+/* Junta pasta e nome sem repetir a barra: a lista entrega as pastas ja com "/" no fim */
+static void join_path(char *out, size_t size, const char *dir, const char *name)
+{
+    size_t n = strlen(dir);
+    snprintf(out, size, "%s%s%s", dir, (n > 0 && dir[n - 1] == '/') ? "" : "/", name);
+}
+
+/* Arquivos copiados inteiros desde o comeco do ultimo Mover */
+static int s_copied;
+
+static int copy_single_file(const char *real_src, const char *real_dst, FilerProgressCallback cb)
+{
+    /* Alinhado em 64 bytes: de um endereco sem alinhamento o MMCE perdeu dados (boot_installer.c) */
+    char *buffer = (char *)memalign(64, CHUNK_BUFFER_SIZE);
+    if (!buffer) {
+        log_error("FilerOps: sem memoria para buffer de copia");
+        return -1;
+    }
+
+    /* Memory card, MMCE e MX4SIO dividem um barramento com as outras tarefas. A trava vale por bloco: entre um e outro
+     * o andamento vai para a tela e as outras tarefas andam. */
+    int bus = sio2_path_uses_bus(real_src) || sio2_path_uses_bus(real_dst);
+    int to_mmce = (strncmp(real_dst, "mmce", 4) == 0);
+    int chunk = bus ? BUS_CHUNK_SIZE : CHUNK_BUFFER_SIZE;
+    int block = to_mmce ? MMCE_WRITE_BLOCK : chunk;
+
+    if (bus) sio2_lock();
     int in_is_fio = 1;
-    int in_fd = fileXioOpen(real_src, O_RDONLY, 0666);
+    int in_fd = fileXioOpen(real_src, XIO_READ, 0666);
     if (in_fd < 0) {
         in_fd = open(real_src, O_RDONLY);
         in_is_fio = 0;
     }
     if (in_fd < 0) {
+        if (bus) sio2_unlock();
+        free(buffer);
         log_error("FilerOps: erro ao abrir origem para leitura: %s", real_src);
         return -1;
     }
@@ -180,47 +261,44 @@ static int copy_single_file(const char *src_file, const char *dst_file, FilerPro
         if (stat(real_src, &st) == 0) total_size = st.st_size;
     }
 
+    /* No MMCE, abrir um arquivo que ja existe pedindo para zerar deu errno=1 no console: apaga antes e cria */
+    if (to_mmce)
+        fileXioRemove(real_dst);
     int out_is_fio = 1;
-    int out_fd = fileXioOpen(real_dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    int out_fd = fileXioOpen(real_dst, to_mmce ? (XIO_WRITE & ~FIO_O_TRUNC) : XIO_WRITE, 0666);
     if (out_fd < 0) {
-        out_fd = open(real_dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        out_fd = open(real_dst, to_mmce ? (O_WRONLY | O_CREAT) : (O_WRONLY | O_CREAT | O_TRUNC), 0666);
         out_is_fio = 0;
     }
     if (out_fd < 0) {
+        if (in_is_fio) fileXioClose(in_fd); else close(in_fd);
+    }
+    if (bus) sio2_unlock();
+    if (out_fd < 0) {
+        free(buffer);
         log_error("FilerOps: erro ao abrir destino para escrita: %s", real_dst);
-        if (in_is_fio) fileXioClose(in_fd); else close(in_fd);
         return -1;
     }
 
-    /* Aloca buffer temporário para leitura/escrita em blocos */
-    char *buffer = (char *)malloc(CHUNK_BUFFER_SIZE);
-    if (!buffer) {
-        log_error("FilerOps: sem memoria para buffer de copia");
-        if (in_is_fio) fileXioClose(in_fd); else close(in_fd);
-        if (out_is_fio) fileXioClose(out_fd); else close(out_fd);
-        return -1;
-    }
-
-    const char *just_name = strrchr(src_file, '/');
-    if (!just_name) just_name = strrchr(src_file, ':');
-    if (just_name) just_name++; else just_name = src_file;
-
+    const char *just_name = base_name(real_src);
     u64 bytes_done = 0;
     int error = 0;
     clock_t t_start = clock();
 
     while (bytes_done < (u64)total_size) {
-        int to_read = CHUNK_BUFFER_SIZE;
+        int to_read = chunk;
         if ((u64)total_size - bytes_done < (u64)to_read) {
             to_read = (int)((u64)total_size - bytes_done);
         }
 
+        if (bus) sio2_lock();
         int r = in_is_fio ? fileXioRead(in_fd, buffer, to_read) : (int)read(in_fd, buffer, to_read);
+        int w = (r > 0) ? write_blocks(out_fd, out_is_fio, buffer, r, block) : 0;
+        if (bus) sio2_unlock();
         if (r <= 0) {
-            break; /* Fim do arquivo ou erro */
+            break; /* Fim do arquivo ou erro: a conferencia do tamanho, no fim, decide */
         }
 
-        int w = out_is_fio ? fileXioWrite(out_fd, buffer, r) : (int)write(out_fd, buffer, r);
         if (w != r) {
             log_error("FilerOps: erro ao gravar dados no destino!");
             error = 1;
@@ -241,16 +319,50 @@ static int copy_single_file(const char *src_file, const char *dst_file, FilerPro
     }
 
     free(buffer);
+    if (bus) sio2_lock();
     if (in_is_fio) fileXioClose(in_fd); else close(in_fd);
     if (out_is_fio) fileXioClose(out_fd); else close(out_fd);
 
-    if (error) {
+    /* So vale a copia inteira: filer_op_move apaga o original em seguida */
+    s64 dst_size = error ? -1 : real_file_size(real_dst);
+    int incomplete = !error && (bytes_done != (u64)total_size || dst_size != total_size);
+    if (error || incomplete) {
         if (out_is_fio) fileXioRemove(real_dst);
         else remove(real_dst);
-        return -1;
     }
+    if (bus) sio2_unlock();
 
+    if (incomplete)
+        log_error("FilerOps: copia incompleta de '%s': lidos %u de %u KB, destino com %d KB", real_src,
+                  (unsigned)(bytes_done / 1024), (unsigned)(total_size / 1024), (int)(dst_size / 1024));
+    if (error || incomplete)
+        return FILER_ERR_IO;
+    s_copied++;
     return 0;
+}
+
+/* Quantos arquivos ha em path, contando os das subpastas */
+static int count_files(const char *path)
+{
+    if (!is_directory_path(path))
+        return 1;
+
+    char real[256];
+    DIR *d = filer_translate_path(path, real, sizeof(real), "pfs2:") == 0 ? opendir(real) : NULL;
+    if (!d)
+        return 0;
+
+    int n = 0;
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0)
+            continue;
+        char sub[300];
+        join_path(sub, sizeof(sub), path, ent->d_name);
+        n += count_files(sub);
+    }
+    closedir(d);
+    return n;
 }
 
 int filer_op_copy(const char *src_path, const char *dst_path, FilerProgressCallback cb)
@@ -259,8 +371,22 @@ int filer_op_copy(const char *src_path, const char *dst_path, FilerProgressCallb
         return -1;
 
     char real_src[256], real_dst[256];
-    filer_translate_path(src_path, real_src, sizeof(real_src), "pfs2:");
-    filer_translate_path(dst_path, real_dst, sizeof(real_dst), "pfs3:");
+    if (filer_translate_path(src_path, real_src, sizeof(real_src), "pfs2:") != 0 ||
+        filer_translate_path(dst_path, real_dst, sizeof(real_dst), "pfs3:") != 0) {
+        log_error("FilerOps: sem acesso a '%s' ou '%s'", src_path, dst_path);
+        return FILER_ERR_IO;
+    }
+
+    if (same_or_inside(src_path, dst_path)) {
+        log_warn("FilerOps: origem e destino sao o mesmo lugar: '%s' -> '%s'", src_path, dst_path);
+        return FILER_ERR_SAME;
+    }
+
+    /* O cartao gravaria com o nome cortado e depois nao acharia o arquivo pelo nome inteiro */
+    if (strncmp(real_dst, "mc", 2) == 0 && strlen(base_name(real_dst)) > MC_NAME_MAX) {
+        log_warn("FilerOps: nome com mais de %d letras nao cabe no memory card: '%s'", MC_NAME_MAX, real_dst);
+        return FILER_ERR_NAME;
+    }
 
     if (is_directory_path(src_path)) {
         filer_op_mkdir(dst_path);
@@ -275,8 +401,8 @@ int filer_op_copy(const char *src_path, const char *dst_path, FilerProgressCallb
                 continue;
 
             char sub_src[300], sub_dst[300];
-            snprintf(sub_src, sizeof(sub_src), "%s/%s", src_path, ent->d_name);
-            snprintf(sub_dst, sizeof(sub_dst), "%s/%s", dst_path, ent->d_name);
+            join_path(sub_src, sizeof(sub_src), src_path, ent->d_name);
+            join_path(sub_dst, sizeof(sub_dst), dst_path, ent->d_name);
 
             ret = filer_op_copy(sub_src, sub_dst, cb);
             if (ret < 0) break;
@@ -284,25 +410,37 @@ int filer_op_copy(const char *src_path, const char *dst_path, FilerProgressCallb
         closedir(d);
         return ret;
     } else {
-        return copy_single_file(src_path, dst_path, cb);
+        return copy_single_file(real_src, real_dst, cb);
     }
 }
 
 int filer_op_move(const char *src_path, const char *dst_path, FilerProgressCallback cb)
 {
+    if (src_path && dst_path && same_or_inside(src_path, dst_path)) {
+        log_warn("FilerOps: origem e destino sao o mesmo lugar: '%s' -> '%s'", src_path, dst_path);
+        return FILER_ERR_SAME;
+    }
+
     /* Tenta primeiro renomeação rápida se no mesmo sistema de arquivos */
     if (filer_op_rename(src_path, dst_path) == 0) {
         return 0;
     }
 
     /* Caso contrário (ex: transferindo de USB para Memory Card ou HD), faz Cópia + Exclusão */
+    s_copied = 0;
     int ret = filer_op_copy(src_path, dst_path, cb);
-    if (ret == 0) {
-        filer_op_delete(src_path);
-        return 0;
+    if (ret != 0)
+        return ret;
+
+    /* A leitura de uma pasta que para no meio nao da erro: so apaga se todos os arquivos dela foram copiados */
+    int found = count_files(src_path);
+    if (found != s_copied) {
+        log_error("FilerOps: '%s' tem %d arquivos e %d foram copiados: o original fica", src_path, found, s_copied);
+        return FILER_ERR_LIST;
     }
 
-    return ret;
+    filer_op_delete(src_path);
+    return 0;
 }
 
 #ifndef MC_SFI
@@ -367,7 +505,7 @@ static int fops_open_ro(FopsFile *f, const char *path, const char **out_via, cha
     }
 
     /* 2. Se open() falhar, tentar fileXioOpen (fallback para drivers fileXio puros) */
-    int xio = fileXioOpen(path, O_RDONLY, 0666);
+    int xio = fileXioOpen(path, XIO_READ, 0666);
     if (xio >= 0) {
         f->fd = xio;
         f->xio = 1;
@@ -394,7 +532,7 @@ static int fops_open_wo(FopsFile *f, const char *path)
     }
 
     /* 2. Se open() falhar, tentar fileXioOpen (fallback para particoes PFS no HDD) */
-    int xio = fileXioOpen(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    int xio = fileXioOpen(path, XIO_WRITE, 0666);
     if (xio >= 0) {
         f->fd = xio;
         f->xio = 1;

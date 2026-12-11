@@ -35,7 +35,7 @@ OPNPS2LD.ELF <iso> <gameid> <CD|DVD> smb [mode=<hex>] [return=<caminho_de_ELF>]
 - `return=<elf>` *(opcional)*: Caminho do ELF de retorno gravado em `EECoreConfig_t.ExitPath` (padrão `"Browser"`) e usado por `fail_and_return()` em caso de erro.
 
 ### Tolerância a `LoadELFFromFile` (`argv[0]` duplicado)
-O `PS2_HUB` ([opl_smb.c](file:///c:/Projects/PS2_HUB/src/games/opl_smb.c#L464)) chama `LoadELFFromFile(elf_path, 4, argv_exec + 1)`, que pode passar o `elf_path` tanto como caminho quanto duplicado em `argv[0]`/`argv[1]`. Em [main.c](file:///c:/Projects/PS2_HUB/sysload-opl-launcher/src/sysload/main.c#L416-L420), se `argc >= 6`, `strcmp(argv[0], argv[1]) == 0` e `strcmp(argv[5], "smb") == 0`, o parser avança `argv++` e decrementa `argc--`.
+O `PS2_HUB` ([opl_smb.c](file:///c:/Projects/PS2_HUB/src/games/opl_smb.c#L505)) chama `LoadELFFromFile(elf_path, 4, argv_exec + 1)`, que pode passar o `elf_path` tanto como caminho quanto duplicado em `argv[0]`/`argv[1]`. Em [main.c](file:///c:/Projects/PS2_HUB/sysload-opl-launcher/src/sysload/main.c#L416-L420), se `argc >= 6`, `strcmp(argv[0], argv[1]) == 0` e `strcmp(argv[5], "smb") == 0`, o parser avança `argv++` e decrementa `argc--`.
 
 ### Configuração de Rede (`conf_network.cfg`)
 Lida da pasta de `argv[0]` (com fallback para `mass0:/` e `mc0:/OPL/conf_network.cfg`). Nenhuma senha trafega por `argv`.
@@ -50,7 +50,9 @@ Chaves utilizadas em [main.c](file:///c:/Projects/PS2_HUB/sysload-opl-launcher/s
 
 Antes de passar o controle ao `OPNPS2LD.ELF`, o `PS2_HUB` ([opl_smb.c](file:///c:/Projects/PS2_HUB/src/games/opl_smb.c)):
 1. Localiza `OPNPS2LD.ELF` na pasta do launcher (`SYS-LOAD/opl/OPNPS2LD.ELF`).
-2. Sincroniza `conf_network.cfg` via `write_opl_network_cfg_file()` ([opl_smb.c](file:///c:/Projects/PS2_HUB/src/games/opl_smb.c#L290-L367)):
+2. Mostra "INICIANDO VIA OPL (SMB)..." e atualiza o `conf_network.cfg` na pasta do `OPNPS2LD.ELF` e em `mc0:/OPL/`, se existir, via `sync_opl_network_cfg()` ([opl_smb.c](file:///c:/Projects/PS2_HUB/src/games/opl_smb.c#L292-L439)):
+   - Este é o único lugar que grava o arquivo. Até a 1.0.85, cada mudança na aba Rede das Configurações também gravava, e a tela parou 7 s no console de teste (`docs/sources.md`).
+   - O conteúdo novo é comparado com o do arquivo e só é gravado se mudou. As linhas que não são do HUB (`eth_prefix`, `smb_version`, `net_timeout_sec`) são mantidas. O log mostra `gravado` ou `ja estava em dia` e o tempo em ms.
    - Quando `net_mode == 0` (DHCP no HUB) e o HUB já está conectado (`net_manager_is_connected()` com IPv4 válido), grava **`ps2_ip_use_dhcp=0`** com o IP, máscara, gateway e DNS ativos obtidos pelo HUB (`net_manager_get_*()`). Isso evita que o `OPNPS2LD.ELF` perca tempo ou dê timeout renegociando DHCP após o reset do IOP.
 3. Encerra `smb_manager_shutdown()`, `net_manager_shutdown()`, `hdd_manager_shutdown()`, `sound_shutdown()`, `pad_shutdown()` e `gfx_shutdown()`.
 4. Executa `LoadELFFromFile(elf_path, 4, argv_exec + 1)`.
@@ -95,7 +97,7 @@ Antes de passar o controle ao `OPNPS2LD.ELF`, o `PS2_HUB` ([opl_smb.c](file:///c
 | `[ERRO -12] conf_network.cfg nao encontrado` | `LoadELFFromFile` reinicia o IOP sem driver USB (`mass:`), impedindo `fopen("mass:/SYS-LOAD/opl/conf_network.cfg")` | Montagem temporária de `bdm` + `bdmfs_fatfs` + `usbd` + `usbmass_bd` antes do `SifIopReset` ([b49e6e6](file:///c:/Projects/PS2_HUB/sysload-opl-launcher)) |
 | Tela preta imediata sem logs após adicionar `fileXioInit()` | Chamar `fileXioInit()` antes de `init_scr()` quando `filexio.irx` ainda não existe no IOP bloqueava o início do `main()` | Removido `fileXioInit()` pré-reset; `DEBUG_BGCOLOR` + `init_scr()` movidos para a 1ª linha de `main()` ([b49e6e6](file:///c:/Projects/PS2_HUB/sysload-opl-launcher)) |
 | `Erro ao carregar ps2ip (id=-200, res=0)` | `ps2ip-nm.irx` importa símbolos de `netman.irx`, mas estava sendo carregado antes de `netman` e `smap` | Ordem alinhada ao `RiptOPL` (`netsupport.cpp`): `ps2dev9` → `netman` → `NetManInit()` → `smsutils` → `smap` → `ps2ip` → `ps2ips` ([16a5e5e](file:///c:/Projects/PS2_HUB/sysload-opl-launcher)) |
-| `[ERRO -312] Timeout no DHCP` | `PS2_HUB` já havia obtido IP via DHCP, mas gravava `ps2_ip_use_dhcp=1` no `conf_network.cfg` | `PS2_HUB` passou a gravar `ps2_ip_use_dhcp=0` quando conectado ([opl_smb.c](file:///c:/Projects/PS2_HUB/src/games/opl_smb.c#L327-L338)); launcher ganhou fallback para IP estático se DHCP expirar ([223f354](file:///c:/Projects/PS2_HUB/sysload-opl-launcher)) |
+| `[ERRO -312] Timeout no DHCP` | `PS2_HUB` já havia obtido IP via DHCP, mas gravava `ps2_ip_use_dhcp=1` no `conf_network.cfg` | `PS2_HUB` passou a gravar `ps2_ip_use_dhcp=0` quando conectado ([opl_smb.c](file:///c:/Projects/PS2_HUB/src/games/opl_smb.c#L317-L327)); launcher ganhou fallback para IP estático se DHCP expirar ([223f354](file:///c:/Projects/PS2_HUB/sysload-opl-launcher)) |
 | `[ERRO -303] Falha ao abrir compartilhamento SMB` (timeout de 5s após TCP SYN) | Launcher linkava `-lps2ip` + `ps2ipInit()` (lwIP no **EE**), que capturava os pacotes recebidos do `netman` antes de chegarem ao `ps2ip-nm.irx` + `smb2man.irx` no **IOP** | Trocado para `-lps2ips`, `ps2ip_init()` e `modules/network/ps2ips/ps2ips.irx` do RiptOPL ([b84fcc7](file:///c:/Projects/PS2_HUB/sysload-opl-launcher)) |
 | Tela piscava rosa e travava preta em `New_Reset_Iop()` com `file 'host0:' can't open` | Com o **HLE Host** ativo no PCSX2 (`host:`), o emulador interceptava `host0:` antes do `imgdrv.irx` quando `udnl.irx` tentava ler o `IOPRP` | Dispositivo do `imgdrv.irx` e `iopmgr.c` renomeado de `"host"` / `"host0:"` para `"img"` / `"img0:"` ([b5f824a](file:///c:/Projects/PS2_HUB/sysload-opl-launcher)) |
 

@@ -1,5 +1,6 @@
 #include "util/ini.h"
 #include "util/log.h"
+#include "gfx/gfx.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -11,8 +12,8 @@ static LauncherConfig s_cfg;
 static char s_loaded_path[300];
 extern char g_boot_path[256];
 
-/* Extrai o dispositivo/diretório base de g_boot_path (fallback: "mass:") */
-static void ini_get_boot_root(char *out, size_t max_len)
+/* Casa do HUB: pasta de onde o launcher.elf foi carregado (fallback: "mass:") */
+void ini_boot_root(char *out, size_t max_len)
 {
     if (!out || max_len == 0) return;
     if (g_boot_path[0] != '\0' &&
@@ -60,6 +61,8 @@ void ini_set_defaults(LauncherConfig *cfg)
     strncpy(cfg->theme, "nuld", sizeof(cfg->theme) - 1);
     cfg->lang = 0;         /* pt-BR */
     cfg->video_mode = 6;   /* Auto (NTSC 480i / PAL 576i mantendo proporcao 1280x720) */
+    cfg->video_ok = -2;    /* -2 = chave ausente no arquivo; ini_load troca por -1 ou pelo modo gravado */
+    cfg->menu_480p = 1;    /* Menu inteiro em 480p */
     cfg->waves_bg = 1;     /* Ondas azuis ativadas */
     cfg->cover_download = 1; /* Download de capas ativado por padrão */
 
@@ -90,7 +93,7 @@ void ini_set_defaults(LauncherConfig *cfg)
     cfg->store_page_size = 30;  /* Padrão 30 itens por página */
 
     char boot_root[256];
-    ini_get_boot_root(boot_root, sizeof(boot_root));
+    ini_boot_root(boot_root, sizeof(boot_root));
 
     /* Caminhos */
     snprintf(cfg->games_path, sizeof(cfg->games_path), "%s/DVD", boot_root);
@@ -148,7 +151,7 @@ int ini_load(LauncherConfig *cfg)
     if (g_boot_path[0] != '\0') {
         char boot_root[256];
         char boot_ini[300];
-        ini_get_boot_root(boot_root, sizeof(boot_root));
+        ini_boot_root(boot_root, sizeof(boot_root));
         const char *sub_paths[] = { "SYS-CONF/launcher.ini", "launcher.ini", NULL };
         for (int b = 0; sub_paths[b] && !f; b++) {
             snprintf(boot_ini, sizeof(boot_ini), "%s/%s", boot_root, sub_paths[b]);
@@ -172,6 +175,7 @@ int ini_load(LauncherConfig *cfg)
 
     if (!f) {
         log_info("launcher.ini nao encontrado. Usando configuracoes padrao.");
+        cfg->video_ok = -1;
         return 0;
     }
 
@@ -211,8 +215,14 @@ int ini_load(LauncherConfig *cfg)
                 cfg->scr_pct[m] = (unsigned char)((pct >= 50 && pct <= 100) ? pct : 100);
             }
         }
+        else if (strcmp(key, "video_ok") == 0) {
+            int vm = atoi(val);
+            cfg->video_ok = (vm >= 0 && vm < 20) ? vm : -1;
+        }
         else if (strcmp(key, "boot_video_pending") == 0)
             cfg->boot_video_pending = atoi(val);
+        else if (strcmp(key, "menu_480p") == 0)
+            cfg->menu_480p = atoi(val) != 0;
         else if (strcmp(key, "waves_bg") == 0)
             cfg->waves_bg = atoi(val);
         else if (strcmp(key, "cover_download") == 0)
@@ -277,6 +287,10 @@ int ini_load(LauncherConfig *cfg)
             cfg->quick_boot = atoi(val);
         else if (strcmp(key, "vmc_mode") == 0)
             cfg->vmc_mode = atoi(val);
+        else if (strcmp(key, "mx4sio_auto") == 0) {
+            int v = atoi(val);
+            cfg->mx4sio_auto = (v >= MX4SIO_AUTO_NOVO && v <= MX4SIO_AUTO_SEM) ? v : MX4SIO_AUTO_NOVO;
+        }
         else if (strcmp(key, "hdd_mode") == 0) {
             if (strcasecmp(val, "off") == 0 || strcmp(val, "0") == 0)
                 cfg->hdd_mode = HDD_MODE_OFF;
@@ -336,7 +350,12 @@ int ini_load(LauncherConfig *cfg)
     }
 
     fclose(f);
-    log_info("launcher.ini carregado com sucesso (hdd_mode=%d)", cfg->hdd_mode);
+    /* Ate a 1.0.86 a chave video_ok nao existia. La, modo HD gravado sem pendencia queria dizer que o usuario
+     * confirmou com START na ultima vez: vale como confirmado. */
+    if (cfg->video_ok == -2)
+        cfg->video_ok = (!cfg->boot_video_pending && !GFX_VIDEO_IS_SD(cfg->video_mode)) ? cfg->video_mode : -1;
+    log_info("launcher.ini carregado com sucesso (hdd_mode=%d video_mode=%d video_ok=%d mx4sio_auto=%d)", cfg->hdd_mode,
+             cfg->video_mode, cfg->video_ok, cfg->mx4sio_auto);
     return 0;
 }
 
@@ -357,7 +376,7 @@ int ini_save(const LauncherConfig *cfg)
         snprintf(cand[nc++], sizeof(cand[0]), "%s", s_loaded_path);
     if (g_boot_path[0] != '\0' &&
         (strncmp(g_boot_path, "mmce", 4) == 0 || strncmp(g_boot_path, "mass", 4) == 0)) {
-        ini_get_boot_root(boot_root, sizeof(boot_root));
+        ini_boot_root(boot_root, sizeof(boot_root));
         snprintf(cand[nc++], sizeof(cand[0]), "%s/SYS-CONF/launcher.ini", boot_root);
         snprintf(cand[nc++], sizeof(cand[0]), "%s/launcher.ini", boot_root);
     }
@@ -389,7 +408,9 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "theme=%s\n", cfg->theme[0] ? cfg->theme : "nuld");
     fprintf(f, "lang=%d\n", cfg->lang);
     fprintf(f, "video_mode=%d\n", cfg->video_mode);
+    fprintf(f, "video_ok=%d\n", cfg->video_ok);
     fprintf(f, "boot_video_pending=%d\n", cfg->boot_video_pending);
+    fprintf(f, "menu_480p=%d\n", cfg->menu_480p);
     for (int m = 0; m < 20; m++) {
         int pct = cfg->scr_pct[m] ? cfg->scr_pct[m] : 100;
         if (cfg->scr_x[m] || cfg->scr_y[m] || pct != 100)
@@ -435,6 +456,8 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "quick_boot=%d\n", cfg->quick_boot);
     fprintf(f, "vmc_mode=%d\n", cfg->vmc_mode);
 
+    fprintf(f, "mx4sio_auto=%d\n", cfg->mx4sio_auto);
+
     const char *mode_str = "auto";
     if (cfg->hdd_mode == HDD_MODE_OFF) mode_str = "off";
     else if (cfg->hdd_mode == HDD_MODE_MANUAL) mode_str = "manual";
@@ -459,7 +482,12 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "save_icons_download=%d\n", cfg->save_icons_download);
     fprintf(f, "save_icons_url=%s\n", cfg->save_icons_url);
 
-    fclose(f);
-    log_info("launcher.ini salvo com sucesso");
+    int bad = ferror(f) != 0;
+    bad |= fclose(f) != 0;
+    if (bad) { /* ate a 1.0.87 o log dizia "salvo" mesmo sem espaco ou com o cartao fora */
+        log_error("launcher.ini: erro ao gravar em %s", s_loaded_path);
+        return -1;
+    }
+    log_info("launcher.ini salvo em %s", s_loaded_path);
     return 0;
 }

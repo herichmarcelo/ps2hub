@@ -1,9 +1,11 @@
 #include "games/neutrino.h"
-#include "games/covers_mgr.h"
 #include "games/gsm.h"
+#include "games/igr.h"
+#include "games/launch.h"
 #include "games/save_icon.h"
 #include "loader.h"
 #include "util/log.h"
+#include "util/watchdog.h"
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "input/pad.h"
@@ -28,6 +30,12 @@
 #include <sifrpc.h>
 #include <sbv_patches.h>
 #include <elf-loader.h>
+#include <fcntl.h>
+#include <time.h>
+#include <ps2sdkapi.h>
+#define NEWLIB_PORT_AWARE
+#include <fileXio_rpc.h>
+#include <usbhdfsd-common.h>
 
 #define MAX_ARGS 24
 #define MAX_ARG_LEN 256
@@ -170,25 +178,14 @@ int neutrino_find_elf(char *out_path, int max_len)
     return -1;
 }
 
-int neutrino_supports_gsm(void)
+/* 1 se o texto aparece no arquivo. O primeiro caractere de needle nao pode se repetir dentro dele. */
+static int file_contains(const char *path, const char *needle)
 {
-    static int s_cached = -1;
-    if (s_cached >= 0) return s_cached;
-
-    char elf_path[256];
-    if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
+    FILE *f = fopen(path, "rb");
+    if (!f)
         return 0;
-    }
 
-    FILE *f = fopen(elf_path, "rb");
-    if (!f) {
-        s_cached = 0;
-        return 0;
-    }
-
-    /* Procura a assinatura "-gsm=" no binario ELF do neutrino */
-    const char *needle = "-gsm=";
-    size_t nlen = 5;
+    size_t nlen = strlen(needle);
     size_t match = 0;
     unsigned char buf[1024];
     size_t rd;
@@ -209,7 +206,20 @@ int neutrino_supports_gsm(void)
         if (found) break;
     }
     fclose(f);
-    s_cached = found ? 1 : 0;
+    return found;
+}
+
+int neutrino_supports_gsm(void)
+{
+    static int s_cached = -1;
+    if (s_cached >= 0) return s_cached;
+
+    char elf_path[256];
+    if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
+        return 0;
+    }
+
+    s_cached = file_contains(elf_path, "-gsm=");
     log_info("Neutrino: suporte a -gsm= %s em '%s'", s_cached ? "CONFIRMADO" : "AUSENTE", elf_path);
     return s_cached;
 }
@@ -307,6 +317,46 @@ static void convert_to_neutrino_dvd_arg(const char *full_path, GameDevice dev, c
     }
 }
 
+static NeutrinoError s_error;
+
+const NeutrinoError *neutrino_last_error(void)
+{
+    return &s_error;
+}
+
+/* Em USB e MX4SIO o Neutrino nao usa mais o sistema de arquivos depois que o jogo comeca: le os setores por
+ * uma tabela de no maximo 64 pedacos, somando o ISO e os Memory Cards virtuais (README.md do Neutrino, "Block
+ * device fragmentation"). Acima disso ele desiste e o console cai no menu do PS2. O MMCE nao tem esse limite. */
+#define NEUTRINO_MAX_FRAGS 64
+
+/* Em quantos pedacos o arquivo esta, ou -1 se nao deu para saber. So para massN: (bdmfs_fatfs): com buffer vazio
+ * o driver conta sem escrever nada. Outros drivers respondem sucesso a pedidos que nao conhecem. */
+static int count_fragments(const char *path)
+{
+    if (strncmp(path, "mass", 4) != 0)
+        return -1;
+    int bus = sio2_path_uses_bus(path);
+    clock_t t0 = clock();
+    int n = -1;
+    if (bus) sio2_lock();
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        n = fileXioIoctl2(ps2sdk_get_iop_fd(fd), USBMASS_IOCTL_GET_FRAGLIST, NULL, 0, NULL, 0);
+        close(fd);
+    }
+    if (bus) sio2_unlock();
+    log_info("Neutrino: '%s' esta em %d pedaco(s) (%d ms)", path, n,
+             (int)(((long long)(clock() - t0) * 1000) / CLOCKS_PER_SEC));
+    return n;
+}
+
+static const char *s_title;
+
+static void writing_ee_core(void)
+{
+    launch_show_note(s_title, "ATUALIZANDO O NEUTRINO...", "So na primeira vez desta versao do HUB. Nao desligue.");
+}
+
 int neutrino_launch(const GameItem *game, const GameConfig *cfg)
 {
     char elf_path[256];
@@ -319,16 +369,51 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     if (!game)
         return -1;
 
-    save_icon_set_paused(1);
+    memset(&s_error, 0, sizeof(s_error));
 
     if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
         log_error("Impossivel iniciar: neutrino.elf nao encontrado!");
         return -1;
     }
 
-    if (!boot_installer_is_installed(0)) {
-        log_info("Neutrino: BOOT.ELF nao detectado no mc0:. Gravando atalho no Memory Card...");
-        boot_installer_install(0, 1, 1, NULL, 0);
+    /* Antes de parar qualquer tarefa: se o jogo nao tem como abrir, o HUB explica e continua */
+    int iso_frags = 0;
+    if (strncmp(game->path, "mass", 4) == 0) {
+        launch_show(game->title, "CONFERINDO O ARQUIVO...");
+        iso_frags = count_fragments(game->path);
+        if (iso_frags > NEUTRINO_MAX_FRAGS) {
+            log_warn("Neutrino: jogo recusado, %d pedacos (limite %d)", iso_frags, NEUTRINO_MAX_FRAGS);
+            snprintf(s_error.title, sizeof(s_error.title), "Jogo em muitos pedacos");
+            snprintf(s_error.line1, sizeof(s_error.line1), "O arquivo esta em %d pedacos. O Neutrino aceita %d.",
+                     iso_frags, NEUTRINO_MAX_FRAGS);
+            snprintf(s_error.line2, sizeof(s_error.line2), "No PC: copie o jogo, apague e copie de volta");
+            snprintf(s_error.line3, sizeof(s_error.line3), "No cartao do MMCE nao existe esse limite.");
+            return -2;
+        }
+        if (iso_frags < 0)
+            iso_frags = 0; /* nao deu para contar: segue, como ate a 1.0.86 */
+    }
+
+    /* Para as tarefas de fundo antes de gravar no memory card e de preparar os argumentos */
+    static const char starting[] = "INICIANDO COM NEUTRINO...";
+    const char *igr_note = "Para voltar ao HUB no jogo: L1+L2+R1+R2+START+SELECT";
+    launch_show_note(game->title, starting, igr_note);
+    launch_stop_tasks("Neutrino");
+
+    /* Volta ao HUB pelos botoes: programa do memory card, se houver, senao menu do PS2 */
+    const char *igr_exit = "rom0:OSDSYS";
+    int on_mc0 = launch_prepare_return(game->title, starting);
+    s_title = game->title;
+    int igr = igr_prepare_ee_core(elf_path, writing_ee_core);
+    if (!igr) {
+        igr_note = "Volta ao HUB desligada: copie a pasta SYS-LOAD/neutrino";
+        log_warn("Volta ao HUB: botoes desligados neste jogo; com outro ee_core.elf eles podem travar o console");
+    } else if (on_mc0) {
+        igr_exit = "mc0:/BOOT/BOOT.ELF";
+    } else if (!mx4sio_is_loaded() && boot_installer_is_installed(1)) { /* com o MX4SIO, mc1: nao responde */
+        igr_exit = "mc1:/BOOT/BOOT.ELF";
+    } else {
+        igr_note = "Sem BOOT.ELF no memory card: os botoes levam ao menu do PS2";
     }
 
     /* argv[0] = caminho do executável para o SifLoadElf carregar */
@@ -351,7 +436,7 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         bsd = "ata";
     else if (strncmp(game->path, "smb:", 4) == 0 || game->device == DEV_SMB)
         bsd = "udpbd";
-    else if (strncmp(game->path, "mass1:", 6) == 0 || game->device == DEV_MX4SIO)
+    else if (game->device == DEV_MX4SIO) /* pela midia, nao pela letra: mass1: pode ser um segundo pendrive */
         bsd = "mx4sio";
     else if (strncmp(game->path, "mass:", 5) == 0 || strncmp(game->path, "mass0:", 6) == 0 || game->device == DEV_USB)
         bsd = "usb";
@@ -403,6 +488,22 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         int vmc_res = vmc_prepare_for_game(root_dev, game->game_id, game->title,
                                            vmc_mode, vmc_arg, sizeof(vmc_arg));
         if (vmc_res == 1) {
+            /* vmc_arg = "usb:VMC/<arquivo>"; o HUB ve o mesmo arquivo em "massN:VMC/<arquivo>" */
+            const char *vmc_rel = strchr(vmc_arg, ':');
+            char vmc_path[160];
+            snprintf(vmc_path, sizeof(vmc_path), "%s%s", root_dev, vmc_rel ? vmc_rel + 1 : vmc_arg);
+            int vmc_frags = (iso_frags > 0) ? count_fragments(vmc_path) : 0;
+            if (vmc_frags > 0 && iso_frags + vmc_frags > NEUTRINO_MAX_FRAGS) {
+                log_warn("Neutrino: jogo recusado, %d + %d pedacos (limite %d)", iso_frags, vmc_frags, NEUTRINO_MAX_FRAGS);
+                snprintf(s_error.title, sizeof(s_error.title), "Memory Card em pedacos");
+                snprintf(s_error.line1, sizeof(s_error.line1), "Jogo (%d) + Memory Card virtual (%d): o limite e %d.",
+                         iso_frags, vmc_frags, NEUTRINO_MAX_FRAGS);
+                snprintf(s_error.line2, sizeof(s_error.line2), "No PC: copie %.40s, apague e copie de volta",
+                         vmc_rel ? vmc_rel + 1 : vmc_arg);
+                snprintf(s_error.line3, sizeof(s_error.line3), "Ou em Triangulo, Memory Card: escolha Fisica.");
+                launch_resume_tasks();
+                return -2;
+            }
             snprintf(args_storage[argc], MAX_ARG_LEN, "-mc0=%s", vmc_arg);
             argv[argc] = args_storage[argc];
             argc++;
@@ -414,8 +515,9 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         log_info("Neutrino: Memory Card fisico selecionado (nenhum -mc0 passado)");
     }
 
-    /* -qb (Quick Boot) */
-    if (!cfg || cfg->fast_boot) {
+    /* -qb (Quick Boot): usa os drivers que o HUB ja carregou. No MX4SIO vale sempre: sem ele o jogo nao abriu
+     * num SCPH-70012 (RiptOPL, src/platform/sysneutrino.cpp:1332). */
+    if (!cfg || cfg->fast_boot || game->device == DEV_MX4SIO) {
         snprintf(args_storage[argc], MAX_ARG_LEN, "-qb");
         argv[argc] = args_storage[argc];
         argc++;
@@ -435,37 +537,21 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         argc++;
     }
 
-    /* In-Game Reset (IGR) e Menu Suspenso In-Game (Neutrino NULD Fork) */
-    /* -igrmenu: combo L1+L2+R1+R2+START+SELECT (0x0F09) pausa o jogo e abre o menu suspenso */
-    snprintf(args_storage[argc], MAX_ARG_LEN, "-igrmenu=0x0f09");
-    argv[argc] = args_storage[argc];
-    argc++;
+    /* -igr: L1+L2+R1+R2+START+SELECT (0x0F09) encerra o jogo e abre -igrexit. Ate a 1.0.86 era -igrmenu, que
+     * desenha um menu por cima do jogo: o NULD so o comprovou no console com o video forcado em 480p
+     * (docs/sources.md, "Volta ao HUB durante o jogo"). */
+    if (igr) {
+        snprintf(args_storage[argc], MAX_ARG_LEN, "-igr=0x0f09");
+        argv[argc] = args_storage[argc];
+        argc++;
 
-    /* -igrexit: destino ao selecionar "REINICIAR" no menu in-game */
-    char igr_exit_path[64];
-    if (boot_installer_is_installed(0)) {
-        snprintf(igr_exit_path, sizeof(igr_exit_path), "mc0:/BOOT/BOOT.ELF");
-    } else if (boot_installer_is_installed(1)) {
-        snprintf(igr_exit_path, sizeof(igr_exit_path), "mc1:/BOOT/BOOT.ELF");
-    } else {
-        snprintf(igr_exit_path, sizeof(igr_exit_path), "rom0:OSDSYS");
+        snprintf(args_storage[argc], MAX_ARG_LEN, "-igrexit=%s", igr_exit);
+        argv[argc] = args_storage[argc];
+        argc++;
     }
-    snprintf(args_storage[argc], MAX_ARG_LEN, "-igrexit=%s", igr_exit_path);
-    argv[argc] = args_storage[argc];
-    argc++;
 
     /* -igroff: combo de desligamento do console (L1+L2+R1+R2+L3+R3 = 0x0F06) */
     snprintf(args_storage[argc], MAX_ARG_LEN, "-igroff=0x0f06");
-    argv[argc] = args_storage[argc];
-    argc++;
-
-    /* -igrlang: idioma do menu in-game (pt, en ou es) */
-    const char *igrlang = "pt";
-    if (sys_cfg) {
-        if (sys_cfg->lang == 1) igrlang = "en";
-        else if (sys_cfg->lang == 2) igrlang = "es";
-    }
-    snprintf(args_storage[argc], MAX_ARG_LEN, "-igrlang=%s", igrlang);
     argv[argc] = args_storage[argc];
     argc++;
 
@@ -514,21 +600,11 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         log_info("PADEMU: Aviso - Neutrino nao suporta PADEMU diretamente. Para jogar com controle USB, selecione o runner OPL nas opcoes do jogo.");
     }
 
-    /* Feedback visual de boot antes de desligar os subsistemas */
-    int gw = gfx_w(), gh = gfx_h();
-    gfx_begin();
-    gfx_rect(0, 0, gw, gh, BG);
-    int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (gw - tw) / 2, gh / 2 - 40, game->title, TEXT);
-    const char *launch_str = "INICIANDO COM NEUTRINO...";
-    int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (gw - lw) / 2, gh / 2 + 12, launch_str, ACID);
-    gfx_end();
-    gfx_flip();
+    launch_show_note(game->title, starting, igr_note);
+    if (!igr)
+        usleep(3000000); /* tempo para ler: so acontece ate a pasta ser copiada */
 
-    /* Desliga threads de capas, icones, rede, SMB e HD antes do boot */
-    covers_shutdown();
-    save_icon_shutdown();
+    /* As tarefas de fundo ja pararam: agora SMB, rede e HD */
     smb_manager_shutdown();
     net_manager_shutdown();
 
@@ -574,12 +650,15 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     if (!game)
         return -1;
 
-    save_icon_set_paused(1);
-
     if (opl_find_elf(elf_path, sizeof(elf_path)) != 0) {
         log_error("Impossivel iniciar: OPNPS2LD.ELF (OPL) nao encontrado!");
         return -1;
     }
+
+    /* Mensagem antes de gravar os arquivos do OPL: gravar em mc0: pode levar segundos */
+    launch_show(game->title, "INICIANDO COM OPL...");
+
+    launch_stop_tasks("OPL");
 
     /* 1. Identifica prefixo do dispositivo (ex.: "mass:", "mass0:", "mass1:", "mass2:", "host:") */
     char dev_prefix[32] = "mass:";
@@ -795,17 +874,6 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         }
     }
 
-    /* Feedback visual de boot */
-    gfx_begin();
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
-    int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 320 / GFX_H, game->title, TEXT);
-    const char *launch_str = "INICIANDO COM OPL...";
-    int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (gfx_w() - lw) / 2, gfx_h() * 370 / GFX_H, launch_str, 0x4ADE80);
-    gfx_end();
-    gfx_flip();
-
     /* Desliga a rede, SMB e HD antes do boot */
     smb_manager_shutdown();
     net_manager_shutdown();
@@ -822,9 +890,11 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     /* OPL requer inicialização limpa de IOP (não compatível com run_loader/IOP preservado).
      * O auto-lançamento ocorre de forma transparente via conf_opl.cfg / conf_last.cfg.
      */
+    watchdog_stop(); /* o vigia nao age durante a troca de programa */
     log_info("OPL: Executando LoadELFFromFile com %s...", elf_path);
+    /* Sem sceSifExitRpc() aqui: LoadELFFromFile ainda le o arquivo pelo IOP. Ate a 1.0.86 a chamada vinha antes
+     * e o console parava em "INICIANDO COM OPL..." (docs/sources.md, "Abertura de jogos e programas"). */
     sbv_patch_disable_prefix_check();
-    sceSifExitRpc();
 
     char *argv_clean[2];
     argv_clean[0] = elf_path;

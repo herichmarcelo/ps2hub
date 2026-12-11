@@ -1,4 +1,6 @@
 #include "games/config.h"
+#include "irx/irx_modules.h"
+#include "util/ini.h"
 #include "util/log.h"
 
 #include <stdio.h>
@@ -14,6 +16,46 @@ static const char *s_juegos_paths[] = {
     "mc0:/SYS-CONF/juegos.ini",
     NULL
 };
+
+/* juegos.ini na casa do HUB. Ate a 1.0.87 so o pendrive e o PC guardavam as opcoes: com o HUB no MMCE e sem
+ * pendrive, a escolha se perdia. */
+static void juegos_home(char *out, size_t size)
+{
+    char home[256];
+    ini_boot_root(home, sizeof(home));
+    snprintf(out, size, "%s%sjuegos.ini", home, strcmp(home, "host:") == 0 ? "" : "/");
+}
+
+/* Abre com a trava do barramento quando o arquivo fica no MMCE, no MX4SIO ou no memory card. juegos_close solta. */
+static FILE *juegos_open(const char *path, const char *mode)
+{
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    FILE *f = fopen(path, mode);
+    if (!f && bus) sio2_unlock();
+    return f;
+}
+
+static int juegos_close(FILE *f, const char *path)
+{
+    int bad = ferror(f) != 0;
+    bad |= fclose(f) != 0;
+    if (sio2_path_uses_bus(path)) sio2_unlock();
+    return bad;
+}
+
+/* Abre para ler o juegos.ini que vale: o primeiro que existir, com os lugares de antes na frente para quem ja tem o
+ * arquivo neles. Leitura e gravacao usam esta mesma escolha. path recebe o caminho. */
+static FILE *juegos_open_existing(char *path, size_t size)
+{
+    for (int p = 0; s_juegos_paths[p]; p++) {
+        snprintf(path, size, "%s", s_juegos_paths[p]);
+        FILE *f = juegos_open(path, "r");
+        if (f) return f;
+    }
+    juegos_home(path, size);
+    return juegos_open(path, "r");
+}
 
 /* Normaliza serial removendo traços, pontos e underscores para comparação flexível */
 static void normalize_serial(const char *src, char *dst, int max_len)
@@ -92,11 +134,8 @@ void game_config_load(const char *game_id, GameConfig *cfg)
     char norm_id[32];
     normalize_serial(game_id, norm_id, sizeof(norm_id));
 
-    FILE *f = NULL;
-    for (int p = 0; s_juegos_paths[p]; p++) {
-        f = fopen(s_juegos_paths[p], "r");
-        if (f) break;
-    }
+    char src_path[300];
+    FILE *f = juegos_open_existing(src_path, sizeof(src_path));
 
     if (f) {
         char line[256];
@@ -167,7 +206,7 @@ void game_config_load(const char *game_id, GameConfig *cfg)
                 cfg->fast_boot = atoi(val);
             }
         }
-        fclose(f);
+        juegos_close(f, src_path);
     } else {
         /* Fallback CFG/<ID>.cfg legado se juegos.ini não existir */
         char legacy_path[256];
@@ -219,24 +258,10 @@ int game_config_save(const GameConfig *cfg)
     if (!cfg || cfg->game_id[0] == '\0')
         return -1;
 
-    char target_path[256];
-    snprintf(target_path, sizeof(target_path), "mass:/juegos.ini");
-
-    /* Determina onde salvar: se mass: falhar, tenta host: */
-    FILE *test = fopen(target_path, "a+");
-    if (!test) {
-        snprintf(target_path, sizeof(target_path), "host:juegos.ini");
-        test = fopen(target_path, "a+");
-    }
-    if (test) {
-        fclose(test);
-    } else {
-        log_warn("Nao foi possivel acessar juegos.ini para gravacao");
-        return -1;
-    }
-
-    /* Lê conteúdo atual do arquivo */
-    FILE *f = fopen(target_path, "r");
+    /* Lê conteúdo atual do arquivo que vale (o mesmo que game_config_load usa) */
+    char target_path[300];
+    FILE *f = juegos_open_existing(target_path, sizeof(target_path));
+    int exists = (f != NULL);
     char *buf = NULL;
     long sz = 0;
     if (f) {
@@ -246,11 +271,11 @@ int game_config_save(const GameConfig *cfg)
         if (sz > 0 && sz < (512 * 1024)) {
             buf = (char *)malloc(sz + 1);
             if (buf) {
-                fread(buf, 1, sz, f);
+                sz = (long)fread(buf, 1, sz, f);
                 buf[sz] = '\0';
             }
         }
-        fclose(f);
+        juegos_close(f, target_path);
     }
 
     /* Prepara novos dados da seção */
@@ -292,8 +317,21 @@ int game_config_save(const GameConfig *cfg)
              cfg->game_id, runner_str, cfg->cheats_enabled ? 1 : 0, vid_str, cfg->video_compat ? 1 : 0, mc_str, gc_str, cfg->fast_boot ? 1 : 0);
 
     /* Reescreve o arquivo substituindo a seção se existir ou adicionando ao final */
-    FILE *out = fopen(target_path, "w");
+    FILE *out = NULL;
+    if (exists) {
+        out = juegos_open(target_path, "w");
+    } else {
+        /* Nenhum ainda: cria na casa do HUB; se ela recusar, nos lugares de antes */
+        char home_path[300];
+        juegos_home(home_path, sizeof(home_path));
+        const char *news[] = { home_path, "mass:/juegos.ini", "host:juegos.ini" };
+        for (int i = 0; i < 3 && !out; i++) {
+            snprintf(target_path, sizeof(target_path), "%s", news[i]);
+            out = juegos_open(target_path, "w");
+        }
+    }
     if (!out) {
+        log_warn("Nao foi possivel gravar juegos.ini (ultimo lugar tentado: %s)", target_path);
         if (buf) free(buf);
         return -1;
     }
@@ -349,7 +387,10 @@ int game_config_save(const GameConfig *cfg)
         fputs(new_sec, out);
     }
 
-    fclose(out);
+    if (juegos_close(out, target_path)) {
+        log_warn("Opcoes do jogo [%s]: erro ao gravar '%s'", cfg->game_id, target_path);
+        return -1;
+    }
     log_info("Opcoes do jogo [%s] salvas com sucesso em '%s'", cfg->game_id, target_path);
     return 0;
 }

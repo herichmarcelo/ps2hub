@@ -1,6 +1,7 @@
 #ifndef PS2L_INI_H
 #define PS2L_INI_H
 
+#include <stddef.h>
 #include <tamtypes.h>
 #include "games/gsm.h"
 
@@ -10,6 +11,17 @@ typedef enum {
     HDD_MODE_AUTO = 2       /* Carrega em segundo plano 1.5s apos o Hub iniciar */
 } HddMode;
 
+/* Carga automatica do driver do MX4SIO depois do boot (chave mx4sio_auto). O numero e gravado ANTES da
+ * carga: se o console travar, o proximo boot encontra a tentativa sem resultado. */
+enum {
+    MX4SIO_AUTO_NOVO = 0,   /* nunca tentou */
+    MX4SIO_AUTO_TRY1 = 1,   /* uma tentativa ficou sem resultado */
+    MX4SIO_AUTO_TRY2 = 2,   /* duas seguidas sem resultado: nao tenta mais sozinho */
+    MX4SIO_AUTO_OK = 3,     /* cartao achado e o HUB seguiu funcionando */
+    MX4SIO_AUTO_SEM = 4     /* sem cartao, ou Memory Card no slot 2: nao tenta sozinho (abrir MX4SIO em
+                             * Arquivos tenta de novo) */
+};
+
 typedef struct {
     /* Aparência e Idioma */
     int wizard_completed;   /* 1=Configurado/Concluido, 0=Primeiro boot (Wizard) */
@@ -18,7 +30,9 @@ typedef struct {
     char theme[32];         /* Tema visual (ex: "nuld", "torres", "ocaso") */
     int lang;               /* 0=pt-BR, 1=en, 2=es, 3=fr */
     int video_mode;         /* 0..6 Component/HDMI/Auto, 7..19 VGA (ver gfx.h) */
-    int boot_video_pending; /* Rede de seguranca: 1 durante boot HD/VGA ate UI confirmar OK */
+    int video_ok;           /* Ultimo modo HD/VGA confirmado pelo usuario (-1 = nenhum): nao pergunta de novo no boot */
+    int boot_video_pending; /* 1 = modo HD/VGA novo, ainda sem confirmacao do usuario */
+    int menu_480p;          /* 480p progressivo: 1 = menu inteiro (960x540 pontos), 0 = letra grande (720x480) */
     /* Ajustar Tela (overscan) por modo de video 0..19: deslocamento em px e tamanho em % (0 = 100) */
     short scr_x[20], scr_y[20];
     unsigned char scr_pct[20];
@@ -61,6 +75,7 @@ typedef struct {
     int runner_ps1;         /* 0=POPStarter r13, 1=DKWDRV */
     int quick_boot;         /* 1=Ativado, 0=Desativado */
     int vmc_mode;           /* 0=Por Jogo (mass:/VMC/<ID>.bin), 1=Compartilhado, 2=Desativado */
+    int mx4sio_auto;        /* Carga automatica do MX4SIO: ver MX4SIO_AUTO_* */
     int hdd_enabled;        /* Legado */
     int hdd_mode;           /* 0=off, 1=manual, 2=auto */
 
@@ -88,5 +103,9 @@ void ini_set_defaults(LauncherConfig *cfg);
 int ini_load(LauncherConfig *cfg);
 int ini_save(const LauncherConfig *cfg);
 LauncherConfig *ini_get(void);
+
+/* Casa do HUB: a pasta de onde o launcher.elf foi carregado, sem a barra final ("mmce0:", "mass0:/PS2HUB").
+ * Aberto de um memory card, ou sem caminho, devolve "mass:". E onde ficam SYS-CONF, THEMES, PADS e COVER. */
+void ini_boot_root(char *out, size_t max_len);
 
 #endif

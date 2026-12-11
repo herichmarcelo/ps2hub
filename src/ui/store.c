@@ -10,6 +10,7 @@
  *   6. Thread de segundo plano dedicada (PS2SDK EE) para garantir 60 FPS cravados.
  */
 
+#include "ui/ui_text.h"
 #include "ui/screens.h"
 #include "ui/downloads.h"
 #include "app.h"
@@ -24,6 +25,7 @@
 #include "net/net_manager.h"
 #include "net/http_client.h"
 #include "fs/hdd_manager.h"
+#include "irx/irx_modules.h"
 #include "util/log.h"
 #include "util/i18n.h"
 
@@ -1180,6 +1182,11 @@ static void store_start_download(const StoreItem *item)
     const LauncherConfig *cfg = ini_get();
     const char *dest = (cfg && cfg->store_dest >= 0 && cfg->store_dest < 4)
                        ? s_store_dests[cfg->store_dest] : "mass:/APPS/";
+    char mx_dest[24];
+    if (cfg && cfg->store_dest == 1 && mx4sio_get_unit() >= 0) { /* a unidade do MX4SIO nem sempre e mass1: */
+        snprintf(mx_dest, sizeof(mx_dest), "mass%d:/APPS/", mx4sio_get_unit());
+        dest = mx_dest;
+    }
 
     downloads_add(item->title, item->download_url, dest, item->size);
     snprintf(s_toast, sizeof(s_toast), "Download iniciado (%s): %s", dest, item->title);
@@ -1476,17 +1483,18 @@ void store_draw(void)
     } else {
         splash_floor(s_frame / 120.0f, TEXT, 0x12);
     }
-    splash_mark(92.0f, 73.0f, 24.0f);
 
     int gw = gfx_w();
     int gh = gfx_h();
     int compact = (gw < 1000 || gh < 600);
-    int margin = compact ? 20 : 64;
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
     int header_h = compact ? 84 : 124;
     int footer_y = compact ? (gh - 48) : 640;
+    splash_mark(compact ? (float)(margin + 16) : 92.0f, compact ? 42.0f : 73.0f, compact ? 16.0f : 24.0f);
 
-    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, "Loja PS2 HUB", TEXT);
-    gfx_text(&gfx_font_ui, compact ? (margin + 42) : 140, compact ? 48 : 78, "Homebrews, Jogos e Utilitarios para PlayStation 2", TEXT2);
+    int tx0 = compact ? (margin + 42) : 140;
+    gfx_text(&gfx_font_title, tx0, compact ? ui_title_y() : 34, "Loja PS2 HUB", TEXT);
+    ui_text(&gfx_font_ui, tx0, compact ? 50 : 78, gw - margin - tx0, "Homebrews, Jogos e Utilitarios para PlayStation 2", TEXT2);
     gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
 
     int cw = (gw < 720) ? (gw - 40) : 680, ch = compact ? 180 : 220;
@@ -1499,11 +1507,9 @@ void store_draw(void)
     gfx_rect(cx, cy, 4, ch, ACID);
 
     const char *t1 = "EM DESENVOLVIMENTO";
-    const char *t2 = "A Loja PS2 HUB estara disponivel em uma proxima atualizacao.";
     int w1 = gfx_text_width(&gfx_font_title, t1);
-    int w2 = gfx_text_width(&gfx_font_ui, t2);
     gfx_text(&gfx_font_title, cx + (cw - w1) / 2, cy + (compact ? 26 : 44), t1, ACID);
-    gfx_text(&gfx_font_ui,    cx + (cw - w2) / 2, cy + (compact ? 78 : 104), t2, TEXT);
+    ui_center(&gfx_font_ui, cx + 16, cy + (compact ? 78 : 104), cw - 32, "A Loja PS2 HUB estara disponivel em uma proxima atualizacao.", TEXT);
 
     const char *btn_lbl = "Pressione X para retornar ao menu";
     int bw = gfx_text_width(&gfx_font_mono, btn_lbl);

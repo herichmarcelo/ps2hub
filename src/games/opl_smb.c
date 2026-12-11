@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
 
 #ifndef OPL_SMB_HOST_TEST
 #include <kernel.h>
@@ -13,6 +14,7 @@
 #include <sys/stat.h>
 
 #include "util/log.h"
+#include "util/watchdog.h"
 #include "util/ini.h"
 #include "fs/hdd_manager.h"
 #include "net/net_manager.h"
@@ -22,7 +24,7 @@
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "games/neutrino.h"
-#include "games/save_icon.h"
+#include "games/launch.h"
 
 extern char g_boot_path[256];
 
@@ -287,41 +289,29 @@ static int is_opl_managed_net_key(const char *line)
     return 0;
 }
 
-static int write_opl_network_cfg_file(const char *cfg_path, const LauncherConfig *cfg)
+/* Espaco das chaves de rede e SMB no conf_network.cfg (todas somadas passam pouco de 400 bytes) */
+#define OPL_NET_CFG_KEYS_MAX 1024
+
+/* Monta em out o conteudo do conf_network.cfg: primeiro as linhas do arquivo atual que nao sao do HUB,
+ * depois as chaves de rede e SMB. Devolve o tamanho, ou -1 se nao couber. */
+static int build_opl_network_cfg(char *out, size_t cap, const char *old_data, const LauncherConfig *cfg,
+                                 int *out_dhcp)
 {
-    char *old_data = NULL;
-    FILE *in_f = fopen(cfg_path, "r");
-    if (in_f) {
-        fseek(in_f, 0, SEEK_END);
-        long sz = ftell(in_f);
-        fseek(in_f, 0, SEEK_SET);
-        if (sz > 0 && sz < 32 * 1024) {
-            old_data = (char *)malloc((size_t)sz + 1);
-            if (old_data) {
-                size_t rd = fread(old_data, 1, (size_t)sz, in_f);
-                old_data[rd] = '\0';
-            }
-        }
-        fclose(in_f);
-    }
+    size_t len = 0;
 
-    FILE *out_f = fopen(cfg_path, "w");
-    if (!out_f) {
-        if (old_data) free(old_data);
-        return -1;
-    }
-
-    if (old_data) {
-        char *line = strtok(old_data, "\r\n");
-        while (line) {
-            while (*line == ' ' || *line == '\t') line++;
-            if (*line != '\0' && !is_opl_managed_net_key(line)) {
-                fputs(line, out_f);
-                fputc('\n', out_f);
-            }
-            line = strtok(NULL, "\r\n");
+    const char *p = old_data;
+    while (p && *p) {
+        const char *end = p + strcspn(p, "\r\n");
+        const char *line = p;
+        while (line < end && (*line == ' ' || *line == '\t')) line++;
+        if (line < end && !is_opl_managed_net_key(line)) {
+            size_t n = (size_t)(end - line);
+            if (len + n + 1 > cap) return -1;
+            memcpy(out + len, line, n);
+            len += n;
+            out[len++] = '\n';
         }
-        free(old_data);
+        p = end + strspn(end, "\r\n");
     }
 
     int use_dhcp = (cfg->net_mode == 0) ? 1 : 0;
@@ -346,64 +336,106 @@ static int write_opl_network_cfg_file(const char *cfg_path, const LauncherConfig
     const char *smb_nb = use_nbns ? cfg->smb_server : "";
     int smb_port = (cfg->smb_port > 0) ? cfg->smb_port : 445;
 
-    fprintf(out_f, "eth_linkmode=0\n");
-    fprintf(out_f, "ps2_ip_use_dhcp=%d\n", opl_use_dhcp);
-    fprintf(out_f, "ps2_ip_addr=%s\n", ps2_ip);
-    fprintf(out_f, "ps2_netmask=%s\n", ps2_mask);
-    fprintf(out_f, "ps2_gateway=%s\n", ps2_gw);
-    fprintf(out_f, "ps2_dns=%s\n", ps2_dns);
-    fprintf(out_f, "smb_share_use_nbns=%d\n", use_nbns);
-    fprintf(out_f, "smb_share_nb_addr=%s\n", smb_nb);
-    fprintf(out_f, "smb_ip=%s\n", smb_ip);
-    fprintf(out_f, "smb_port=%d\n", smb_port);
-    fprintf(out_f, "smb_share=%s\n", cfg->smb_share);
-    fprintf(out_f, "smb_user=%s\n", cfg->smb_user);
-    fprintf(out_f, "smb_pass=%s\n", cfg->smb_password);
+    int n = snprintf(out + len, cap - len,
+                     "eth_linkmode=0\n"
+                     "ps2_ip_use_dhcp=%d\n"
+                     "ps2_ip_addr=%s\n"
+                     "ps2_netmask=%s\n"
+                     "ps2_gateway=%s\n"
+                     "ps2_dns=%s\n"
+                     "smb_share_use_nbns=%d\n"
+                     "smb_share_nb_addr=%s\n"
+                     "smb_ip=%s\n"
+                     "smb_port=%d\n"
+                     "smb_share=%s\n"
+                     "smb_user=%s\n"
+                     "smb_pass=%s\n",
+                     opl_use_dhcp, ps2_ip, ps2_mask, ps2_gw, ps2_dns,
+                     use_nbns, smb_nb, smb_ip, smb_port,
+                     cfg->smb_share, cfg->smb_user, cfg->smb_password);
+    if (n < 0 || (size_t)n >= cap - len) return -1;
 
-    fclose(out_f);
-    log_info("OPL-SMB: conf_network.cfg sincronizado em %s (dhcp=%d, smb=%s:%d/%s)",
-             cfg_path, opl_use_dhcp, use_nbns ? smb_nb : smb_ip, smb_port, cfg->smb_share);
+    *out_dhcp = opl_use_dhcp;
+    return (int)(len + (size_t)n);
+}
+
+/* Grava o conf_network.cfg so se o conteudo mudou. No console de teste, da gravacao em mc0: ate a tela
+ * voltar passaram 3 s ou mais (vigia da 1.0.85, t=71 s). Retorna 0 se gravou ou se ja estava em dia. */
+static int write_opl_network_cfg_file(const char *cfg_path, const LauncherConfig *cfg)
+{
+    clock_t t0 = clock();
+    char *old_data = NULL;
+    size_t old_len = 0;
+    FILE *in_f = fopen(cfg_path, "r");
+    if (in_f) {
+        fseek(in_f, 0, SEEK_END);
+        long sz = ftell(in_f);
+        fseek(in_f, 0, SEEK_SET);
+        if (sz > 0 && sz < 32 * 1024) {
+            old_data = (char *)malloc((size_t)sz + 1);
+            if (old_data) {
+                old_len = fread(old_data, 1, (size_t)sz, in_f);
+                old_data[old_len] = '\0';
+            }
+        }
+        fclose(in_f);
+    }
+
+    size_t cap = old_len + OPL_NET_CFG_KEYS_MAX;
+    char *new_data = (char *)malloc(cap);
+    int opl_use_dhcp = 0;
+    int new_len = new_data ? build_opl_network_cfg(new_data, cap, old_data, cfg, &opl_use_dhcp) : -1;
+    int same = (new_len >= 0 && old_data && (size_t)new_len == old_len &&
+                memcmp(new_data, old_data, old_len) == 0);
+    free(old_data);
+
+    int ok = same;
+    if (new_len >= 0 && !same) {
+        FILE *out_f = fopen(cfg_path, "w");
+        if (out_f) {
+            ok = (fwrite(new_data, 1, (size_t)new_len, out_f) == (size_t)new_len);
+            if (fclose(out_f) != 0) ok = 0;
+        }
+    }
+    free(new_data);
+
+    /* clock_t tem 32 bits: sem o long long, a conta em ms da a volta depois de 4,29 s */
+    int ms = (int)((long long)(clock() - t0) * 1000 / CLOCKS_PER_SEC);
+    if (!ok) {
+        log_warn("OPL-SMB: falha ao gravar %s (%d ms)", cfg_path, ms);
+        return -1;
+    }
+    log_info("OPL-SMB: %s %s em %d ms (dhcp=%d, smb=%s:%d/%s)", cfg_path, same ? "ja estava em dia" : "gravado",
+             ms, opl_use_dhcp, cfg->smb_server, (cfg->smb_port > 0) ? cfg->smb_port : 445, cfg->smb_share);
     return 0;
 }
 
-int opl_smb_sync_network_cfg(const char *elf_path_opt)
+/* Passa a rede e o SMB do HUB para o conf_network.cfg que o OPL le: na pasta do OPNPS2LD.ELF e em mc0:/OPL/,
+ * se existir. Chamada so ao abrir o OPL. Ate a 1.0.85 as Configuracoes tambem gravavam, a cada mudanca na
+ * aba Rede, e a tela parava por segundos. */
+static void sync_opl_network_cfg(const char *opl_elf_path)
 {
     const LauncherConfig *cfg = ini_get();
     if (!cfg || cfg->smb_server[0] == '\0' || cfg->smb_share[0] == '\0') {
-        return -1;
+        return;
     }
 
-    char elf_path[320];
-    if (elf_path_opt && elf_path_opt[0] != '\0') {
-        snprintf(elf_path, sizeof(elf_path), "%s", elf_path_opt);
-    } else if (find_opl_elf_path(elf_path, sizeof(elf_path)) != 0) {
-        return -2;
-    }
-
-    normalize_slashes(elf_path);
     char dir_path[320];
-    snprintf(dir_path, sizeof(dir_path), "%s", elf_path);
+    snprintf(dir_path, sizeof(dir_path), "%s", opl_elf_path);
+    normalize_slashes(dir_path);
     char *last_slash = strrchr(dir_path, '/');
+    if (!last_slash) last_slash = strchr(dir_path, ':');
     if (last_slash) {
         *(last_slash + 1) = '\0';
-    } else {
-        char *colon = strchr(dir_path, ':');
-        if (!colon) return -3;
-        *(colon + 1) = '\0';
+        char cfg_path[352];
+        snprintf(cfg_path, sizeof(cfg_path), "%sconf_network.cfg", dir_path);
+        write_opl_network_cfg_file(cfg_path, cfg);
     }
-
-    char cfg_path[352];
-    snprintf(cfg_path, sizeof(cfg_path), "%sconf_network.cfg", dir_path);
-    int wrote = (write_opl_network_cfg_file(cfg_path, cfg) == 0);
 
     struct stat st;
     if (stat("mc0:/OPL", &st) == 0 && S_ISDIR(st.st_mode)) {
-        if (write_opl_network_cfg_file("mc0:/OPL/conf_network.cfg", cfg) == 0) {
-            wrote = 1;
-        }
+        write_opl_network_cfg_file("mc0:/OPL/conf_network.cfg", cfg);
     }
-
-    return wrote ? 0 : -4;
 }
 
 int launch_opl_smb(const char *iso, const char *gameid, const char *media)
@@ -425,8 +457,6 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media)
         return vret;
     }
 
-    opl_smb_sync_network_cfg(elf_path);
-
     log_info("OPL-SMB: Autolaunch preparado (argc=5):");
     log_info("  argv[0] = %s", argv_exec[0]);
     log_info("  argv[1] = %s", argv_exec[1]);
@@ -434,18 +464,14 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media)
     log_info("  argv[3] = %s", argv_exec[3]);
     log_info("  argv[4] = %s", argv_exec[4]);
 
-    save_icon_set_paused(1);
-
     /* Feedback visual de boot */
-    gfx_begin();
-    gfx_rect(0, 0, GFX_W, GFX_H, BG);
-    int tw = gfx_text_width(&gfx_font_title, iso);
-    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 320 / GFX_H, iso, TEXT);
-    const char *launch_str = "INICIANDO VIA OPL (SMB)...";
-    int lw = gfx_text_width(&gfx_font_mono, launch_str);
-    gfx_text(&gfx_font_mono, (gfx_w() - lw) / 2, gfx_h() * 370 / GFX_H, launch_str, 0x4ADE80);
-    gfx_end();
-    gfx_flip();
+    launch_show(iso, "INICIANDO VIA OPL (SMB)...");
+
+    launch_stop_tasks("OPL pela rede");
+
+    /* Depois da mensagem na tela, porque gravar em mc0: leva segundos; antes de desligar a rede, porque usa o
+     * IP que o HUB ja tem */
+    sync_opl_network_cfg(elf_path);
 
     /* Desliga rede, SMB, HDD e subsistemas antes de entregar o controle ao OPL */
     if (s_debug_skip_net_shutdown) {
@@ -466,6 +492,7 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media)
 
     sbv_patch_disable_prefix_check();
 
+    watchdog_stop(); /* o vigia nao age durante a troca de programa */
     log_info("OPL-SMB: Executando LoadELFFromFile(%s, argc=4 + elf_path)...", elf_path);
     int ret = LoadELFFromFile(elf_path, 4, argv_exec + 1);
     if (ret <= 0) {

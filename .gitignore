@@ -8,6 +8,13 @@ obj/
 *.pyc
 __pycache__/
 
+# Driver compilado a partir de modules/mx4sio_bd/src
+modules/mx4sio_bd/*.irx
+modules/mx4sio_bd/*.notiopmod*.elf
+# ee_core.elf do Neutrino com a volta ao HUB, gerado na compilacao (modules/ee_core_igr)
+modules/ee_core_igr/ee_core_hub.elf
+src/games/ee_core_hub.c
+
 # Binários gerados na raiz
 /*.elf
 boot.elf

@@ -1,8 +1,8 @@
 /*
  * theme.c — Sistema Completo de Temas do PS2 HUB (Compatível NULD v1.3)
  *
- * Suporta 12 temas nativos pré-definidos e até 20 temas customizados da
- * comunidade carregados dinamicamente da pasta THEMES/ em qualquer mídia.
+ * Suporta 13 temas nativos pré-definidos e até 19 temas customizados da
+ * comunidade carregados da pasta THEMES/, primeiro na pasta onde o HUB está instalado.
  */
 
 #include "gfx/theme.h"
@@ -10,14 +10,20 @@
 #include "gfx/ui_data.h"
 #include "gfx/cover.h"
 #include "gfx/sly_hub_icons_data.h"
+#include "irx/irx_modules.h"
 #include "util/ini.h"
 #include "util/log.h"
+#include "util/watchdog.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <malloc.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <time.h>
 #include <kernel.h>
 #include <math.h>
 
@@ -106,8 +112,8 @@ static const ThemeDef s_builtin_themes[] = {
 };
 #define THEME_BUILTIN_COUNT ((int)(sizeof(s_builtin_themes) / sizeof(s_builtin_themes[0])))
 
-/* Caminhos de busca da pasta THEMES/ e THEME/ */
-static const char *s_search_roots[] = {
+/* Lugares fixos da pasta THEMES/ e THEME/, depois da casa do HUB e do MMCE (theme_roots_build) */
+static const char *const s_fixed_roots[] = {
     "mass:/THEMES",
     "mass0:/THEMES",
     "mass1:/THEMES",
@@ -126,6 +132,120 @@ static const char *s_search_roots[] = {
     "hdd0:+HUB/THEME",
     NULL
 };
+
+/* Pastas de temas achadas neste boot, na ordem de prioridade */
+#define THEME_ROOTS_MAX 24
+static char s_roots[THEME_ROOTS_MAX][THEME_MAX_PATH - THEME_MAX_KEY - 16];
+static int s_roots_n = 0;
+
+/* "mass:" e "mass0:" sao o mesmo pendrive: sem isso a mesma pasta seria lida duas vezes */
+static int theme_same_place(const char *a, const char *b)
+{
+    if (strncasecmp(a, "mass:", 5) == 0 && strncasecmp(b, "mass0:", 6) == 0) return strcasecmp(a + 5, b + 6) == 0;
+    if (strncasecmp(a, "mass0:", 6) == 0 && strncasecmp(b, "mass:", 5) == 0) return strcasecmp(a + 6, b + 5) == 0;
+    return strcasecmp(a, b) == 0;
+}
+
+static void theme_root_add(const char *path)
+{
+    if (s_roots_n >= THEME_ROOTS_MAX || strlen(path) >= sizeof(s_roots[0])) return;
+    for (int i = 0; i < s_roots_n; i++)
+        if (theme_same_place(s_roots[i], path)) return;
+    snprintf(s_roots[s_roots_n++], sizeof(s_roots[0]), "%s", path);
+}
+
+/* Ordem da busca: a casa do HUB (ate a 1.0.87 ela nao estava na lista, e no MMCE nenhum tema aparecia), o MMCE e os
+ * lugares fixos */
+static void theme_roots_build(const char *home)
+{
+    char p[300];
+    const char *sep = strcmp(home, "host:") == 0 ? "" : "/";
+    s_roots_n = 0;
+    snprintf(p, sizeof(p), "%s%sTHEMES", home, sep);
+    theme_root_add(p);
+    snprintf(p, sizeof(p), "%s%sTHEME", home, sep);
+    theme_root_add(p);
+    if (mmce_is_loaded()) {
+        theme_root_add("mmce0:/THEMES");
+        theme_root_add("mmce0:/THEME");
+    }
+    for (int i = 0; s_fixed_roots[i]; i++)
+        theme_root_add(s_fixed_roots[i]);
+}
+
+/* As funcoes de arquivo abaixo pegam a trava do barramento (MMCE, MX4SIO, memory card) por operacao: a tela de
+ * Configuracoes troca de tema com as capas e os icones lendo o mesmo cartao. A trava nao e reentrante. */
+#define THEME_NAMES_MAX 64
+static int theme_list_dir(const char *root, char (*names)[THEME_MAX_KEY])
+{
+    int bus = sio2_path_uses_bus(root), n = 0;
+    if (bus) sio2_lock();
+    DIR *d = opendir(root);
+    if (d) {
+        struct dirent *ent;
+        while (n < THEME_NAMES_MAX && (ent = readdir(d)) != NULL) {
+            if (ent->d_name[0] == '.' || strlen(ent->d_name) >= THEME_MAX_KEY) continue;
+            snprintf(names[n++], THEME_MAX_KEY, "%s", ent->d_name);
+        }
+        closedir(d);
+    }
+    if (bus) sio2_unlock();
+    return d ? n : -1;
+}
+
+static int theme_file_exists(const char *path)
+{
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) close(fd);
+    if (bus) sio2_unlock();
+    return fd >= 0;
+}
+
+/* Le o arquivo inteiro (com um zero no fim). NULL se nao abrir, passar de max ou a leitura parar no meio. Em blocos,
+ * soltando a trava entre eles e avisando o vigia: a maior imagem do pacote tem 2,8 MB. */
+#define THEME_READ_BLOCK (32 * 1024)
+static unsigned char *theme_read_file(const char *path, long max, long *out_size)
+{
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    int fd = open(path, O_RDONLY);
+    long size = fd >= 0 ? (long)lseek(fd, 0, SEEK_END) : -1;
+    if (fd >= 0) lseek(fd, 0, SEEK_SET);
+    if (bus) sio2_unlock();
+    if (fd < 0) return NULL;
+
+    unsigned char *buf = NULL;
+    long got = 0;
+    if (size <= 0 || size > max) {
+        log_warn("Tema: '%s' vazio ou grande demais (%ld bytes)", path, size);
+    } else if (!(buf = (unsigned char *)memalign(64, size + 1))) {
+        log_error("Tema: sem memoria para ler '%s' (%ld bytes)", path, size);
+    } else {
+        while (got < size) {
+            int want = size - got < THEME_READ_BLOCK ? (int)(size - got) : THEME_READ_BLOCK;
+            if (bus) sio2_lock();
+            int r = read(fd, buf + got, want);
+            if (bus) sio2_unlock();
+            if (r <= 0) break;
+            got += r;
+            watchdog_main_tick();
+        }
+    }
+    if (bus) sio2_lock();
+    close(fd);
+    if (bus) sio2_unlock();
+    if (buf && got != size) {
+        log_warn("Tema: leitura de '%s' parou em %ld de %ld bytes", path, got, size);
+        free(buf);
+        buf = NULL;
+    }
+    if (!buf) return NULL;
+    buf[size] = 0;
+    *out_size = size;
+    return buf;
+}
 
 static unsigned parse_hex_color(const char *s, unsigned def_col)
 {
@@ -173,8 +293,8 @@ static void theme_unload_bg_image(void)
 
 static void theme_load_bg_image(int idx)
 {
-    int gw = gfx_w();
-    int gh = gfx_h();
+    int gw = gfx_pix_w(); /* montada no tamanho da saida: a imagem pontilhada nao pode ser esticada */
+    int gh = gfx_pix_h();
     if (idx < 0 || idx >= s_theme_count) return;
     if (s_theme_bg_loaded_idx == idx && s_theme_has_bg_img && s_theme_bg_w == gw && s_theme_bg_h == gh) return;
 
@@ -184,42 +304,22 @@ static void theme_load_bg_image(int idx)
         return;
     }
 
-    FILE *f = fopen(th->image_path, "rb");
-    if (!f) {
-        log_warn("Tema: impossivel abrir imagem de fundo '%s'", th->image_path);
-        theme_unload_bg_image();
-        return;
-    }
-
-    fseek(f, 0, SEEK_END);
-    long sz = ftell(f);
-    rewind(f);
-
-    if (sz <= 0 || sz > (4 * 1024 * 1024)) {
-        log_warn("Tema: arquivo de imagem invalido ou muito grande (%ld bytes)", sz);
-        fclose(f);
-        theme_unload_bg_image();
-        return;
-    }
-
-    unsigned char *raw = (unsigned char *)malloc(sz);
+    watchdog_step_main("Tema: lendo a imagem de fundo");
+    clock_t t0 = clock();
+    long sz = 0;
+    unsigned char *raw = theme_read_file(th->image_path, 4 * 1024 * 1024, &sz);
     if (!raw) {
-        fclose(f);
+        log_warn("Tema: nao foi possivel ler a imagem de fundo '%s'", th->image_path);
         theme_unload_bg_image();
         return;
     }
+    int read_ms = (int)((clock() - t0) * 1000 / CLOCKS_PER_SEC);
 
-    if (fread(raw, 1, sz, f) != (size_t)sz) {
-        free(raw);
-        fclose(f);
-        theme_unload_bg_image();
-        return;
-    }
-    fclose(f);
-
+    watchdog_step_main("Tema: montando a imagem de fundo");
     int img_w = 0, img_h = 0;
     unsigned char *rgb = cover_rgb(raw, (int)sz, &img_w, &img_h);
     free(raw);
+    watchdog_main_tick();
 
     if (!rgb) {
         log_warn("Tema: decodificacao de '%s' falhou", th->image_path);
@@ -257,15 +357,16 @@ static void theme_load_bg_image(int idx)
     s_theme_bg_w = gw;
     s_theme_bg_h = gh;
     s_theme_has_bg_img = 1;
-    log_info("Tema: fundo '%s' carregado com sucesso (%dx%d dithered)", th->image_path, gw, gh);
+    watchdog_main_tick();
+    log_info("Tema: fundo '%s' carregado com sucesso (%dx%d dithered), leitura de %ld bytes em %d ms, total %d ms",
+             th->image_path, gw, gh, sz, read_ms, (int)((clock() - t0) * 1000 / CLOCKS_PER_SEC));
 }
 
-static void parse_custom_theme_ini(const char *ini_path, const char *folder_name, const char *img_path, int target_idx)
+/* text: conteudo do theme.ini, terminado em zero; dir: pasta onde ele foi achado */
+static void parse_custom_theme_ini(const char *text, const char *folder_name, const char *dir, const char *img_path,
+                                   int target_idx)
 {
     if (target_idx < 0 && s_theme_count >= THEME_MAX_TOTAL) return;
-
-    FILE *f = fopen(ini_path, "r");
-    if (!f) return;
 
     /* Base default: NULD ou o tema built-in sendo customizado */
     char name[THEME_MAX_NAME] = {0};
@@ -281,7 +382,12 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
     }
 
     char line[128];
-    while (fgets(line, sizeof(line), f)) {
+    while (*text) {
+        size_t len = strcspn(text, "\n"), keep = len < sizeof(line) - 1 ? len : sizeof(line) - 1;
+        memcpy(line, text, keep);
+        line[keep] = '\0';
+        text += len + (text[len] == '\n');
+
         char *p = line;
         while (*p == ' ' || *p == '\t') p++;
         if (*p == ';' || *p == '#' || *p == '[' || *p == '\0' || *p == '\r' || *p == '\n') continue;
@@ -368,7 +474,6 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
             if (hub_icon_size_val > 140) hub_icon_size_val = 140;
         }
     }
-    fclose(f);
 
     /* Adiciona ou atualiza tema */
     ThemeDef *th = (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) ? &s_themes[target_idx] : &s_themes[s_theme_count];
@@ -379,6 +484,7 @@ static void parse_custom_theme_ini(const char *ini_path, const char *folder_name
     th->is_custom = (target_idx >= 0 && target_idx < THEME_BUILTIN_COUNT) ? 0 : 1;
     th->accent_is_cover = is_cover_accent;
     th->hub_icon_size = hub_icon_size_val;
+    snprintf(th->dir, sizeof(th->dir), "%s", dir);
 
     if (hub_cards_val >= 0) {
         th->hub_cards = hub_cards_val;
@@ -415,61 +521,58 @@ void theme_scan(void)
     }
     s_theme_count = THEME_BUILTIN_COUNT;
 
-    for (int r = 0; s_search_roots[r] != NULL; r++) {
-        DIR *d = opendir(s_search_roots[r]);
-        if (!d) continue;
+    char home[256];
+    ini_boot_root(home, sizeof(home));
+    theme_roots_build(home);
 
-        struct dirent *ent;
-        while ((ent = readdir(d)) != NULL && s_theme_count < THEME_MAX_TOTAL) {
-            if (ent->d_name[0] == '.' || strlen(ent->d_name) > 31) continue;
+    static char names[THEME_NAMES_MAX][THEME_MAX_KEY];
+    int found = 0; /* pastas que existem: so elas ficam em s_roots, para a busca de icones depois */
+    for (int r = 0; r < s_roots_n; r++) {
+        clock_t t0 = clock();
+        int n = theme_list_dir(s_roots[r], names);
+        if (n < 0) continue;
 
+        int loaded = 0;
+        for (int k = 0; k < n && s_theme_count < THEME_MAX_TOTAL; k++) {
             /* Verifica se customiza um tema built-in */
             int builtin_idx = -1;
             for (int b = 0; b < THEME_BUILTIN_COUNT; b++) {
-                if (strcasecmp(s_builtin_themes[b].key, ent->d_name) == 0) {
+                if (strcasecmp(s_builtin_themes[b].key, names[k]) == 0) {
                     builtin_idx = b;
                     break;
                 }
             }
 
-            /* Ignora se já tivermos carregado um tema com essa mesma chave */
-            int already_loaded = 0;
-            for (int i = THEME_BUILTIN_COUNT; i < s_theme_count; i++) {
-                if (strcasecmp(s_themes[i].key, ent->d_name) == 0) {
-                    already_loaded = 1;
-                    break;
-                }
-            }
+            /* O mesmo tema em dois lugares: vale o primeiro achado */
+            int already_loaded = builtin_idx >= 0 && s_themes[builtin_idx].dir[0];
+            for (int i = THEME_BUILTIN_COUNT; i < s_theme_count && !already_loaded; i++)
+                already_loaded = strcasecmp(s_themes[i].key, names[k]) == 0;
             if (already_loaded) continue;
 
-            char ini_file[128];
-            snprintf(ini_file, sizeof(ini_file), "%s/%s/theme.ini", s_search_roots[r], ent->d_name);
+            char dir[THEME_MAX_PATH - 16], path[THEME_MAX_PATH], img_file[THEME_MAX_PATH] = "";
+            if (snprintf(dir, sizeof(dir), "%s/%s", s_roots[r], names[k]) >= (int)sizeof(dir)) continue;
+            snprintf(path, sizeof(path), "%s/theme.ini", dir);
+            long sz = 0;
+            char *text = theme_file_exists(path) ? (char *)theme_read_file(path, 64 * 1024, &sz) : NULL;
+            if (!text) continue;
 
-            FILE *test_f = fopen(ini_file, "r");
-            if (!test_f) continue;
-            fclose(test_f);
-
-            /* Procura fundo.jpg ou fondo.png */
-            char img_file[128] = {0};
-            char test_img[128];
-            snprintf(test_img, sizeof(test_img), "%s/%s/fondo.jpg", s_search_roots[r], ent->d_name);
-            FILE *img_f = fopen(test_img, "rb");
-            if (img_f) {
-                fclose(img_f);
-                snprintf(img_file, sizeof(img_file), "%s", test_img);
-            } else {
-                snprintf(test_img, sizeof(test_img), "%s/%s/fondo.png", s_search_roots[r], ent->d_name);
-                img_f = fopen(test_img, "rb");
-                if (img_f) {
-                    fclose(img_f);
-                    snprintf(img_file, sizeof(img_file), "%s", test_img);
-                }
+            static const char *const k_imgs[] = { "fondo.jpg", "fondo.png" };
+            for (int i = 0; i < 2 && !img_file[0]; i++) {
+                snprintf(path, sizeof(path), "%s/%s", dir, k_imgs[i]);
+                if (theme_file_exists(path)) snprintf(img_file, sizeof(img_file), "%s", path);
             }
 
-            parse_custom_theme_ini(ini_file, ent->d_name, img_file, builtin_idx);
+            parse_custom_theme_ini(text, names[k], dir, img_file, builtin_idx);
+            free(text);
+            loaded++;
         }
-        closedir(d);
+        log_info("Tema: %d tema(s) em '%s' (%d ms)", loaded, s_roots[r],
+                 (int)((clock() - t0) * 1000 / CLOCKS_PER_SEC));
+        if (found != r) memcpy(s_roots[found], s_roots[r], sizeof(s_roots[0]));
+        found++;
     }
+    s_roots_n = found;
+    if (!found) log_warn("Tema: nenhuma pasta THEMES achada. O HUB procurou primeiro em '%s'", home);
 }
 
 void theme_init(void)
@@ -519,21 +622,17 @@ int theme_get_current_index(void)
 
 static int theme_try_load_custom_icons_file(const char *path)
 {
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    static unsigned char icon_buf[32768 + 1024] __attribute__((aligned(64)));
-    size_t rd = fread(icon_buf, 1, sizeof(icon_buf), f);
-    fclose(f);
-    if (rd != sizeof(icon_buf)) {
-        log_warn("Tema: arquivo de icones incompleto '%s' (%u bytes)", path, (unsigned)rd);
-        return 0;
-    }
-    const unsigned char *pix = icon_buf;
-    const unsigned *clut = (const unsigned *)(icon_buf + 32768);
-    int ok = gfx_hub_icons_upload(pix, GS_PSM_8, clut, 1);
-    if (ok) {
-        log_info("Tema: icones customizados carregados de '%s'", path);
-    }
+    const long need = 32768 + 1024; /* 256x128 em 8 bits + 256 cores */
+    long sz = 0;
+    unsigned char *buf = theme_file_exists(path) ? theme_read_file(path, 1024 * 1024, &sz) : NULL;
+    if (!buf) return 0;
+    int ok = 0;
+    if (sz < need)
+        log_warn("Tema: arquivo de icones incompleto '%s' (%ld bytes)", path, sz);
+    else
+        ok = gfx_hub_icons_upload(buf, GS_PSM_8, (const unsigned *)(buf + 32768), 1);
+    free(buf);
+    if (ok) log_info("Tema: icones customizados carregados de '%s'", path);
     return ok;
 }
 
@@ -545,22 +644,18 @@ void theme_apply_hub_icons(int idx)
     }
 
     const ThemeDef *th = &s_themes[idx];
-    char bin_path[160];
+    char bin_path[THEME_MAX_PATH + 16];
 
-    /* 1. Se tem image_path, tenta encontrar no mesmo diretório */
-    if (th->image_path[0]) {
-        snprintf(bin_path, sizeof(bin_path), "%s", th->image_path);
-        char *slash = strrchr(bin_path, '/');
-        if (slash) {
-            snprintf(slash + 1, sizeof(bin_path) - (slash - bin_path + 1), "hub_icons.bin");
-            if (theme_try_load_custom_icons_file(bin_path)) return;
-        }
+    /* 1. Tema de uma pasta THEMES: os icones ficam junto do theme.ini */
+    if (th->dir[0]) {
+        snprintf(bin_path, sizeof(bin_path), "%s/hub_icons.bin", th->dir);
+        if (theme_try_load_custom_icons_file(bin_path)) return;
     }
 
-    /* 2. Procura nas raízes de busca com a chave do tema */
-    for (int r = 0; s_search_roots[r] != NULL; r++) {
-        snprintf(bin_path, sizeof(bin_path), "%s/%s/hub_icons.bin", s_search_roots[r], th->key);
-        if (theme_try_load_custom_icons_file(bin_path)) return;
+    /* 2. Tema do programa: as pastas THEMES achadas podem ter so os icones dele */
+    for (int r = 0; !th->dir[0] && r < s_roots_n; r++) {
+        int n = snprintf(bin_path, sizeof(bin_path), "%s/%s/hub_icons.bin", s_roots[r], th->key);
+        if (n < (int)sizeof(bin_path) && theme_try_load_custom_icons_file(bin_path)) return;
     }
 
     /* 3. Se for o tema Sly Cooper, usa o atlas nativo embutido */
@@ -706,7 +801,7 @@ static inline void aurora_lights_off(void) { gfx_add(0); gfx_dither(0); gfx_alph
 static void aurora_col_cb(int x, int y, float *c, void *u)
 {
     (void)x; (void)u;
-    int gh = gfx_h();
+    int gh = gfx_pix_h();
     float k = (gh > 1) ? ((float)y / (float)(gh - 1)) : 0.0f;
     c[0] = aurora_mix(3.0f, 10.0f, k);
     c[1] = aurora_mix(5.0f, 18.0f, k);
@@ -717,7 +812,7 @@ static int s_aurora_h = 0;
 
 static void aurora_ensure_init(void)
 {
-    int gh = gfx_h();
+    int gh = gfx_pix_h();
     if (s_aurora_pic && s_aurora_h == gh) return;
     if (!s_aurora_pic) s_aurora_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
     if (!s_aurora_pic) return;
@@ -735,7 +830,7 @@ static void aurora_draw_sky(float fx)
     if (s_aurora_pic) {
         gfx_alpha(0x80);
         gfx_dither(0);
-        gfx_hstrip(s_aurora_pic, 64, gh, 0);
+        gfx_hstrip(s_aurora_pic, 64, gfx_pix_h(), 0);
     } else {
         gfx_alpha(0x80);
         gfx_rect(0, 0, gw, gh, 0x060B1A);
@@ -933,9 +1028,10 @@ static void techstep_col_cb(int x, int y, float *c, void *u)
 {
     const TechstepPaletteSpec *sp = (const TechstepPaletteSpec *)u;
     int gh = gfx_h();
-    int top_h = (gh < 600) ? 84 : 138;
-    int ticker_y = (gh < 600) ? (gh - 64) : 614;
-    int ticker_bot = ticker_y + 26;
+    /* as divisoes em linhas de pixel: y aqui e linha da saida, nao ponto */
+    int top_h = gfx_pix_y((gh < 600) ? 84 : 138);
+    int ticker_y = gfx_pix_y((gh < 600) ? (gh - 64) : 614);
+    int ticker_bot = gfx_pix_y(((gh < 600) ? (gh - 64) : 614) + 26);
     if (y < top_h || y >= ticker_bot) {
         c[0] = sp->dr; c[1] = sp->dg; c[2] = sp->db;
         return;
@@ -980,8 +1076,9 @@ static void techstep_col_cb(int x, int y, float *c, void *u)
 static void techstep_ensure_init(int is_dbz)
 {
     (void)is_dbz;
-    int gh = gfx_h();
-    if (s_techstep_pic && s_techstep_h == gh) return;
+    int gh = gfx_pix_h();
+    int key = gh | gfx_h() << 12; /* no 480p a altura em pixels e a mesma com o menu inteiro ou com a letra grande */
+    if (s_techstep_pic && s_techstep_h == key) return;
     if (!s_techstep_pic) s_techstep_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
     if (!s_techstep_pic) return;
 
@@ -993,7 +1090,7 @@ static void techstep_ensure_init(int is_dbz)
     };
     gfx_fs_dither(s_techstep_pic, 64, gh, techstep_col_cb, (void *)&k_tech);
     SyncDCache(s_techstep_pic, s_techstep_pic + (64 * gh));
-    s_techstep_h = gh;
+    s_techstep_h = key;
 }
 
 static void techstep_hazard(int y0, unsigned dark_col)
@@ -1031,7 +1128,7 @@ static void techstep_draw_bg(void)
     if (pic) {
         gfx_alpha(0x80);
         gfx_dither(0);
-        gfx_hstrip(pic, 64, gh, 0);
+        gfx_hstrip(pic, 64, gfx_pix_h(), 0);
     } else {
         gfx_alpha(0x80);
         gfx_rect(0, 0, gw, top_h, dark_col);
@@ -1145,7 +1242,7 @@ static int s_dragonball_h = 0;
 static void dragonball_col_cb(int x, int y, float *c, void *u)
 {
     (void)x; (void)u;
-    int gh = gfx_h();
+    int gh = gfx_pix_h();
     float k = (gh > 1) ? ((float)y / (float)(gh - 1)) : 0.0f;
     /* Azul marinho profundo do gi (#050D24) até azul royal (#0E2761) */
     c[0] = aurora_mix(5.0f,  14.0f, k);
@@ -1155,7 +1252,7 @@ static void dragonball_col_cb(int x, int y, float *c, void *u)
 
 static void dragonball_ensure_init(void)
 {
-    int gh = gfx_h();
+    int gh = gfx_pix_h();
     if (s_dragonball_pic && s_dragonball_h == gh) return;
     if (!s_dragonball_pic) s_dragonball_pic = (unsigned short *)memalign(64, 64 * GFX_H * 2);
     if (!s_dragonball_pic) return;
@@ -1187,7 +1284,7 @@ static void dragonball_draw_bg(void)
     if (s_dragonball_pic) {
         gfx_alpha(0x80);
         gfx_dither(0);
-        gfx_hstrip(s_dragonball_pic, 64, gh, 0);
+        gfx_hstrip(s_dragonball_pic, 64, gfx_pix_h(), 0);
     } else {
         gfx_alpha(0x80);
         gfx_rect(0, 0, gw, gh, 0x08163A);
@@ -1304,7 +1401,7 @@ void theme_draw_bg(void)
     int gw = gfx_w();
     int gh = gfx_h();
     if (s_theme_has_bg_img && s_theme_bg_img) {
-        if (s_theme_bg_w != gw || s_theme_bg_h != gh) {
+        if (s_theme_bg_w != gfx_pix_w() || s_theme_bg_h != gfx_pix_h()) {
             theme_load_bg_image(s_theme_bg_loaded_idx);
         }
         if (s_theme_has_bg_img && s_theme_bg_img) {

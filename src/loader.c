@@ -7,8 +7,12 @@
 
 extern unsigned char loader_elf[];
 
+void watchdog_stop(void) __attribute__((weak)); /* so existe no launcher.elf, nao no boot.elf */
+
 void run_loader(int argc, char *argv[])
 {
+    if (watchdog_stop)
+        watchdog_stop(); /* o vigia nao age durante a troca de programa */
     const u8 *e = loader_elf;
     if (e[0] != 0x7F || e[1] != 'E' || e[2] != 'L' || e[3] != 'F')
         return;

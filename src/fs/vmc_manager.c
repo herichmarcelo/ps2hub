@@ -219,8 +219,9 @@ int vmc_manager_scan(void)
 
     /* 1. Varredura USB */
     scan_usb_dir("mass:/VMC");
+    if (s_card_count == 0) /* "mass:" e "mass0:" sao o mesmo pendrive: ate a 1.0.87 cada cartao saia duas vezes */
+        scan_usb_dir("mass0:/VMC");
     scan_usb_dir("mass:/");
-    scan_usb_dir("mass0:/VMC");
 
     /* 2. Varredura Rede SMB (se conectada) */
     if (smb_manager_is_connected()) {

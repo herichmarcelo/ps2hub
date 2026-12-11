@@ -4,6 +4,323 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.90] - 2026-12-11
+
+Versão de teste da saída do jogo. Na 1.0.89 o console ainda parou na tela verde, com um jogo do MMCE. Esta versão mostra
+na TV cada passo da saída, para uma foto dizer onde parou. Os testes feitos no PC estão em `docs/testes_1.0.90.md`, e a
+fonte de cada fato em `docs/sources.md`.
+
+### Mudado
+- **Os seis botões agora mostram uma tela de texto com os passos da saída**, no lugar das cores da 1.0.89. Cada passo tem
+  uma linha, e ao lado dela corre o tempo do passo. No título aparece `VOLTA R3`, a revisão do arquivo novo. Na volta
+  normal essa tela fica menos de 1 segundo. Se a saída parar, a foto diz em que passo parou e há quanto tempo.
+- **Antes de pedir o reinício do IOP, o HUB espera meio segundo e desliga o USB.** O meio segundo é para o IOP terminar o
+  que estava fazendo, como uma leitura do MMCE. O USB continua ligado durante um jogo do MMCE porque o HUB o ligou antes;
+  no PCSX2 isso fez o emulador acusar `ohci_die: DMA error` quando o jogo abriu. As duas mudanças são precauções: não se
+  sabe se alguma delas causa a tela verde.
+- **O reinício à força começa mais cedo.** A 1.0.89 copiava a memória do IOP (2 MB) antes da primeira tentativa. Agora a
+  primeira tentativa vem logo depois dos 4 segundos de espera, e a cópia tem limite de 3 segundos.
+- **Se nada funcionar, o PS2 desliga sozinho.** A tela com os dados da falha fica 60 segundos, com a contagem na segunda
+  linha, para dar tempo da foto. Depois o HUB manda o mesmo comando de desligar que o NULD usa. Se o PS2 não desligar, a
+  tela pede para desligar pelo botão.
+
+### Adicionado
+- **O `launcher.log` conta mais sobre a volta:** `Volta do jogo: antes do pedido de reinicio, pausa de 501 ms; USB ligado,
+  foi desligado (HcControl=000000bf, quadro 7673 e 7676)`. Se os dois números do quadro forem iguais, o USB estava ligado
+  mas parado. No reinício à força, o log diz também quanto da memória do IOP foi copiado e em quanto tempo.
+
+### Falta provar no console
+- Tudo desta versão no SCPH-90001: a tela de texto, o USB desligado, o reinício à força e o desligamento sozinho.
+- O que já faltava na 1.0.89: os `PADS` e o `juegos.ini` lidos do MMCE, a letra do 480p na TV, MMCE e MX4SIO juntos,
+  Copiar e Mover com o MMCE e o MX4SIO, e um jogo de PS1 pelo POPStarter.
+
+## [1.0.89] - 2026-12-11
+
+Corrige a tela verde parada ao sair do jogo com L1+L2+R1+R2+START+SELECT. Os testes feitos no PC estão em
+`docs/testes_1.0.89.md`, e a fonte de cada fato em `docs/sources.md`.
+
+### Corrigido
+- **Sair do jogo pelos seis botões não fica mais preso na tela verde.** A tela fica verde enquanto o Neutrino espera o
+  segundo processador do PS2 (o IOP, que cuida de controles, cartões e USB) reiniciar. O arquivo original esperava para
+  sempre. Agora:
+  - o reinício normal tem 4 segundos para começar. No PCSX2 ele leva 0,1 segundo;
+  - se não começar, o HUB reinicia esse processador à força e volta ao menu do mesmo jeito. São três tentativas, cada
+    uma com uma cor: azul-claro, laranja e cinza;
+  - se nada funcionar, aparece uma tela de texto com os dados da falha, para fotografar.
+- **Copiar só o `launcher.elf` agora basta.** Esta correção fica em outro arquivo,
+  `SYS-LOAD/neutrino/modules/ee_core.elf`. O HUB leva esse arquivo dentro dele e troca o antigo na primeira vez em que um
+  jogo é aberto pelo Neutrino. A tela mostra "ATUALIZANDO O NEUTRINO...". Antes de trocar, o HUB grava e confere uma cópia;
+  se o cartão não aceitar a gravação, o arquivo antigo fica como estava e o jogo abre.
+- **Os botões ficam desligados quando o arquivo do Neutrino não é conhecido.** Até a 1.0.88 o HUB só avisava na tela, e
+  apertar os botões podia travar o jogo. Um arquivo de outro projeto ou mais novo que o do HUB não é trocado.
+- **Uma gravação demorada antes de abrir um jogo não conta mais como travamento.** Pelo código, o vigia anotava no
+  `vigia.txt` qualquer parada de 3 segundos, mesmo com o cartão só gravando devagar. Isso não chegou a ser visto nos testes.
+
+### Adicionado
+- **O `launcher.log` conta como foi a volta do jogo.** Na volta normal: `Volta do jogo: o IOP reiniciou pelo pedido normal
+  em 97 ms`. Se foi à força, o log diz qual tentativa funcionou e em que programa do jogo o IOP estava parado.
+
+### Falta provar no console
+- O reinício à força no SCPH-90001. Nesse modelo o IOP é feito por outro chip, e o PCSX2 não imita isso.
+- A troca do `ee_core.elf` no cartão do MMCE. O PCSX2 não emula o MMCE.
+- O que já faltava na 1.0.88: os temas, os `PADS` e o `juegos.ini` lidos do MMCE, a letra do 480p na TV, MMCE e MX4SIO
+  juntos, Copiar e Mover com o MMCE e o MX4SIO, e um jogo de PS1 pelo POPStarter.
+
+## [1.0.88] - 2026-12-11
+
+Atende aos dois pedidos feitos depois da 1.0.87: o menu inteiro em 480p (720x480) e a pasta `THEMES` achada onde o HUB
+está instalado. Corrige também um travamento antigo, achado nos testes. Os testes feitos no PC estão em
+`docs/testes_1.0.88.md`, e a fonte de cada fato em `docs/sources.md`.
+
+### Adicionado
+- **Menu inteiro em 480p.** As telas mostram em 720x480 o mesmo que em 1280x720: todas as abas, o painel da direita e as
+  dicas dos botões. A letra foi feita para esse tamanho, e não é a do 720p encolhida. Só três listas mostram menos linhas
+  que em 720p: Arquivos (8 em vez de 10), HMS Media (9 em vez de 12) e Editor de Texto (9 em vez de 13).
+- **"Menu em 480p", em Configurações → Geral e Idioma:** "Inteiro" (padrão) ou "Letra grande", que é o tamanho da 1.0.87.
+  A troca vale na hora.
+
+### Corrigido
+- **A pasta `THEMES` é achada onde o HUB estiver**, no MMCE, no pendrive ou numa pasta qualquer. Até a 1.0.87 o HUB só
+  procurava temas no pendrive, no HD, no memory card e no PC. Agora procura primeiro ao lado do `launcher.elf`, depois na
+  raiz do MMCE e depois nos lugares de antes. O log mostra a pasta achada e o número de temas.
+- **A pasta `PADS` e o `juegos.ini` tinham a mesma falha.** Com o HUB no MMCE e sem pendrive, as opções escolhidas para um
+  jogo não ficavam guardadas. Agora o `juegos.ini` é criado ao lado do `launcher.elf`. Quem já tem esse arquivo no pendrive
+  continua usando o mesmo.
+- **O HUB não trava mais com "•", "—" ou "…" na tela.** Um erro na leitura desses caracteres deixava o programa num laço
+  sem fim, sem aviso do vigia. Na 1.0.87 isso travava o HMS Media ao abrir e, com o tema Sly Cooper em 720p, travava Meus
+  Jogos.
+- **START no teclado confirma o texto.** A dica dizia "START Salvar", mas o HUB voltava ao início e perdia o que foi
+  digitado. Vale para os teclados de Configurações, do HDD e do VMC Manager.
+- **O VMC Manager mostrava cada cartão virtual duas vezes.**
+- **As dicas dos botões em Configurações** dizem o que [X] faz em cada linha. Antes diziam "Editar Octetos" em todas.
+- **O log só diz que o `launcher.ini` foi salvo depois de conferir a gravação.**
+- **Telas que não cabiam em 480p, 480i e 1080i:**
+  - os selos do cabeçalho ficavam embaixo das capas e das listas;
+  - a janela de opções do jogo cortava as últimas linhas, e "Buscar Capa" não aparecia;
+  - nomes compridos cobriam os códigos nas listas de jogos e de ROMs;
+  - o teclado do Editor de Texto saía pela direita, e o painel do VMC Manager também;
+  - em Configurações e Utilidades, a aba escolhida podia ficar fora da tela. Agora a fila de abas anda;
+  - o Início não mostrava as dicas dos botões, e o logo cobria o texto da Loja.
+- **Nos temas Aurora, Sly Cooper e Ocaso**, os nomes e os códigos da lista de jogos têm um fundo escuro. Antes sumiam nas
+  partes claras da imagem de trás. No Sly Cooper, a faixa dourada não passa mais por cima do código do jogo.
+- **O que muda também em 720p:**
+  - as descrições aparecem inteiras e não quebram mais palavras no meio ("Me / mory Cards");
+  - títulos e avisos compridos terminam em "..." em vez de sair da caixa ou passar por baixo de outra;
+  - o Editor de Texto mostra os números das linhas, e as listas compridas têm barra de rolagem;
+  - o nome do jogo cabe na etiqueta do cartucho e na capa vazia, e o disco não cobre mais "PlayStation.2";
+  - o título das janelas, como "Configurar IP do Servidor SMB", não encosta mais na linha de baixo;
+  - na tela de teste de vídeo, a frase "Tela apagou? Segure L2+R2+SELECT" não fica mais em cima da moldura.
+
+### Falta provar no console
+- Os temas, os `PADS` e o `juegos.ini` lidos do MMCE. O PCSX2 não emula o MMCE. O log mostra a pasta e o tempo, por
+  exemplo `4 tema(s) em 'mmce0:/THEMES' (... ms)`.
+- Se a letra do 480p é confortável na TV. Se não for, troque "Menu em 480p" para "Letra grande".
+- O que já faltava na 1.0.87: MMCE e MX4SIO juntos, os seis botões com o BIOS 2.30, Copiar e Mover com o MMCE e o MX4SIO,
+  e um jogo de PS1 pelo POPStarter.
+
+## [1.0.87] - 2026-12-10
+
+Corrige os quatro problemas do teste da 1.0.86 no console (os seis botões, o 720p, o jogo do pendrive que não abre e o
+MX4SIO), as formas de abrir jogos que não paravam as tarefas de fundo e um defeito antigo que perdia arquivos na tela
+Arquivos. Os testes feitos no PC estão em `docs/testes_1.0.87.md`, e a fonte de cada fato em `docs/sources.md`.
+
+### Corrigido
+- **Copiar e Mover, na tela Arquivos, não perdem mais o arquivo.** Na 1.0.86, copiar do pendrive para o memory card
+  criava um arquivo vazio, sem erro, e Mover ainda apagava o original. O HUB abria o arquivo com o código errado. Agora:
+  - o HUB confere o tamanho de cada cópia e a quantidade de arquivos da pasta antes de apagar o original;
+  - se a cópia falhar ou não couber, ele apaga o pedaço, mantém o original e diz o motivo na tela;
+  - copiar para a mesma pasta é recusado. Na 1.0.86 isso zerava o arquivo;
+  - nomes com mais de 32 letras não vão para o memory card, que cortaria o nome.
+- **O 720p fica salvo.** Na 1.0.86, passar para outro modo na lista e não confirmar gravava "Auto (SD)" por cima do
+  720p já confirmado. Agora:
+  - na lista de vídeo as setas só escolhem, [X] aplica e START confirma;
+  - sem resposta em 30 s, ou com [O], o HUB volta para o último modo confirmado e não muda o arquivo;
+  - no boot, o modo confirmado abre direto, sem pergunta.
+- **L1+L2+R1+R2+START+SELECT volta do jogo para o HUB**, nos jogos abertos pelo Neutrino.
+  - O `ee_core.elf` do pacote parava na tela verde ao sair do jogo. Depois disso ele ainda pedia à BIOS um programa do
+    memory card, que ela não consegue abrir. O `ee_core.elf` novo corrige os dois passos.
+  - O HUB aberto por essa volta travava ao carregar os drivers, porque o USB continuava ligado desde o programa
+    anterior. Agora o driver de USB entra primeiro.
+  - Na primeira partida de cada versão, o HUB atualiza o `mc0:/BOOT/BOOT.ELF` e mostra a porcentagem na tela.
+  - Sem memory card no slot 1, os seis botões levam ao menu do PS2.
+  - Segurar os seis botões até o HUB abrir não muda o vídeo: com START, L1 ou R1 junto, o HUB não os confunde com o
+    SELECT do modo seguro nem com o atalho L2+R2+SELECT.
+- **MX4SIO no slot 2 junto com o MMCE no slot 1.**
+  - O próprio HUB recusava o MX4SIO quando o MMCE estava ativo. O driver original do MX4SIO usa uma trava diferente da
+    do MMCE, e os dois mandariam ao mesmo tempo no chip que atende os dois slots. Agora os dois usam a mesma trava.
+  - O HUB desistia do cartão antes de o driver olhar para ele. Agora o driver entra sozinho depois do boot, e o HUB
+    procura o cartão por 15 s e mostra os jogos quando ele aparece.
+- **Jogo gravado em muitos pedaços é explicado na tela.** No pendrive e no MX4SIO, o Neutrino aceita no máximo 64 pedaços
+  por jogo. Acima disso, o console caía no menu do PS2 sem dizer o motivo. Agora o HUB mostra quantos pedaços são e como
+  corrigir.
+- **Todas as formas de abrir um jogo ou programa param as tarefas de fundo antes**, e não só o Neutrino: OPL, OPL pela
+  rede, POPStarter, Ember, emuladores e `.ELF` pela tela Arquivos.
+- **O motor OPL não trava mais** em "INICIANDO COM OPL...". O HUB desligava a comunicação com o processador de entrada e
+  saída (IOP) e em seguida pedia a ele o arquivo do OPL.
+- **O POPStarter recebe o nome do jogo no lugar certo** (`argv[0]`). Antes ele entrava no modo HDD e desistia.
+- **Um `.ELF` que não abre mostra "ESTE PROGRAMA NAO ABRIU"**, e as capas voltam a carregar.
+- **Telas cortadas em 480i:** a criação do memory card virtual, o aviso de carregamento pela rede e a lista de Arquivos,
+  em que o item escolhido saía do painel e o nome comprido cobria o tamanho do arquivo.
+- **A tela Arquivos não mostra mais "0 B livres"** onde o HUB não mede o espaço. Só o HD é medido.
+
+### Atenção
+- **Copie também a pasta `SYS-LOAD/neutrino`.** Com a pasta antiga os jogos abrem, mas os seis botões levam ao menu do PS2,
+  e a tela avisa.
+- **Escolha o 720p uma vez:** Configurações → Resolução de Vídeo → 720p → [X] → START.
+- **MMCE e MX4SIO juntos pedem o HUB aberto pelo MMCE.** Aberto pelo pendrive, o HUB carrega o MX4SIO e não carrega o MMCE.
+  A tela explica.
+- Com o MX4SIO carregado, o memory card do slot 2 (`mc1:`) não responde até reiniciar. Se há um memory card nesse slot no
+  boot, o driver do MX4SIO não entra.
+- Se o console travar duas vezes seguidas na carga do MX4SIO, o HUB para de carregar o driver sozinho. Segurar só SELECT
+  no boot também pula, mas volta o vídeo para 480i: o 720p precisa ser escolhido de novo.
+
+### Falta provar no console
+- MMCE e MX4SIO juntos, com um cartão de verdade. O PCSX2 não emula o MX4SIO, e o NULD recusa esse par.
+- Os seis botões com o BIOS 2.30 e o memory card virtual do MMCE.
+- Copiar e Mover com o MMCE e com o MX4SIO. No PC foram testados o pendrive e o memory card.
+- Um jogo de PS1 pelo POPStarter. Ele só procura os arquivos em `mass:/POPS/`, e o HUB os guarda em outras pastas.
+
+## [1.0.86] - 2026-12-09
+
+### Corrigido
+- **A tela não espera mais o arquivo do OPL ao mudar a rede.** Na 1.0.85, cada mudança na aba Rede das
+  Configurações gravava também o `conf_network.cfg` do OPL, inclusive em `mc0:/OPL/`. No console de teste a tela
+  parou 7 s. Agora a mudança salva só o `launcher.ini`.
+  - O arquivo do OPL é atualizado ao abrir um jogo pela rede, com "INICIANDO VIA OPL (SMB)..." já na tela.
+  - Ele só é gravado se o conteúdo mudou. O log mostra `gravado` ou `ja estava em dia` e o tempo em ms.
+- **A conferência de capas roda uma vez por entrada em Meus Jogos.** Com o download ligado, a 1.0.85 conferia duas
+  vezes (6145 ms e mais 1603 ms). Ela também não recomeça mais quando a rede conecta no meio, nem confere de novo
+  ao abrir um console em Emuladores.
+- **L1 ao entrar em Meus Jogos volta a pular as capas.** Na 1.0.85 a conferência começava antes de o HUB olhar o L1.
+- **O pacote da release leva as capas em `COVER/`**, e não mais numa pasta `covers/`.
+
+### Atenção
+- Se você usa um OPL próprio com a pasta `mc0:/OPL`, a rede dele não acompanha mais cada mudança feita nas
+  Configurações do HUB. Ela é atualizada quando um jogo é aberto pela rede no HUB.
+
+## [1.0.85] - 2026-12-09
+
+Inclui a correção da 1.0.84 (parada segura das tarefas ao iniciar um jogo).
+
+### Alterado
+- **Capas dos jogos PS2 num lugar só, como no NULD.** Cada jogo de Meus Jogos tem a capa em `COVER/` no
+  dispositivo de onde o HUB iniciou: `<SERIAL>.c16` e `<SERIAL>_s.c16`, por exemplo `SLUS-21065.c16`.
+  - HUB no MMCE (`mmce0:/launcher.elf`) → `mmce0:/COVER`; HUB no pendrive → `mass0:/COVER`.
+  - O memory card nunca guarda capas: nesse caso vale `mass0:/COVER`.
+- **A tela lê um arquivo por capa.** Ela só abre o `.c16` do jogo e não procura mais imagens em outras pastas ou
+  em outros dispositivos. Até a 1.0.84, cada capa ausente fazia testar até 47 nomes × 6 extensões em até 11 pastas
+  de até 5 dispositivos.
+- **A conferência de capas abre um arquivo por jogo**, com a trava do SIO2 quando a pasta fica no MMCE ou no
+  MX4SIO. Antes, ela fazia a busca de imagens inteira para cada jogo, sem essa trava. O log mostra quanto tempo
+  levou: `covers_dl: conferencia em mmce0:/COVER: N jogos em X ms (...)`.
+- **Imagens que você já tem são convertidas uma vez.** Um jogo sem `.c16` tem a imagem convertida para o par
+  `.c16` em `COVER/`, uma vez só, com no máximo 8 tentativas por jogo. A imagem original não é apagada. Os lugares
+  lidos são:
+  - `COVER/<SERIAL>.png|jpg`;
+  - a pasta `ART` do OPL (`<SERIAL_OPL>_COV.png|jpg`) no dispositivo do HUB e no do jogo;
+  - a pasta antiga `covers/`.
+
+  A conferência e a conversão rodam também com o download de capas desligado.
+- **Download e compartilhamento SMB gravam só o `.c16`.** Imagem baixada que não decodifica entra no cache de
+  falhas (`DECODE_FAIL`) e não é baixada de novo a cada boot. A capa no SMB é lida direto para a memória: antes,
+  cada nome procurado e inexistente criava e apagava um arquivo em `COVER/`.
+- **Capa nova recarrega só o card do jogo**, e não mais todas as capas da tela.
+- **Uma tarefa de capas em sequência:** conferir, converter e baixar, com prioridade abaixo do carregador da tela.
+  A busca nos PNGs de emulador saiu da partida do HUB e passou para essa tarefa.
+- **"Buscar Capa" no menu do jogo PS2** usa o mesmo caminho: confere, converte a imagem local e baixa.
+
+### Atenção
+- Capas que estão em outro dispositivo não aparecem mais. Exemplo: `mass0:/COVER` com o HUB no MMCE. Copie a
+  pasta `COVER` para o dispositivo do HUB.
+- Arquivos `.c16` com nome no formato do OPL (`SLUS_210.65.c16`) não são mais lidos. Renomeie para
+  `SLUS-21065.c16` ou deixe o download baixar de novo.
+- O modo emulador (ROMs e PS1/POPS) continua com a busca antiga de capas.
+
+## [1.0.84] - 2026-12-08
+
+### Corrigido
+- **Travamento ao iniciar um jogo pelo Neutrino.** Antes de iniciar o jogo, o HUB derrubava à força (`TerminateThread`) as tarefas de capas e de ícones de save. Quando uma delas estava no meio de um acesso a arquivo, morria segurando duas travas: a do barramento SIO2 e a trava única de acesso a arquivos (fileXio). A partir daí, nenhuma leitura ou gravação terminava, nem a do log, e o HUB parava em "INICIANDO COM NEUTRINO...". A foto da tela do vigia na 1.0.83 comprovou isso:
+  - a tarefa de capas não existia mais, mas o SIO2 continuava preso por ela;
+  - a tarefa principal e o vigia esperavam pela mesma trava de arquivos havia quase 1 minuto.
+- Agora o HUB **pede** que as tarefas de capas, de download de capas e de ícones parem. Cada uma confere o pedido entre um arquivo e outro, inclusive no meio da busca de nomes de capa. Quando vê o pedido, solta as travas e fica parada. Só então o HUB a apaga.
+- O HUB espera no máximo 10 segundos por tarefa. Se uma tarefa não parar nesse tempo, ela não é derrubada e o log avisa qual foi.
+- O log registra quanto tempo cada tarefa levou para parar, nas linhas que começam com `Partida:`.
+
+O vigia da 1.0.83 continua ativo: o travamento em Meus Jogos com o download de capas ligado ainda está em investigação.
+
+## [1.0.83] - 2026-12-08
+
+Versão só de diagnóstico: nada foi corrigido. Substitui a 1.0.82 no teste.
+
+### Alterado
+- **Retrato na tela quando o acesso a arquivos trava:** todo acesso a arquivo do PS2 (pendrive, MMCE, Memory Card) passa por uma fila única no IOP. Se ela parar, nem o log nem o `vigia.txt` conseguem ser gravados. Agora o vigia pede a gravação a uma tarefa separada. Se depois de 8 segundos a gravação não terminou e o programa principal continua parado, ele **mostra o retrato na TV** com a tela de texto do ps2sdk, que escreve direto no chip gráfico, sem passar pelo IOP. A tela se atualiza a cada 10 segundos.
+- **Operação de arquivo de cada tarefa:** o retrato mostra, para cada tarefa, o que ela está fazendo com arquivos (`open`, `read`, `write`, `close` ou `stat`), em qual arquivo e há quanto tempo. Isso vale para tudo que passa pela biblioteca C: `fopen`/`fread` das capas e ícones, o log e o `printf`.
+- `vigia.txt` agora fica na mesma pasta do `launcher.log` (na 1.0.82 ia para o outro dispositivo). Como a fila do IOP é única, trocar de dispositivo não ajudava.
+- O vigia só começa a contar depois do primeiro quadro desenhado. Os avisos falsos durante o boot (13 s carregando a lista de jogos) deixam de aparecer.
+- O vigia para de agir antes de passar o controle para um jogo ou ELF (Neutrino, OPL, emuladores, ELF pelo Gerenciador).
+- A compilação gera `launcher.map`, que traduz os endereços `f=...` do retrato em nomes de função.
+
+## [1.0.82] - 2026-12-08
+
+Versão só de diagnóstico: nada foi corrigido.
+
+### Alterado
+- **O vigia não fica mais preso junto com o log:** no travamento da 1.0.81, o log parou de vez sem nenhum aviso do vigia. Dois motivos foram confirmados no código e no log:
+  - toda linha de log passa por uma única trava, então uma gravação emperrada no pendrive prende todas as tarefas que tentam registrar algo, inclusive o vigia;
+  - a tarefa principal roda com prioridade 1 e o vigia rodava com prioridade 2, mais baixa. Se a tarefa principal ficasse num laço sem pausa, o vigia não chegava a rodar.
+
+  Agora o vigia roda com prioridade 0 e, quando detecta um problema, grava um **retrato completo** direto em `vigia.txt`, sem passar pela trava do log e no outro dispositivo: `mmce0:/vigia.txt` se o log está no pendrive, e `mass0:/vigia.txt` se está no MMCE.
+- **O retrato inclui:**
+  - o último passo da tarefa principal e da verificação de capas;
+  - quem está gravando no log, em que fase (`open`/`write`/`close`) e há quanto tempo;
+  - quem segura o barramento SIO2;
+  - o **estado de cada tarefa do sistema**: rodando, pronta, esperando trava (e qual) ou dormindo, com a prioridade de cada uma.
+- O vigia também dispara quando uma gravação de log fica presa por 3 segundos ou mais, mesmo que a tarefa principal ainda esteja andando.
+
+## [1.0.81] - 2026-12-08
+
+Versão só de diagnóstico: nada foi corrigido, só se registra mais coisa no log.
+
+### Adicionado
+- **Vigia (`watchdog.c`):** uma tarefa separada confere a cada segundo se o programa principal está andando. Se ele parar por 3 segundos ou mais, grava `Vigia: ... PARADA ha Ns | passo='...' | capas_dl='...' | SIO2 dono=...`, mostrando o último passo do programa, o último passo da verificação de capas e qual tarefa segura o barramento do MMCE/MX4SIO/Memory Card.
+- **Gerenciador de Arquivos:** `inicio`/`fim` da rede e do SMB na entrada, os caminhos dos dois painéis, os 3 primeiros quadros desenhados e cada pasta listada (`Filer: listar ... inicio/fim`).
+- **Verificação de capas:** uma linha `covers_dl: verificar N/total SERIAL inicio/fim` por jogo.
+- **Sistema:** no boot, a versão e a região da BIOS (`rom0:ROMVER`), a prioridade da tarefa principal e a memória do EE. A linha `Vida:` passou a mostrar também o dono do barramento SIO2 e a memória do EE.
+
+### Observação
+- **Temperatura:** o ps2sdk só lê o sensor de temperatura do Mechacon pelo lado do IOP (`cdvdman` exportação 152, firmware ≥ 5.04, só nas BIOS mais novas). O programa principal roda no EE e não tem essa chamada. Ler a temperatura exige um módulo IOP próprio, que fica para depois.
+
+## [1.0.80] - 2026-12-08
+
+### Adicionado
+- **Atalho de emergência de vídeo (`app.c`):** segure **L2+R2+SELECT por 2 segundos** em qualquer tela para voltar a 480p. O modo fica gravado no `launcher.ini`. Serve para quando a TV perde a imagem no meio do uso (relato em 720p no SCPH-90001 com adaptador HDMI), situação em que as saídas do boot não ajudam. A dica aparece na tela de padrão de vídeo das Configurações.
+- **Pulso de vida no log:** a cada 10 s o log recebe uma linha `Vida: t=... tela=... quadros=... modo=...`. Se essas linhas continuarem depois que a TV apagar, o programa está vivo e o problema é de sinal. Se pararem, é travamento.
+- **Registro do vídeo no log (`gfx.c`):** cada troca de modo grava o modo e a posição e o tamanho da imagem no sinal (DX, DY, DW, DH).
+
+### Observação
+- Testar a imagem 720p na posição do SMS (DX 302 / DY 24) não resolveu o apagamento, então a posição padrão continua a mesma.
+
+## [1.0.79] - 2026-12-08
+
+### Corrigido
+- **BOOT.ELF no MMCE ainda falhava (`boot_installer.c`):** o teste da 1.0.78 mostrou que o MMCE recusa gravar dados direto da memória do programa (nada era gravado, errno=1) e recusa `O_TRUNC` em arquivo existente. Agora cada bloco é copiado para um buffer alinhado antes de gravar, e o arquivo antigo é apagado antes. O log mostra em que byte e com qual erro a gravação parou, se parar.
+- **Travamento ao buscar ícone de save (`save_icon.c`):** o log da 1.0.78 mostrou o console travando na busca de ícone de um jogo. Com o MMCE ativo, a busca não lê mais nenhum Memory Card. A tarefa de ícones também passou a ter prioridade menor que a tela, para não congelá-la. Cada passo da busca vai para o log.
+- **Log no MMCE (`log.c`):** as linhas também são gravadas a partir de um buffer alinhado.
+
+## [1.0.78] - 2026-12-08
+
+### Corrigido
+- **BOOT/BOOT.ELF de 4 KB no MMCE (`boot_installer.c`):** o instalador gravava o arquivo de uma vez e o MMCE (SD2PSX) guardava só os primeiros 4096 bytes, mas o assistente dizia "sucesso" e o BOOT.ELF não subia. Agora grava em blocos de 2 KB, primeiro em `BOOT.TMP`, relê e compara byte a byte antes de trocar. Se não conferir, apaga o arquivo incompleto e mostra quantos bytes ficaram gravados.
+- **Log não aparecia no cartão SD do MMCE (`log.c`):** o arquivo ficava aberto e o MMCE só grava no SD ao fechar, então um travamento apagava tudo. Agora cada linha abre, acrescenta e fecha o `launcher.log`. A primeira linha diz onde o log está sendo gravado.
+- **Travamento em Meus Jogos com MMCE (`save_icon.c`, `scan.c`, `covers_mgr.c`, `irx_loader.c`):** a busca de ícones de save lia o Memory Card no mesmo slot do MMCE enquanto a varredura e as capas também usavam o barramento SIO2. Agora o slot do MMCE não é lido como Memory Card, e MMCE, MX4SIO e Memory Card são acessados por uma tarefa de cada vez.
+
+### Adicionado
+- **Modo diagnóstico:** segure **L1** ao entrar em Meus Jogos para abrir a tela sem rede, capas, SMB e ícones de save. Se assim não travar, o culpado é uma dessas partes.
+- **Log por etapas:** a entrada em Meus Jogos registra `inicio` e `fim` de cada etapa (varredura, rede, capas, SMB, primeiras capas e ícones). Depois de um travamento, a última linha `inicio` sem `fim` mostra onde parou.
+
+### Observação
+- Downloads de capas também gravam arquivos maiores que 4 KB e, no MMCE, podem ficar cortados da mesma forma. Isso será corrigido à parte, depois de confirmado.
+
 ## [1.0.77] - 2026-12-08
 
 ### Corrigido

@@ -10,6 +10,8 @@ void covers_mgr_init(void);
 
 /* Encerra threads de capas antes de carregar outro ELF */
 void covers_shutdown(void);
+/* O programa nao abriu depois de covers_shutdown e o HUB continua: o carregador e a conferencia voltam. */
+void covers_resume(void);
 
 /* Atualiza o contador de frames do gerenciador de capas (chamado 1x por frame no renderizador) */
 void covers_frame_tick(void);
@@ -26,8 +28,10 @@ void covers_serial_to_opl(const char *in, char *out, int max_len);
 /* Valida se a string é um serial real do PlayStation (ex: SLUS-21065, SCES_512.34, etc.) */
 int covers_is_valid_serial(const char *s);
 
-/* Verifica se a capa PNG já existe no disco (mass:/covers/, mass0:/covers/) */
-int covers_has_cover(const char *serial, int is_square);
+/* Jogos PS2 (modelo NULD): a capa existe se <casa>/COVER/<id>_s.c16 existe com o tamanho certo.
+ * <casa> = pasta de onde o launcher.elf foi carregado (mass0: se for memory card). 1 arquivo aberto.
+ * key = chave da tela (games_cover_key). Pega a trava do SIO2 sozinha: nao chamar com ela presa. */
+int covers_has_cover(const char *key, int is_square);
 
 /* Salva arquivo PNG puro no disco (sem conversão para .c16) */
 int covers_save_png(const char *root, const char *serial, const void *data, size_t len);
@@ -47,7 +51,10 @@ void covers_failure_cache_clear_type(const char *type);
 /* Limpa o cache de falhas em memória da sessão de emuladores */
 void covers_emu_session_clear(const char *console_id);
 
-/* Busca manual disparada pelo menu de opções do triângulo */
+/* Busca manual disparada pelo menu de opções do triângulo.
+ * covers_manual_search_game: jogo PS2 (modelo NULD): confere <casa>/COVER, converte imagem local, baixa.
+ * covers_manual_search: menu de PS1 do modo emulador (busca antiga). */
+int covers_manual_search_game(const GameItem *g, char *out_msg, size_t msg_sz);
 int covers_manual_search(const char *game_id, int platform, char *out_msg, size_t msg_sz);
 int covers_manual_search_emu(const char *console_id, const char *rom_filename, const char *clean_title, char *out_msg, size_t msg_sz);
 
@@ -57,7 +64,8 @@ int covers_count_legacy_c16(void);
 /* Migra capas de emuladores que foram salvas indevidamente em covers/ para <CONSOLE>/COVER/ */
 void covers_migrate_emu_pngs(void);
 
-/* Salva pixels em disco (legado, mantido para compatibilidade, agora no-op) */
+/* Grava <root>/COVER/<serial>.c16 e, so se o grande deu certo, <serial>_s.c16 (o _s e o ultimo, como
+ * no NULD: ele existindo, o par existe). Nao pega trava: quem chama segura o SIO2 se precisar. */
 int covers_save_c16(const char *root, const char *serial, const void *big_px, const void *small_px, int is_square);
 
 /* Carrega textura PNG em memória alinhada (64-byte).
@@ -79,8 +87,14 @@ int covers_import_single_from_art(const char *serial, int is_square);
 /* Escaneia todos os jogos carregados e importa capas faltantes da pasta ART/ */
 void covers_import_all_from_art(void);
 
-/* Inicia thread em background para download de capas faltantes do GitHub (xlenore) via HTTPS */
+/* Inicia a tarefa de capas (agendada para os 60 s de boot): confere <casa>/COVER (1 arquivo por jogo),
+ * converte uma vez as imagens locais e, se o download estiver ligado, baixa as que faltam (xlenore). */
 void covers_start_downloader(void);
+
+/* A rede acabou de conectar. Conferindo ou esperando a rede, a tarefa de capas ja segue sozinha para o download:
+ * pedir de novo so repetiria a conferencia inteira. Parada, recomeca. Baixando, a rede caiu e voltou no meio:
+ * confere de novo, para baixar as capas que ficaram para tras. */
+void covers_network_ready(void);
 
 /* Retorna o status atual do downloader (0=Inativo, 1=Conectando, 2=Baixando, 3=Concluido, <0=Erro) */
 int covers_get_dl_status(int *out_done, int *out_total, int *out_got);

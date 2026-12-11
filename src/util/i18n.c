@@ -43,6 +43,7 @@ static const StaticEntry s_static_table[] = {
     {"hint.back",           "Voltar",                                       "Back"},
     {"hint.navigate",       "Navegar",                                      "Navigate"},
     {"hint.change",         "Alterar Opcao",                                "Change Option"},
+    {"hint.apply",          "Aplicar",                                      "Apply"},
     {"hint.save",           "Salvar",                                       "Save"},
     {"hint.cancel",         "Cancelar",                                     "Cancel"},
     {"hint.switch_tab",     "Trocar Aba",                                   "Switch Tab"},

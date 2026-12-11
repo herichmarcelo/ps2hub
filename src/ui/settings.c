@@ -9,6 +9,7 @@
  *   4: Hardware do PS2 (Diagnóstico de hardware, EE, IOP, GS, MX4SIO)
  */
 
+#include "ui/ui_text.h"
 #include "ui/screens.h"
 #include "ui/credits_icons_data.h"
 #include "app.h"
@@ -23,7 +24,6 @@
 #include "util/log.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
-#include "games/opl_smb.h"
 #include "fs/hdd_manager.h"
 #include "fs/boot_installer.h"
 #include "games/gsm.h"
@@ -105,13 +105,13 @@ static ConfigItem s_tab0_items[] = {
     },
     {
         "Grupo de Video",
-        "Componente/HDMI (recomendados) ou VGA/Avancado (exige cabo VGA ou Sync-on-Green).",
+        "Escolha com as setas. Componente/HDMI (recomendados) ou VGA/Avancado (cabo VGA ou Sync-on-Green).",
         0, 2,
         { "Componente/HDMI (recomendados)", "VGA/Avancado (cabo VGA / Sync-on-Green)" }
     },
     {
         "Resolucao de Video",
-        "Modo de video do Graphics Synthesizer (Auto mantem proporcao 16:9).",
+        "Escolha com as setas e aperte [X] para aplicar. Depois START salva o modo.",
         6, 7,
         { "720p HD (1280x720)" }
     },
@@ -144,9 +144,18 @@ static ConfigItem s_tab0_items[] = {
         "Corrige imagem cortada ou deslocada pela TV/conversor (overscan). Salvo para cada modo de video.",
         0, 1,
         { "Pressione [X] para ajustar" }
+    },
+    {
+        "Menu em 480p",
+        "Inteiro mostra as telas completas, como em 720p. Letra grande mostra menos coisas, com letras maiores. Nos outros modos nao muda nada.",
+        0, 2,
+        { "Inteiro (como em 720p)", "Letra grande" }
     }
 };
 #define TAB0_COUNT ((int)(sizeof(s_tab0_items) / sizeof(s_tab0_items[0])))
+#define TAB0_MENU480 9
+/* Ordem na tela: "Menu em 480p" fica logo depois da resolucao */
+static const unsigned char s_tab0_order[] = { 0, 1, 2, 3, TAB0_MENU480, 4, 5, 6, 7, 8 };
 
 /* Estado do teste guiado "Maior Resolucao Possivel" (10s por modo) */
 static const int s_max_res_order[] = { 1, 0, 5, 2, 3, 4 };
@@ -293,6 +302,12 @@ static int current_selected_video_mode(void)
         return 7 + s_tab0_items[3].val_idx;
     }
     return s_tab0_items[3].val_idx;
+}
+
+/* As setas so escolhem o modo; [X] aplica. Se a escolha nao foi aplicada, a lista volta a mostrar o modo real. */
+void settings_video_sync(void)
+{
+    sync_video_group_options(gfx_get_video_mode());
 }
 
 /* Itens da Aba 1: Rede & SMB (SMB2/SMB3) */
@@ -480,7 +495,7 @@ static ConfigItem s_tab3_items[] = {
     },
     {
         "Instalar Boot no Memory Card",
-        "Instala o forwarder rapido BOOT.ELF (~280KB) para IGR (L1+L2+R1+R2+START+SELECT) e FMCB.",
+        "Instala o forwarder rapido BOOT.ELF (~400KB) para IGR (L1+L2+R1+R2+START+SELECT) e FMCB.",
         0, 2,
         { "Slot 1 (mc0:/BOOT/BOOT.ELF)", "Slot 2 (mc1:/BOOT/BOOT.ELF)" }
     },
@@ -536,7 +551,7 @@ enum {
 
 static int   s_osk_open   = 0;
 static int   s_osk_target = TARGET_SMB_HOST;
-static char  s_osk_text[64] = {0};
+static char  s_osk_text[128] = {0}; /* o maior limite e o da URL: 120 letras */
 static int   s_osk_len    = 0;
 static int   s_osk_cur    = 0;
 static int   s_osk_row    = 1;
@@ -772,7 +787,6 @@ static void osk_confirm(void)
     ini_save(cfg);
     if (s_osk_target == TARGET_SMB_HOST || s_osk_target == TARGET_SMB_USER ||
         s_osk_target == TARGET_SMB_PASS || s_osk_target == TARGET_SMB_SHARE) {
-        opl_smb_sync_network_cfg(NULL);
         smb_manager_disconnect();
         smb_manager_connect();
     }
@@ -837,7 +851,7 @@ static int hint_btn(int x, int key_icon, const char *key_text, const char *label
 {
     int gh = gfx_h();
     int hy = (gh < 600) ? (gh - 36) : 654;
-    return hint_btn_at(x, hy, key_icon, key_text, label);
+    return hint_btn_at(x, hy, key_icon, key_text, label) + (gfx_w() < 800 ? 16 : 0); /* dicas mais juntas na tela estreita */
 }
 
 static int get_active_item_count(void)
@@ -875,7 +889,7 @@ static ConfigItem *get_active_item(int row)
 {
     if (row < 0) return NULL;
     switch (s_active_tab) {
-    case 0: return (row < TAB0_COUNT) ? &s_tab0_items[row] : NULL;
+    case 0: return (row < TAB0_COUNT) ? &s_tab0_items[s_tab0_order[row]] : NULL;
     case 1: {
         ConfigItem *list[16];
         int n = 0;
@@ -959,6 +973,7 @@ void settings_init(void)
         sync_video_group_options(cfg->video_mode);
         s_tab0_items[6].val_idx = cfg->waves_bg ? 1 : 0;
         s_tab0_items[7].val_idx = cfg->cover_download ? 1 : 0;
+        s_tab0_items[TAB0_MENU480].val_idx = cfg->menu_480p ? 0 : 1;
 
         s_tab1_items[0].val_idx = cfg->smb_proto % s_tab1_items[0].val_count;
         s_tab1_items[1].val_idx = (cfg->smb_port == 139) ? 1 : 0;
@@ -1041,6 +1056,8 @@ void settings_init(void)
     }
     log_info("Settings: inicializado com editor de IP manual, teclado OSK e status DHCP ao vivo");
 }
+
+int settings_uses_start(void) { return s_osk_open; }
 
 void settings_update(float dt)
 {
@@ -1294,9 +1311,6 @@ void settings_update(float dt)
                 if (s_ip_edit_target <= 6) {
                     net_manager_reconfigure(cfg->net_mode == 0, cfg->ip_addr, cfg->netmask, cfg->gateway, cfg->dns);
                 }
-                if (s_ip_edit_target <= 6 || s_ip_edit_target == 8) {
-                    opl_smb_sync_network_cfg(NULL);
-                }
             }
 
             s_ip_editor_open = 0;
@@ -1336,13 +1350,7 @@ void settings_update(float dt)
             gfx_set_video_mode(s_vpat_mode);
             sound_play(SFX_MOVE, 70);
         } else if (pad_pressed(PAD_CROSS)) {
-            LauncherConfig *cfg = ini_get();
-            if (cfg) {
-                cfg->video_mode = s_vpat_mode;
-                cfg->boot_video_pending = 0;
-                ini_save(cfg);
-            }
-            sync_video_group_options(s_vpat_mode);
+            app_video_keep(s_vpat_mode); /* o usuario viu o padrao na tela e apertou X */
             s_vpat_active = 0;
             sound_play(SFX_CONFIRM, 90);
             snprintf(s_save_toast, sizeof(s_save_toast), "Salvo: %.38s", gfx_video_mode_name(s_vpat_mode));
@@ -1351,6 +1359,7 @@ void settings_update(float dt)
             LauncherConfig *cfg = ini_get();
             int restore = cfg ? cfg->video_mode : 6;
             gfx_set_video_mode(restore);
+            settings_video_sync();
             s_vpat_active = 0;
             sound_play(SFX_PANEL, 70);
         }
@@ -1362,13 +1371,7 @@ void settings_update(float dt)
         s_res_test_timer -= dt;
         if (pad_pressed(PAD_CROSS)) {
             int chosen = s_max_res_order[s_res_test_idx];
-            LauncherConfig *cfg = ini_get();
-            if (cfg) {
-                cfg->video_mode = chosen;
-                cfg->boot_video_pending = 0;
-                ini_save(cfg);
-            }
-            sync_video_group_options(chosen);
+            app_video_keep(chosen);
             s_res_test_active = 0;
             sound_play(SFX_CONFIRM, 90);
             snprintf(s_save_toast, sizeof(s_save_toast), "Salvo: %.38s", gfx_video_mode_name(chosen));
@@ -1443,6 +1446,43 @@ void settings_update(float dt)
     ConfigItem *cur = get_active_item(s_sel_row);
     if (!cur)
         return;
+
+    /* Resolucao de video: so [X] troca o modo. Ate a 1.0.86 cada toque nas setas ja trocava e gravava: um passo
+     * a mais depois do 720p ia para 1080i, e sem START em 30 s o HUB gravava 480i. */
+    static int s_video_row = 0;
+    int video_row = (s_active_tab == 0 && (cur == &s_tab0_items[2] || cur == &s_tab0_items[3]));
+    if (s_video_row && !video_row)
+        settings_video_sync();
+    s_video_row = video_row;
+    if (video_row) {
+        if (pad_pressed(PAD_CROSS)) {
+            int target = current_selected_video_mode();
+            if (target == gfx_get_video_mode()) {
+                snprintf(s_save_toast, sizeof(s_save_toast), "Este modo ja esta em uso");
+                s_toast_cnt = 90;
+                sound_play(SFX_EDGE, 80);
+            } else {
+                sound_play(SFX_CONFIRM, 85);
+                s_toast_cnt = 0; /* o aviso "Aperte [X]" nao fica por cima da pergunta */
+                app_video_change(target);
+            }
+            return;
+        }
+        int step = pad_pressed(PAD_RIGHT) ? 1 : (pad_pressed(PAD_LEFT) ? -1 : 0);
+        if (step) {
+            if (cur == &s_tab0_items[2]) {
+                sync_video_group_options(s_tab0_items[2].val_idx ? 6 : 7);
+            } else {
+                cur->val_idx = (cur->val_idx + cur->val_count + step) % cur->val_count;
+            }
+            sound_play(SFX_MOVE, 70);
+            if (current_selected_video_mode() != gfx_get_video_mode()) {
+                snprintf(s_save_toast, sizeof(s_save_toast), "Aperte [X] para aplicar este modo");
+                s_toast_cnt = 150;
+            }
+        }
+        return;
+    }
 
     /* Abertura de testes/editores via [X] na Aba 0 (Geral) */
     if (s_active_tab == 0 && cur == &s_tab0_items[4]) {
@@ -1631,21 +1671,13 @@ void settings_update(float dt)
                 }
             }
             cfg->accent_index     = s_tab0_items[1].val_idx;
-            if (cur == &s_tab0_items[2]) {
-                int target_mode = (s_tab0_items[2].val_idx == 1) ? 7 : 6;
-                sync_video_group_options(target_mode);
-                cfg->video_mode = target_mode;
-                gfx_set_video_mode(cfg->video_mode);
-                app_video_confirm_begin(); /* HD/VGA: pede START ou volta para Auto em 15 s */
-            } else if (cur == &s_tab0_items[3]) {
-                cfg->video_mode = current_selected_video_mode();
-                gfx_set_video_mode(cfg->video_mode);
-                app_video_confirm_begin(); /* HD/VGA: pede START ou volta para Auto em 15 s */
-            } else {
-                cfg->video_mode = current_selected_video_mode();
-            }
             cfg->waves_bg         = s_tab0_items[6].val_idx;
             cfg->cover_download   = s_tab0_items[7].val_idx;
+            if (cur == &s_tab0_items[TAB0_MENU480]) {
+                cfg->menu_480p = s_tab0_items[TAB0_MENU480].val_idx == 0;
+                gfx_set_menu480(cfg->menu_480p); /* em 480p a tela ja muda no proximo quadro */
+                log_info("Settings: menu em 480p = %s", cfg->menu_480p ? "inteiro" : "letra grande");
+            }
 
             cfg->smb_proto        = s_tab1_items[0].val_idx;
             cfg->smb_port         = (s_tab1_items[1].val_idx == 1) ? 139 : 445;
@@ -1700,10 +1732,11 @@ void settings_update(float dt)
             i18n_set((LangId)cfg->lang);
             ini_save(cfg);
 
-            /* Se alterou configurações na aba de rede, aplica imediatamente na pilha ps2ip */
+            /* Se alterou configurações na aba de rede, aplica imediatamente na pilha ps2ip. O conf_network.cfg
+             * do OPL nao e gravado aqui: a tela parava por segundos. Ele e atualizado ao abrir o OPL
+             * (sync_opl_network_cfg, em opl_smb.c). */
             if (s_active_tab == 1) {
                 net_manager_reconfigure(cfg->net_mode == 0, cfg->ip_addr, cfg->netmask, cfg->gateway, cfg->dns);
-                opl_smb_sync_network_cfg(NULL);
             }
 
             snprintf(s_save_toast, sizeof(s_save_toast), "Configuracao salva no INI");
@@ -1715,6 +1748,95 @@ void settings_update(float dt)
         if (s_sel_row >= new_count)
             s_sel_row = new_count - 1;
     }
+}
+
+/* Teste de Video: grade, barras de cor, linhas de 1 ponto e amostras de texto */
+static void vpat_draw(void)
+{
+    int gw = gfx_w(), gh = gfx_h();
+    int bar_h = (gh < 500) ? 60 : 96; /* em telas baixas as barras encolhem para os textos caberem */
+
+    gfx_rect(0, 0, gw, gh, 0x0A0C10);
+
+    /* 1. Grade 64px */
+    for (int gx = 0; gx < gw; gx += 64) gfx_rect(gx, 0, 1, gh, 0x222A38);
+    for (int gy = 0; gy < gh; gy += 64) gfx_rect(0, gy, gw, 1, 0x222A38);
+
+    /* 2. Borda overscan externa (0..gw-1, 0..gh-1) + margem segura 32px */
+    gfx_rect(0, 0, gw, 2, 0xFFFFFF);
+    gfx_rect(0, gh - 2, gw, 2, 0xFFFFFF);
+    gfx_rect(0, 0, 2, gh, 0xFFFFFF);
+    gfx_rect(gw - 2, 0, 2, gh, 0xFFFFFF);
+    gfx_rect(32, 32, gw - 64, 1, ACID);
+    gfx_rect(32, gh - 33, gw - 64, 1, ACID);
+    gfx_rect(32, 32, 1, gh - 64, ACID);
+    gfx_rect(gw - 33, 32, 1, gh - 64, ACID);
+
+    /* 3. Barras de cor SMPTE + escala de cinza */
+    static const unsigned k_bars[8] = {
+        0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00,
+        0xFF00FF, 0xFF0000, 0x0000FF, 0x000000
+    };
+    int bw = (gw - 128) / 8;
+    for (int i = 0; i < 8; i++) {
+        gfx_rect(64 + i * bw, 56, bw, bar_h, k_bars[i]);
+    }
+    for (int i = 0; i < 16; i++) {
+        unsigned g = (unsigned)(i * 255 / 15);
+        gfx_rect(64 + i * ((gw - 128) / 16), 60 + bar_h, (gw - 128) / 16, 24, (g << 16) | (g << 8) | g);
+    }
+
+    /* 4. Linhas alternadas de 1px (para verificar tremor de interlace 480i/576i), contadas em linhas da saida */
+    int line_y = bar_h + 108, line_h = (gh < 500) ? 44 : 88, ph = gfx_pix_h();
+    for (int r = line_y * ph / gh; r < (line_y + line_h) * ph / gh; r += 2) {
+        gfx_rect(64, (r * gh + ph / 2) / ph, 420, 1, 0xFFFFFF);
+    }
+    gfx_text(&gfx_font_mono, 64, line_y + line_h + 6, "Linhas 1px alternadas (tremor = interlace)", TEXT2);
+
+    /* 5. Amostras de texto: cabem entre as linhas e as instrucoes, em qualquer altura de tela */
+    int fy = gh - 84; /* as duas linhas de instrucoes ficam acima da margem segura (gh - 33) */
+    int ty = line_y + line_h + 28, left = fy - ty;
+    int full = (left >= 270);
+    int y_ui = ty + (full ? 84 : 36), y_info = y_ui + (full ? 40 : 24), y_mono = y_info + (full ? 32 : 20);
+    char info[96];
+    snprintf(info, sizeof(info), "Modo [%d]: %s", s_vpat_mode, gfx_video_mode_name(s_vpat_mode));
+    gfx_text(&gfx_font_title, 64, full ? ty + 28 : ty, "Titulo (AaBbCc 0123)", TEXT);
+    gfx_text(&gfx_font_ui,    64, y_ui, "Menu: legibilidade de menu e descricoes 0123456789", TEXT);
+    gfx_text(&gfx_font_mono,  64, y_info, info, ACID);
+    gfx_text(&gfx_font_mono,  64, y_mono, "Dados: 192.168.1.100 | mc0:/SYS-CONF/launcher.ini", TEXT2);
+
+    gfx_text(&gfx_font_mono, 64, fy, "[Esq/Dir] Trocar Modo   [X] Salvar   [O] Voltar", ACID);
+    gfx_text(&gfx_font_mono, 64, fy + 22, "Tela apagou? Segure L2+R2+SELECT por 2s: volta para 480p", TEXT2);
+}
+
+/* Teste de Maior Resolucao Possivel: pergunta se a imagem aparece */
+static void res_test_draw(void)
+{
+    int gw = gfx_w(), gh = gfx_h();
+
+    gfx_alpha(0x6C);
+    gfx_rect(0, 0, gw, gh, 0x000000);
+    gfx_alpha(0x80);
+
+    int mw = (gw < 800) ? (gw - 40) : ui_compact() ? 720 : 640, mh = 250;
+    int mx = (gw - mw) / 2, my = (gh - mh) / 2;
+    gfx_rrect(mx, my, mw, mh, 12, PANEL, BG);
+    gfx_rect(mx + 2, my + 2, mw - 4, 2, ACID);
+    ui_text(&gfx_font_ui, mx + 28, my + 24, mw - 56, "TESTE DE MAIOR RESOLUCAO POSSIVEL", ACID);
+
+    int cur_m = s_max_res_order[s_res_test_idx];
+    char mline[96];
+    snprintf(mline, sizeof(mline), "Modo atual (%d/%d): %s", s_res_test_idx + 1, MAX_RES_STEPS, gfx_video_mode_name(cur_m));
+    ui_text(&gfx_font_ui, mx + 28, my + 68, mw - 56, mline, TEXT);
+
+    int secs = (int)ceilf(s_res_test_timer);
+    if (secs < 0) secs = 0;
+    char tline[96];
+    snprintf(tline, sizeof(tline), "Voce ve a imagem com nitidez? Voltando ao menor em %ds...", secs);
+    ui_text_wrap(&gfx_font_ui, mx + 28, my + 108, mw - 56, 24, 2, tline, TEXT2);
+
+    gfx_text(&gfx_font_mono, mx + 28, my + 172, "[X] Confirmar e Salvar como Padrao", ACID);
+    gfx_text(&gfx_font_mono, mx + 28, my + 202, "[O] Nao vejo / Testar proximo menor", TEXT2);
 }
 
 void settings_draw(void)
@@ -1739,61 +1861,11 @@ void settings_draw(void)
 #endif
     char title_buf[64];
     snprintf(title_buf, sizeof(title_buf), compact ? "Configuracoes v%s" : "Configuracoes do Sistema  v%s", APP_VERSION);
-    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? 12 : 34, title_buf, TEXT);
+    gfx_text(&gfx_font_title, compact ? (margin + 42) : 140, compact ? ui_title_y() : 34, title_buf, TEXT);
 
     /* Abas de categorias navegáveis com L1 / R1 */
     int is_curved = theme_is_curved();
-    int tab_x = compact ? (margin + 42) : 140;
-    int tab_y = compact ? 48 : 86;
-    int tab_gap = compact ? 4 : 8;
-    int tab_pad = compact ? 12 : 20;
-    int l1_w = gfx_text_width(&gfx_font_mono, "L1") + (compact ? 8 : 12);
-    if (is_curved) {
-        gfx_rrect(tab_x, tab_y, l1_w, 26, 6, (s_active_tab > 0) ? LABEL : EDGE, (s_active_tab > 0) ? LABEL : EDGE);
-        gfx_rrect(tab_x + 1, tab_y + 1, l1_w - 2, 24, 5, PANEL, PANEL);
-    } else {
-        frame1(tab_x, tab_y, l1_w, 26, (s_active_tab > 0) ? LABEL : EDGE);
-    }
-    gfx_text(&gfx_font_mono, tab_x + (compact ? 4 : 6), tab_y + 5, "L1", (s_active_tab > 0) ? ACID : DIM);
-    tab_x += l1_w + tab_gap;
-
-    for (int t = 0; t < TAB_COUNT; t++) {
-        const char *tname = i18n(s_tab_keys[t]);
-        int tw = gfx_text_width(&gfx_font_ui, tname) + tab_pad;
-        int is_act_tab = (t == s_active_tab);
-
-        if (is_act_tab) {
-            if (is_curved) {
-                theme_halo(tab_x, tab_y, tw, 26, ACID, 13);
-                gfx_rrect(tab_x, tab_y, tw, 26, 13, ACID, ACID);
-            } else {
-                gfx_rect(tab_x, tab_y, tw, 26, ACID);
-            }
-            gfx_text(&gfx_font_ui, tab_x + tab_pad / 2, tab_y + 4, tname, theme_accent_contrast_text());
-        } else {
-            if (is_curved) {
-                gfx_alpha(0x50);
-                gfx_rrect(tab_x, tab_y, tw, 26, 13, PANEL, PANEL);
-                gfx_alpha(0x80);
-                gfx_rrect(tab_x, tab_y, tw, 26, 13, EDGE, EDGE);
-                gfx_rrect(tab_x + 1, tab_y + 1, tw - 2, 24, 12, PANEL, PANEL);
-            } else {
-                gfx_rect(tab_x, tab_y, tw, 26, PANEL);
-                frame1(tab_x, tab_y, tw, 26, EDGE);
-            }
-            gfx_text(&gfx_font_ui, tab_x + tab_pad / 2, tab_y + 4, tname, TEXT2);
-        }
-        tab_x += tw + tab_gap;
-    }
-
-    int r1_w = gfx_text_width(&gfx_font_mono, "R1") + (compact ? 8 : 12);
-    if (is_curved) {
-        gfx_rrect(tab_x, tab_y, r1_w, 26, 6, (s_active_tab < TAB_COUNT - 1) ? LABEL : EDGE, (s_active_tab < TAB_COUNT - 1) ? LABEL : EDGE);
-        gfx_rrect(tab_x + 1, tab_y + 1, r1_w - 2, 24, 5, PANEL, PANEL);
-    } else {
-        frame1(tab_x, tab_y, r1_w, 26, (s_active_tab < TAB_COUNT - 1) ? LABEL : EDGE);
-    }
-    gfx_text(&gfx_font_mono, tab_x + (compact ? 4 : 6), tab_y + 5, "R1", (s_active_tab < TAB_COUNT - 1) ? ACID : DIM);
+    ui_tabs(compact ? (margin + 42) : 140, compact ? 48 : 86, gw - margin, s_tab_keys, TAB_COUNT, s_active_tab, 1);
 
     /* Linha divisora horizontal padrão NULD */
     gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
@@ -1829,17 +1901,17 @@ void settings_draw(void)
             gfx_rect(list_x, list_y + top_h, box_w, 1, EDGE);
         }
 
-        gfx_icon(UI_TROPHY_18, list_x + 20, list_y + 11, 0xFFD54F);
-        gfx_text(&gfx_font_ui, list_x + 48, list_y + 10, "Creditos & Reconhecimento da Comunidade PS2", TEXT);
-
+        int head_y = list_y + (top_h - 22) / 2 + (compact ? 0 : 1); /* texto no meio da barra */
+        gfx_icon(UI_TROPHY_18, list_x + 20, head_y + 1, 0xFFD54F);
         char ver_badge[48];
         snprintf(ver_badge, sizeof(ver_badge), "PS2 HUB v%s", APP_VERSION);
         int vbw = gfx_text_width(&gfx_font_ui, ver_badge);
         int vbx = list_x + box_w - vbw - 26;
         if (is_curved) {
-            gfx_rrect(vbx - 10, list_y + 7, vbw + 20, 26, 13, BG, BG);
+            gfx_rrect(vbx - 10, list_y + (top_h - 26) / 2, vbw + 20, 26, 13, BG, BG);
         }
-        gfx_text(&gfx_font_ui, vbx, list_y + 10, ver_badge, 0xFFD54F);
+        gfx_text(&gfx_font_ui, vbx, head_y, ver_badge, 0xFFD54F);
+        ui_text(&gfx_font_ui, list_x + 48, head_y, vbx - 20 - (list_x + 48), "Creditos & Reconhecimento da Comunidade PS2", TEXT);
 
         /* Subtitulo */
         if (!compact) {
@@ -1851,8 +1923,9 @@ void settings_draw(void)
         int card_gap_x = compact ? 10 : 16;
         int card_gap_y = compact ? 6 : 10;
         int card_w = (box_w - 40 - card_gap_x) / 2;
-        int card_h = compact ? 68 : 78;
-        int grid_start_y = list_y + (compact ? 40 : 75);
+        int card_h = compact ? ((box_h >= 340) ? 80 : 68) : 78;
+        int grid_start_y = list_y + (compact ? 38 : 75);
+        int two_lines = (card_h >= 78); /* a descricao inteira, em duas linhas */
 
         for (int i = 0; i < 6; i++) {
             int col = i % 2;
@@ -1890,21 +1963,20 @@ void settings_draw(void)
             }
 
             int tx = cx + 74;
-            gfx_scissor(tx, row_y, cx + card_w - 10, row_y + card_h);
+            int tw = cx + card_w - 10 - tx;
 
             /* Linha 1: Nome + Funcao/Badge */
-            gfx_text(&gfx_font_ui, tx, row_y + 7, s_credits[i].name, TEXT);
-            int nw = gfx_text_width(&gfx_font_ui, s_credits[i].name);
-            gfx_text(&gfx_font_mono, tx + nw + 10, row_y + 9, s_credits[i].role, 0xFFD54F);
+            int up = two_lines ? 4 : 0; /* com duas linhas de descricao, tudo sobe um pouco */
+            int nw = ui_text(&gfx_font_ui, tx, row_y + 7 - up, tw, s_credits[i].name, TEXT);
+            if (tw - nw - 10 > 60)
+                ui_text(&gfx_font_mono, tx + nw + 10, row_y + 9 - up, tw - nw - 10, s_credits[i].role, 0xFFD54F);
 
             /* Linha 2: URL com icone de rede */
-            gfx_icon(UI_NET_18, tx, row_y + 30, 0x26C6DA);
-            gfx_text(&gfx_font_mono, tx + 22, row_y + 31, s_credits[i].url, 0x26C6DA);
+            gfx_icon(UI_NET_18, tx, row_y + 28 - up, 0x26C6DA);
+            ui_text(&gfx_font_mono, tx + 22, row_y + 29 - up, tw - 22, s_credits[i].url, 0x26C6DA);
 
             /* Linha 3: Descricao */
-            gfx_text(&gfx_font_ui, tx, row_y + 52, s_credits[i].desc, TEXT2);
-
-            gfx_scissor(0, 0, gw - 1, gh - 1);
+            ui_text_wrap(&gfx_font_mono, tx, row_y + (two_lines ? 41 : 46), tw, 16, two_lines ? 2 : 1, s_credits[i].desc, TEXT2);
         }
 
         /* Banner de Tributo no Rodape da Caixa */
@@ -1924,10 +1996,13 @@ void settings_draw(void)
             gfx_rect(list_x + 20, bot_y, 4, bot_h, 0xFFD54F);
         }
 
-        gfx_icon_scaled(UI_SPARKLE_24, list_x + 36, bot_y + 20, 32, 32, 0xFFD54F, ACID);
-        gfx_text(&gfx_font_ui, list_x + 80, bot_y + 18, "Reconhecimento a toda a comunidade homebrew e modding do PlayStation 2", 0xFFD54F);
-        gfx_text(&gfx_font_ui, list_x + 80, bot_y + 46, "Obrigado a cada desenvolvedor, pesquisador e entusiasta que mantem este console lendario ativo!", TEXT);
-        gfx_text(&gfx_font_mono, list_x + 80, bot_y + 76, "PS2 HUB - Open-source project - Viva a comunidade PlayStation 2!", LABEL);
+        gfx_icon_scaled(UI_SPARKLE_24, list_x + 36, bot_y + (compact ? 14 : 20), 32, 32, 0xFFD54F, ACID);
+        int bw_t = box_w - 60 - 24 - 20; /* largura dos textos */
+        ui_text(&gfx_font_ui, list_x + 80, bot_y + (compact ? 6 : 18), bw_t, "Reconhecimento a toda a comunidade homebrew e modding do PlayStation 2", 0xFFD54F);
+        const char *thanks = "Obrigado a cada desenvolvedor, pesquisador e entusiasta que mantem este console lendario ativo!";
+        ui_text(gfx_text_width(&gfx_font_ui, thanks) <= bw_t ? &gfx_font_ui : &gfx_font_mono, /* se nao couber, a letra menor */
+                list_x + 80, bot_y + (compact ? 29 : 46), bw_t, thanks, TEXT);
+        ui_text(&gfx_font_mono, list_x + 80, bot_y + (compact ? 50 : 76), bw_t, "PS2 HUB - Open-source project - Viva a comunidade PlayStation 2!", LABEL);
         }
     } else {
         /* ABAS 0, 1, 2, 3: LISTA DE CONFIGURAÇÕES COM ROLAGEM SUAVE + CARD À DIREITA */
@@ -1938,6 +2013,7 @@ void settings_draw(void)
         if (s_sel_row >= max_visible) {
             top_row = s_sel_row - max_visible + 1;
         }
+        ui_list_bar(list_x + list_w + 6, list_y, max_visible * (row_h + row_gap) - row_gap, count, max_visible, top_row);
 
         for (int v = 0; v < max_visible && (top_row + v) < count; v++) {
             int i = top_row + v;
@@ -1993,17 +2069,16 @@ void settings_draw(void)
             int desc_y = compact ? (iy + 34) : (iy + 46);
             int val_y = compact ? (iy + 21) : (iy + 28);
 
-            /* Rótulo da opção com recorte seguro */
-            int max_text_x = val_x - 28;
-            if (max_text_x < list_x + 120) max_text_x = list_x + 120;
-            gfx_scissor(list_x + 18, iy, max_text_x, iy + row_h);
-            gfx_text(&gfx_font_ui, list_x + 22, lbl_y, r->label, is_sel ? TEXT : TEXT2);
-
-            /* Descrição resumida */
-            char d_short[64];
-            snprintf(d_short, sizeof(d_short), "%.54s", r->desc);
-            gfx_text(&gfx_font_mono, list_x + 22, desc_y, d_short, LABEL);
-            gfx_scissor(0, 0, gw - 1, gh - 1);
+            /* O rótulo e a descrição terminam antes do valor */
+            int text_w = val_x - 28 - (list_x + 22);
+            if (compact && gfx_text_width(&gfx_font_ui, r->label) > text_w) {
+                /* Valor comprido: rótulo em cima e valor embaixo. A descrição fica só no painel da direita */
+                ui_text(&gfx_font_ui, list_x + 22, lbl_y, list_w - 44, r->label, is_sel ? TEXT : TEXT2);
+                val_y = desc_y;
+            } else {
+                ui_text(&gfx_font_ui, list_x + 22, lbl_y, text_w, r->label, is_sel ? TEXT : TEXT2);
+                ui_text(&gfx_font_mono, list_x + 22, desc_y, text_w, r->desc, LABEL);
+            }
 
             if (is_sel) {
                 if ((s_active_tab == 1 || s_active_tab == 2) && r->val_count == 1) {
@@ -2056,10 +2131,12 @@ void settings_draw(void)
             gfx_icon(UI_CHIP_18, det_x + 16, det_y + 9, ACID);
             gfx_text(&gfx_font_ui, det_x + 42, det_y + 8, is_dhcp ? "Rede Local (DHCP Automatico)" : "Rede Local (IP Estatico)", TEXT);
 
-            int dy = det_y + 48;
+            int dy = det_y + (compact ? 43 : 48);
 
             /* Box de resumo dos parâmetros da conexão */
-            int box_h2 = 250;
+            int lh = compact ? 20 : 24;   /* distancia entre linhas */
+            int box_h2 = compact ? 8 * lh + 10 : 250;
+            int val_w = det_w - 130 - 24; /* largura dos valores */
             gfx_rect(det_x + 14, dy, det_w - 28, box_h2, BG);
             frame1(det_x + 14, dy, det_w - 28, box_h2, EDGE);
 
@@ -2071,11 +2148,11 @@ void settings_draw(void)
                 st_color = 0xF87171; /* Vermelho erro */
             }
 
-            int sy2 = dy + 12;
+            int sy2 = dy + (compact ? 5 : 12);
             gfx_text(&gfx_font_mono, det_x + 24, sy2, "STATUS:", LABEL);
-            gfx_text(&gfx_font_mono, det_x + 130, sy2, net_manager_get_status_str(), st_color);
+            ui_text(&gfx_font_mono, det_x + 130, sy2, val_w, net_manager_get_status_str(), st_color);
 
-            sy2 += 24;
+            sy2 += lh;
             gfx_text(&gfx_font_mono, det_x + 24, sy2, is_dhcp ? "IP (DHCP):" : "IP ESTATICO:", LABEL);
             const char *live_ip = net_manager_get_ip();
             if (is_dhcp && !net_manager_is_connected()) {
@@ -2084,21 +2161,21 @@ void settings_draw(void)
                 else if (st == NET_STATE_NO_HARDWARE) live_ip = "(Sem Adaptador)";
                 else live_ip = "(Sem Conexao)";
             }
-            gfx_text(&gfx_font_ui, det_x + 130, sy2 - 2, live_ip, net_manager_is_connected() ? ACID : TEXT);
+            ui_text(&gfx_font_ui, det_x + 130, sy2 - 2, val_w, live_ip, net_manager_is_connected() ? ACID : TEXT);
 
-            sy2 += 24;
+            sy2 += lh;
             gfx_text(&gfx_font_mono, det_x + 24, sy2, "MASCARA:", LABEL);
             gfx_text(&gfx_font_ui,   det_x + 130, sy2 - 2, net_manager_get_netmask(), TEXT);
 
-            sy2 += 24;
+            sy2 += lh;
             gfx_text(&gfx_font_mono, det_x + 24, sy2, "GATEWAY:", LABEL);
             gfx_text(&gfx_font_ui,   det_x + 130, sy2 - 2, net_manager_get_gateway(), TEXT);
 
-            sy2 += 24;
+            sy2 += lh;
             gfx_text(&gfx_font_mono, det_x + 24, sy2, "DNS:", LABEL);
             gfx_text(&gfx_font_ui,   det_x + 130, sy2 - 2, net_manager_get_dns(), TEXT);
 
-            sy2 += 24;
+            sy2 += lh;
             gfx_text(&gfx_font_mono, det_x + 24, sy2, "PING / ICMP:", LABEL);
             if (net_manager_is_connected()) {
                 gfx_text(&gfx_font_mono, det_x + 130, sy2, "[ ATIVO - PING OK ]", ACID);
@@ -2106,86 +2183,70 @@ void settings_draw(void)
                 gfx_text(&gfx_font_mono, det_x + 130, sy2, "[ INATIVO ]", LABEL);
             }
 
-            sy2 += 24;
+            sy2 += lh;
             gfx_text(&gfx_font_mono, det_x + 24, sy2, "ADAPTADOR:", LABEL);
-            gfx_text(&gfx_font_mono, det_x + 130, sy2, "Sony SMAP 10/100 RJ45", TEXT);
+            ui_text(&gfx_font_mono, det_x + 130, sy2, val_w, "Sony SMAP 10/100 RJ45", TEXT);
 
-            sy2 += 24;
+            sy2 += lh;
             gfx_text(&gfx_font_mono, det_x + 24, sy2, "STATUS SMB:", LABEL);
             SmbState smb_st = smb_manager_get_state();
             unsigned int smb_col = (smb_st == SMB_STATE_CONNECTED) ? ACID :
                                    (smb_st == SMB_STATE_CONNECTING || smb_st == SMB_STATE_WAIT_NET) ? 0xFACC15 :
                                    (smb_st == SMB_STATE_OFF) ? LABEL : 0xF87171;
-            gfx_text(&gfx_font_mono, det_x + 130, sy2, smb_manager_get_status_str(), smb_col);
+            ui_text(&gfx_font_mono, det_x + 130, sy2, val_w, smb_manager_get_status_str(), smb_col);
 
-            dy += box_h2 + 14;
+            dy += box_h2 + (compact ? 6 : 14);
             gfx_rect(det_x + 14, dy, det_w - 28, 1, EDGE);
-            dy += 12;
+            dy += compact ? 6 : 12;
 
             /* Detalhe do item em foco dentro de Rede e SMB */
             ConfigItem *sel_item = get_active_item(s_sel_row);
             if (sel_item) {
                 gfx_text(&gfx_font_mono, det_x + 16, dy, "ITEM EM FOCO:", LABEL);
-                dy += 20;
-                gfx_text(&gfx_font_ui,   det_x + 16, dy, sel_item->label, ACID);
+                dy += compact ? 18 : 20;
+                ui_text(&gfx_font_ui,   det_x + 16, dy, det_w - 32, sel_item->label, ACID);
                 dy += 22;
                 gfx_text(&gfx_font_mono, det_x + 16, dy, "VALOR ATUAL:", LABEL);
-                gfx_text(&gfx_font_mono, det_x + 110, dy, sel_item->options[sel_item->val_idx], TEXT);
-                dy += 22;
+                ui_text(&gfx_font_mono, det_x + 120, dy, det_w - 120 - 16, sel_item->options[sel_item->val_idx], TEXT);
+                dy += compact ? 20 : 22;
 
-                char l1[45] = {0}, l2[45] = {0};
-                snprintf(l1, sizeof(l1), "%.38s", sel_item->desc);
-                if (strlen(sel_item->desc) > 38) snprintf(l2, sizeof(l2), "%.38s", sel_item->desc + 38);
-                gfx_text(&gfx_font_ui, det_x + 16, dy, l1, TEXT2);
-                if (l2[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 20, l2, TEXT2);
+                /* A descrição usa as linhas que couberem até o fim do painel */
+                int dl = compact ? 21 : 20;
+                ui_text_wrap(&gfx_font_ui, det_x + 16, dy, det_w - 32, dl, (det_y + det_h - 4 - dy) / dl, sel_item->desc, TEXT2);
             }
         } else {
             /* DEMAIS ABAS (0, 2, 3): PAINEL EXPLICATIVO PADRÃO */
             ConfigItem *sel_item = get_active_item(s_sel_row);
             if (sel_item) {
                 gfx_icon(UI_GEAR_18, det_x + 16, det_y + 9, ACID);
-                gfx_text(&gfx_font_ui, det_x + 42, det_y + 8, sel_item->label, TEXT);
+                ui_text(&gfx_font_ui, det_x + 42, det_y + 8, det_w - 42 - 12, sel_item->label, TEXT);
 
-                int dy = det_y + 54;
+                int dy = det_y + (compact ? 48 : 54);
                 gfx_text(&gfx_font_mono, det_x + 16, dy, "VALOR ATUAL:", LABEL);
                 dy += 24;
-                gfx_text(&gfx_font_ui,   det_x + 16, dy, sel_item->options[sel_item->val_idx], ACID);
+                /* Valor comprido usa duas linhas */
+                dy += 22 * (ui_text_wrap(&gfx_font_ui, det_x + 16, dy, det_w - 32, 22, 2,
+                                         sel_item->options[sel_item->val_idx], ACID) - 1);
 
-                dy += 36;
+                dy += compact ? 32 : 36;
                 gfx_rect(det_x + 16, dy, det_w - 32, 1, EDGE);
 
-                dy += 18;
+                dy += compact ? 12 : 18;
                 gfx_text(&gfx_font_mono, det_x + 16, dy, "DESCRICAO DETALHADA:", LABEL);
                 dy += 26;
 
-                char l1[45] = {0}, l2[45] = {0}, l3[45] = {0};
-                int len = strlen(sel_item->desc);
-                snprintf(l1, sizeof(l1), "%.40s", sel_item->desc);
-                if (len > 40) snprintf(l2, sizeof(l2), "%.40s", sel_item->desc + 40);
-                if (len > 80) snprintf(l3, sizeof(l3), "%.40s", sel_item->desc + 80);
-
-                gfx_text(&gfx_font_ui, det_x + 16, dy, l1, TEXT);
-                if (l2[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 24, l2, TEXT);
-                if (l3[0]) gfx_text(&gfx_font_ui, det_x + 16, dy + 48, l3, TEXT);
+                int dl = compact ? 22 : 24;
+                int wy = dy + dl * ui_text_wrap(&gfx_font_ui, det_x + 16, dy, det_w - 32, dl, 6, sel_item->desc, TEXT);
 
                 if (s_active_tab == 3 && (s_sel_row == 7 || s_sel_row == 8)) {
-                    const char *warn = i18n("gsm.warn_short");
-                    int wlen = (int)strlen(warn);
-                    int wy = dy + 82;
-                    char w1[45] = {0}, w2[45] = {0}, w3[45] = {0}, w4[45] = {0};
-                    snprintf(w1, sizeof(w1), "%.40s", warn);
-                    if (wlen > 40)  snprintf(w2, sizeof(w2), "%.40s", warn + 40);
-                    if (wlen > 80)  snprintf(w3, sizeof(w3), "%.40s", warn + 80);
-                    if (wlen > 120) snprintf(w4, sizeof(w4), "%.40s", warn + 120);
-                    gfx_text(&gfx_font_mono, det_x + 16, wy,      w1, 0xFFCA28);
-                    if (w2[0]) gfx_text(&gfx_font_mono, det_x + 16, wy + 18, w2, 0xFFCA28);
-                    if (w3[0]) gfx_text(&gfx_font_mono, det_x + 16, wy + 36, w3, 0xFFCA28);
-                    if (w4[0]) gfx_text(&gfx_font_mono, det_x + 16, wy + 54, w4, 0xFFCA28);
+                    wy += 10;
+                    wy += 18 * ui_text_wrap(&gfx_font_mono, det_x + 16, wy, det_w - 32, 18, (det_y + det_h - 6 - wy) / 18,
+                                            i18n("gsm.warn_short"), 0xFFCA28);
                 }
 
-                if (theme_is_sly_cooper()) {
+                int my = det_y + (compact ? det_h - 30 : 350); /* centro da mascara */
+                if (theme_is_sly_cooper() && wy < my - 38) {
                     int mx = det_x + det_w / 2;
-                    int my = det_y + 350;
                     /* Máscara Sly Cooper estilizada em alta precisão */
                     gfx_alpha(0x60);
                     gfx_rect(mx - 48, my - 24, 96, 48, 0x08152E);
@@ -2234,7 +2295,7 @@ void settings_draw(void)
         gfx_rect(mx, my + top_mh, mw, 1, ACID);
 
         gfx_icon(UI_CHIP_18, mx + 20, my + 12, ACID);
-        gfx_text(&gfx_font_title, mx + 50, my + 8, title, TEXT);
+        ui_bar_head(mx + 50, my, top_mh, mw - 50 - 20, title, TEXT);
 
         /* Desenho dos 4 octetos [AAA] . [BBB] . [CCC] . [DDD] */
         int box_w3 = 90, box_h3 = 54;
@@ -2288,12 +2349,14 @@ void settings_draw(void)
         int w_cancel  = 26 + 10 + lw_cancel;
 
         int total_hw = w_dpad + 28 + w_lr + 28 + w_save + 28 + w_cancel;
+        int show_lr = (total_hw <= mw - 20); /* em telas estreitas sai a dica menos importante */
+        if (!show_lr) total_hw -= w_lr + 28;
         int cur_hx = mx + (mw + total_hw) / 2;
         int hy = my + mh - 38;
 
         cur_hx = hint_btn_at(cur_hx, hy, UI_CIRCLE_14, NULL, lbl_cancel);
         cur_hx = hint_btn_at(cur_hx, hy, UI_CROSS_14, NULL, lbl_save);
-        cur_hx = hint_btn_at(cur_hx, hy, -1, "L1/R1", lbl_lr);
+        if (show_lr) cur_hx = hint_btn_at(cur_hx, hy, -1, "L1/R1", lbl_lr);
         hint_btn_at(cur_hx, hy, -1, "D-Pad", lbl_dpad);
     }
 
@@ -2304,78 +2367,12 @@ void settings_draw(void)
     }
 
     if (s_vpat_active) {
-        gfx_rect(0, 0, gw, gh, 0x0A0C10);
-
-        /* 1. Grade 64px */
-        for (int gx = 0; gx < gw; gx += 64) gfx_rect(gx, 0, 1, gh, 0x222A38);
-        for (int gy = 0; gy < gh; gy += 64) gfx_rect(0, gy, gw, 1, 0x222A38);
-
-        /* 2. Borda overscan externa (0..gw-1, 0..gh-1) + margem segura 32px */
-        gfx_rect(0, 0, gw, 2, 0xFFFFFF);
-        gfx_rect(0, gh - 2, gw, 2, 0xFFFFFF);
-        gfx_rect(0, 0, 2, gh, 0xFFFFFF);
-        gfx_rect(gw - 2, 0, 2, gh, 0xFFFFFF);
-        gfx_rect(32, 32, gw - 64, 1, ACID);
-        gfx_rect(32, gh - 33, gw - 64, 1, ACID);
-        gfx_rect(32, 32, 1, gh - 64, ACID);
-        gfx_rect(gw - 33, 32, 1, gh - 64, ACID);
-
-        /* 3. Barras de cor SMPTE + escala de cinza */
-        static const unsigned k_bars[8] = {
-            0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00,
-            0xFF00FF, 0xFF0000, 0x0000FF, 0x000000
-        };
-        int bw = (gw - 128) / 8;
-        for (int i = 0; i < 8; i++) {
-            gfx_rect(64 + i * bw, 56, bw, 96, k_bars[i]);
-        }
-        for (int i = 0; i < 16; i++) {
-            unsigned g = (unsigned)(i * 255 / 15);
-            gfx_rect(64 + i * ((gw - 128) / 16), 156, (gw - 128) / 16, 24, (g << 16) | (g << 8) | g);
-        }
-
-        /* 4. Linhas alternadas de 1px (para verificar tremor de interlace 480i/576i) */
-        for (int ly = 204; ly < 292; ly += 2) {
-            gfx_rect(64, ly, 420, 1, 0xFFFFFF);
-        }
-        gfx_text(&gfx_font_mono, 64, 298, "Linhas 1px alternadas (tremor = interlace)", TEXT2);
-
-        /* 5. Amostras de texto em varios tamanhos */
-        char info[96];
-        snprintf(info, sizeof(info), "Modo [%d]: %s", s_vpat_mode, gfx_video_mode_name(s_vpat_mode));
-        gfx_text(&gfx_font_title, 64, 348, "Titulo 38px (AaBbCc 0123)", TEXT);
-        gfx_text(&gfx_font_ui,    64, 404, "UI 17px: Legibilidade de menu e descricoes 0123456789", TEXT);
-        gfx_text(&gfx_font_mono,  64, 444, info, ACID);
-        gfx_text(&gfx_font_mono,  64, 476, "Mono 14px: 192.168.1.100 | mc0:/SYS-CONF/launcher.ini", TEXT2);
-
-        gfx_text(&gfx_font_mono, 64, gh - 72, "[Esq/Dir] Trocar Modo   [X] Salvar   [O] Voltar", ACID);
+        vpat_draw();
         return;
     }
 
     if (s_res_test_active) {
-        gfx_alpha(0x6C);
-        gfx_rect(0, 0, gw, gh, 0x000000);
-        gfx_alpha(0x80);
-
-        int mw = (gw < 720) ? (gw - 40) : 640, mh = 250;
-        int mx = (gw - mw) / 2, my = (gh - mh) / 2;
-        gfx_rrect(mx, my, mw, mh, 12, PANEL, BG);
-        gfx_rect(mx + 2, my + 2, mw - 4, 2, ACID);
-        gfx_text(&gfx_font_ui, mx + 28, my + 24, "TESTE DE MAIOR RESOLUCAO POSSIVEL", ACID);
-
-        int cur_m = s_max_res_order[s_res_test_idx];
-        char mline[96];
-        snprintf(mline, sizeof(mline), "Modo atual (%d/%d): %s", s_res_test_idx + 1, MAX_RES_STEPS, gfx_video_mode_name(cur_m));
-        gfx_text(&gfx_font_ui, mx + 28, my + 68, mline, TEXT);
-
-        int secs = (int)ceilf(s_res_test_timer);
-        if (secs < 0) secs = 0;
-        char tline[96];
-        snprintf(tline, sizeof(tline), "Voce ve a imagem com nitidez? Voltando ao menor em %ds...", secs);
-        gfx_text(&gfx_font_ui, mx + 28, my + 108, tline, TEXT2);
-
-        gfx_text(&gfx_font_mono, mx + 28, my + 172, "[X] Confirmar e Salvar como Padrao", ACID);
-        gfx_text(&gfx_font_mono, mx + 28, my + 202, "[O] Nao vejo / Testar proximo menor", TEXT2);
+        res_test_draw();
         return;
     }
 
@@ -2413,7 +2410,7 @@ void settings_draw(void)
         };
         const char *title = (s_osk_target >= 0 && s_osk_target <= 6) ? osk_titles[s_osk_target] : "Teclado Virtual";
         gfx_icon(UI_CHIP_18, dx + 20, dy + 11, ACID);
-        gfx_text(&gfx_font_title, dx + 50, dy + 8, title, TEXT);
+        ui_bar_head(dx + 50, dy, top_dh, dw - 50 - 20, title, TEXT);
 
         /* Caixa de texto de entrada */
         int ib_x = dx + 24;
@@ -2422,16 +2419,6 @@ void settings_draw(void)
         int ib_h = 40;
         gfx_rect(ib_x, ib_y, ib_w, ib_h, BG);
         frame1(ib_x, ib_y, ib_w, ib_h, ACID);
-
-        /* Texto digitado */
-        gfx_text(&gfx_font_ui, ib_x + 14, ib_y + 8, s_osk_text, TEXT);
-
-        /* Cursor de texto */
-        char prefix[64];
-        strncpy(prefix, s_osk_text, s_osk_cur);
-        prefix[s_osk_cur] = '\0';
-        int cur_x = ib_x + 14 + gfx_text_width(&gfx_font_ui, prefix);
-        gfx_rect(cur_x, ib_y + 8, 2, 24, ACID);
 
         /* Contador de caracteres à direita */
         char cnt_str[16];
@@ -2444,6 +2431,18 @@ void settings_draw(void)
         snprintf(cnt_str, sizeof(cnt_str), "[%d/%d]", s_osk_len, max_len);
         int cw = gfx_text_width(&gfx_font_mono, cnt_str);
         gfx_text(&gfx_font_mono, ib_x + ib_w - 14 - cw, ib_y + 10, cnt_str, LABEL);
+
+        /* Texto digitado: se for mais comprido que a caixa, anda para o cursor continuar visivel */
+        char prefix[sizeof(s_osk_text)];
+        memcpy(prefix, s_osk_text, s_osk_cur);
+        prefix[s_osk_cur] = '\0';
+        int pw = gfx_text_width(&gfx_font_ui, prefix);
+        int vw = ib_w - 28 - cw - 14;                 /* largura livre ate o contador */
+        int off = (pw > vw - 4) ? pw - (vw - 4) : 0;
+        gfx_scissor(ib_x + 12, ib_y + 1, ib_x + 14 + vw, ib_y + ib_h - 2);
+        gfx_text(&gfx_font_ui, ib_x + 14 - off, ib_y + 8, s_osk_text, TEXT);
+        gfx_scissor(0, 0, gw - 1, gh - 1);
+        gfx_rect(ib_x + 14 + pw - off, ib_y + 8, 2, 24, ACID); /* cursor */
 
         /* Matriz de teclas (Linhas 0 a 3) */
         int gap_x = (dw < 700) ? 4 : 6;
@@ -2511,11 +2510,12 @@ void settings_draw(void)
     /* 6. Notificação de salvamento Toast */
     if (s_toast_cnt > 0) {
         int tw = gfx_text_width(&gfx_font_ui, s_save_toast) + 40;
+        if (tw > gw - 32) tw = gw - 32;
         int tx_pos = (gw - tw) / 2;
         int toast_y = footer_y - 42;
         gfx_rect(tx_pos, toast_y, tw, 36, PANEL);
         frame1(tx_pos, toast_y, tw, 36, ACID);
-        gfx_text(&gfx_font_ui, tx_pos + 20, toast_y + 8, s_save_toast, TEXT);
+        ui_text(&gfx_font_ui, tx_pos + 20, toast_y + 8, tw - 40, s_save_toast, TEXT);
     }
 
     /* 7. Rodapé */
@@ -2529,183 +2529,12 @@ void settings_draw(void)
             /* Golden corner wing accents */
             gfx_rect(margin, footer_y, 120, 2, 0xFFCC00);
             gfx_rect(gw - margin - 120, footer_y, 120, 2, 0xFFCC00);
-
-            if (!compact) {
-                /* Central Emblem: Golden Sly Mask Badge + "SLY COOPER — MASTER THIEF EDITION" */
-                int tw_sly = gfx_text_width(&gfx_font_mono, "SLY COOPER — MASTER THIEF EDITION");
-                int bx = (gw - tw_sly) / 2;
-                gfx_rect(bx - 18, footer_y + 24, 10, 2, 0xFFCC00);
-                gfx_rect(bx + tw_sly + 8, footer_y + 24, 10, 2, 0xFFCC00);
-                gfx_text(&gfx_font_mono, bx, footer_y + 20, "SLY COOPER — MASTER THIEF EDITION", 0xFFCC00);
-            }
         } else {
             gfx_alpha(0x60);
             gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
             gfx_alpha(0x80);
             gfx_rect(0, footer_y, gw, 1, EDGE);
         }
-    }
-
-    if (s_sadj_active) {
-        sadj_draw();
-        return;
-    }
-
-    if (s_vpat_active) {
-        gfx_rect(0, 0, gw, gh, 0x0A0C10);
-
-        /* 1. Grade 64px */
-        for (int gx = 0; gx < gw; gx += 64) gfx_rect(gx, 0, 1, gh, 0x222A38);
-        for (int gy = 0; gy < gh; gy += 64) gfx_rect(0, gy, gw, 1, 0x222A38);
-
-        /* 2. Borda overscan externa (0..gw-1, 0..gh-1) + margem segura 32px */
-        gfx_rect(0, 0, gw, 2, 0xFFFFFF);
-        gfx_rect(0, gh - 2, gw, 2, 0xFFFFFF);
-        gfx_rect(0, 0, 2, gh, 0xFFFFFF);
-        gfx_rect(gw - 2, 0, 2, gh, 0xFFFFFF);
-        gfx_rect(32, 32, gw - 64, 1, ACID);
-        gfx_rect(32, gh - 33, gw - 64, 1, ACID);
-        gfx_rect(32, 32, 1, gh - 64, ACID);
-        gfx_rect(gw - 33, 32, 1, gh - 64, ACID);
-
-        /* 3. Barras de cor SMPTE + escala de cinza */
-        static const unsigned k_bars[8] = {
-            0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00,
-            0xFF00FF, 0xFF0000, 0x0000FF, 0x000000
-        };
-        int bw = (gw - 128) / 8;
-        for (int i = 0; i < 8; i++) {
-            gfx_rect(64 + i * bw, 56, bw, 96, k_bars[i]);
-        }
-        for (int i = 0; i < 16; i++) {
-            unsigned g = (unsigned)(i * 255 / 15);
-            gfx_rect(64 + i * ((gw - 128) / 16), 156, (gw - 128) / 16, 24, (g << 16) | (g << 8) | g);
-        }
-
-        /* 4. Linhas alternadas de 1px (para verificar tremor de interlace 480i/576i) */
-        for (int ly = 204; ly < 292; ly += 2) {
-            gfx_rect(64, ly, 420, 1, 0xFFFFFF);
-        }
-        gfx_text(&gfx_font_mono, 64, 298, "Linhas 1px alternadas (tremor = interlace)", TEXT2);
-
-        /* 5. Amostras de texto em varios tamanhos */
-        char info[96];
-        snprintf(info, sizeof(info), "Modo [%d]: %s", s_vpat_mode, gfx_video_mode_name(s_vpat_mode));
-        gfx_text(&gfx_font_title, 64, 348, "Titulo 38px (AaBbCc 0123)", TEXT);
-        gfx_text(&gfx_font_ui,    64, 404, "UI 17px: Legibilidade de menu e descricoes 0123456789", TEXT);
-        gfx_text(&gfx_font_mono,  64, 444, info, ACID);
-        gfx_text(&gfx_font_mono,  64, 476, "Mono 14px: 192.168.1.100 | mc0:/SYS-CONF/launcher.ini", TEXT2);
-
-        gfx_text(&gfx_font_mono, 64, gh - 72, "[Esq/Dir] Trocar Modo   [X] Salvar   [O] Voltar", ACID);
-        return;
-    }
-
-    if (s_res_test_active) {
-        gfx_alpha(0x6C);
-        gfx_rect(0, 0, gw, gh, 0x000000);
-        gfx_alpha(0x80);
-
-        int mw = (gw < 720) ? (gw - 40) : 640, mh = 250;
-        int mx = (gw - mw) / 2, my = (gh - mh) / 2;
-        gfx_rrect(mx, my, mw, mh, 12, PANEL, BG);
-        gfx_rect(mx + 2, my + 2, mw - 4, 2, ACID);
-        gfx_text(&gfx_font_ui, mx + 28, my + 24, "TESTE DE MAIOR RESOLUCAO POSSIVEL", ACID);
-
-        int cur_m = s_max_res_order[s_res_test_idx];
-        char mline[96];
-        snprintf(mline, sizeof(mline), "Modo atual (%d/%d): %s", s_res_test_idx + 1, MAX_RES_STEPS, gfx_video_mode_name(cur_m));
-        gfx_text(&gfx_font_ui, mx + 28, my + 68, mline, TEXT);
-
-        int secs = (int)ceilf(s_res_test_timer);
-        if (secs < 0) secs = 0;
-        char tline[96];
-        snprintf(tline, sizeof(tline), "Voce ve a imagem com nitidez? Voltando ao menor em %ds...", secs);
-        gfx_text(&gfx_font_ui, mx + 28, my + 108, tline, TEXT2);
-
-        gfx_text(&gfx_font_mono, mx + 28, my + 172, "[X] Confirmar e Salvar como Padrao", ACID);
-        gfx_text(&gfx_font_mono, mx + 28, my + 202, "[O] Nao vejo / Testar proximo menor", TEXT2);
-        return;
-    }
-
-    if (s_sadj_active) {
-        sadj_draw();
-        return;
-    }
-
-    if (s_vpat_active) {
-        gfx_rect(0, 0, gw, gh, 0x0A0C10);
-
-        /* 1. Grade 64px */
-        for (int gx = 0; gx < gw; gx += 64) gfx_rect(gx, 0, 1, gh, 0x222A38);
-        for (int gy = 0; gy < gh; gy += 64) gfx_rect(0, gy, gw, 1, 0x222A38);
-
-        /* 2. Borda overscan externa (0..gw-1, 0..gh-1) + margem segura 32px */
-        gfx_rect(0, 0, gw, 2, 0xFFFFFF);
-        gfx_rect(0, gh - 2, gw, 2, 0xFFFFFF);
-        gfx_rect(0, 0, 2, gh, 0xFFFFFF);
-        gfx_rect(gw - 2, 0, 2, gh, 0xFFFFFF);
-        gfx_rect(32, 32, gw - 64, 1, ACID);
-        gfx_rect(32, gh - 33, gw - 64, 1, ACID);
-        gfx_rect(32, 32, 1, gh - 64, ACID);
-        gfx_rect(gw - 33, 32, 1, gh - 64, ACID);
-
-        /* 3. Barras de cor SMPTE + escala de cinza */
-        static const unsigned k_bars[8] = {
-            0xFFFFFF, 0xFFFF00, 0x00FFFF, 0x00FF00,
-            0xFF00FF, 0xFF0000, 0x0000FF, 0x000000
-        };
-        int bw = (gw - 128) / 8;
-        for (int i = 0; i < 8; i++) {
-            gfx_rect(64 + i * bw, 56, bw, 96, k_bars[i]);
-        }
-        for (int i = 0; i < 16; i++) {
-            unsigned g = (unsigned)(i * 255 / 15);
-            gfx_rect(64 + i * ((gw - 128) / 16), 156, (gw - 128) / 16, 24, (g << 16) | (g << 8) | g);
-        }
-
-        /* 4. Linhas alternadas de 1px (para verificar tremor de interlace 480i/576i) */
-        for (int ly = 204; ly < 292; ly += 2) {
-            gfx_rect(64, ly, 420, 1, 0xFFFFFF);
-        }
-        gfx_text(&gfx_font_mono, 64, 298, "Linhas 1px alternadas (tremor = interlace)", TEXT2);
-
-        /* 5. Amostras de texto em varios tamanhos */
-        char info[96];
-        snprintf(info, sizeof(info), "Modo [%d]: %s", s_vpat_mode, gfx_video_mode_name(s_vpat_mode));
-        gfx_text(&gfx_font_title, 64, 348, "Titulo 38px (AaBbCc 0123)", TEXT);
-        gfx_text(&gfx_font_ui,    64, 404, "UI 17px: Legibilidade de menu e descricoes 0123456789", TEXT);
-        gfx_text(&gfx_font_mono,  64, 444, info, ACID);
-        gfx_text(&gfx_font_mono,  64, 476, "Mono 14px: 192.168.1.100 | mc0:/SYS-CONF/launcher.ini", TEXT2);
-
-        gfx_text(&gfx_font_mono, 64, gh - 72, "[Esq/Dir] Trocar Modo   [X] Salvar   [O] Voltar", ACID);
-        return;
-    }
-
-    if (s_res_test_active) {
-        gfx_alpha(0x6C);
-        gfx_rect(0, 0, gw, gh, 0x000000);
-        gfx_alpha(0x80);
-
-        int mw = (gw < 720) ? (gw - 40) : 640, mh = 250;
-        int mx = (gw - mw) / 2, my = (gh - mh) / 2;
-        gfx_rrect(mx, my, mw, mh, 12, PANEL, BG);
-        gfx_rect(mx + 2, my + 2, mw - 4, 2, ACID);
-        gfx_text(&gfx_font_ui, mx + 28, my + 24, "TESTE DE MAIOR RESOLUCAO POSSIVEL", ACID);
-
-        int cur_m = s_max_res_order[s_res_test_idx];
-        char mline[96];
-        snprintf(mline, sizeof(mline), "Modo atual (%d/%d): %s", s_res_test_idx + 1, MAX_RES_STEPS, gfx_video_mode_name(cur_m));
-        gfx_text(&gfx_font_ui, mx + 28, my + 68, mline, TEXT);
-
-        int secs = (int)ceilf(s_res_test_timer);
-        if (secs < 0) secs = 0;
-        char tline[96];
-        snprintf(tline, sizeof(tline), "Voce ve a imagem com nitidez? Voltando ao menor em %ds...", secs);
-        gfx_text(&gfx_font_ui, mx + 28, my + 108, tline, TEXT2);
-
-        gfx_text(&gfx_font_mono, mx + 28, my + 172, "[X] Confirmar e Salvar como Padrao", ACID);
-        gfx_text(&gfx_font_mono, mx + 28, my + 202, "[O] Nao vejo / Testar proximo menor", TEXT2);
-        return;
     }
 
     if (s_osk_open) {
@@ -2729,24 +2558,35 @@ void settings_draw(void)
     int rx = gw - margin;
     rx = hint_btn(rx, -1, "L1/R1", i18n("hint.switch_tab"));
     rx = hint_btn(rx, UI_CIRCLE_14, NULL, i18n("hint.back"));
+    int left = margin;
     if (s_active_tab != 4) {
         ConfigItem *cur_item = get_active_item(s_sel_row);
+        const char *act;
         if (cur_item && cur_item->val_count == 1) {
             if (cur_item == &s_tab1_items[8] && s_tab1_items[7].val_idx == 1) {
-                hint_btn(rx, UI_CROSS_14, NULL, i18n("hint.type_name"));
+                act = "hint.type_name";
             } else if (cur_item == &s_tab1_items[9]  || cur_item == &s_tab1_items[11] ||
                        cur_item == &s_tab1_items[12] || cur_item == &s_tab2_items[4]  ||
                        cur_item == &s_tab2_items[5]  || cur_item == &s_tab2_items[6]) {
-                hint_btn(rx, UI_CROSS_14, NULL, i18n("hint.type_text"));
-            } else {
-                hint_btn(rx, UI_CROSS_14, NULL, i18n("hint.edit_octets"));
+                act = "hint.type_text";
+            } else if (s_active_tab == 1 || s_active_tab == 2) {
+                act = "hint.edit_octets";
+            } else { /* o unico idioma nao tem o que escolher; os outros itens de um valor so abrem uma tela */
+                act = (cur_item == &s_tab0_items[0]) ? NULL : "hint.open";
             }
         } else {
-            hint_btn(rx, UI_CROSS_14, NULL, i18n("hint.change"));
+            /* as setas escolhem e o [X] aplica: modo de video e instalacao do boot no Memory Card */
+            int by_x = (cur_item == &s_tab0_items[2] || cur_item == &s_tab0_items[3] || cur_item == &s_tab3_items[5]);
+            act = by_x ? "hint.apply" : "hint.change";
         }
+        if (act)
+            rx = hint_btn(rx, UI_CROSS_14, NULL, i18n(act));
         if (gw >= 800) {
             int dpad_w = gfx_text_width(&gfx_font_mono, "D-Pad") + 16 + 10 + gfx_text_width(&gfx_font_ui, i18n("hint.navigate"));
             hint_btn(margin + dpad_w, -1, "D-Pad", i18n("hint.navigate"));
+            left = margin + dpad_w;
         }
     }
+    if (theme_is_sly_cooper() && !compact)
+        ui_sly_emblem(left, rx, footer_y + 20);
 }

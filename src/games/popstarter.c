@@ -1,15 +1,18 @@
 #include "games/popstarter.h"
+#include "games/launch.h"
+#include "loader.h"
 #include "sound/sound.h"
+#include "ui/ui_text.h"
 #include "gfx/gfx.h"
 #include "gfx/ui_data.h"
 #include "gfx/theme.h"
 #include "input/pad.h"
 #include "util/log.h"
 #include "util/ini.h"
+#include "util/watchdog.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
 #include "fs/hdd_manager.h"
-#include "fs/boot_installer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -261,9 +264,9 @@ void popstarter_show_error_modal(const char *title, const char *msg)
         gfx_rect(mx, my, mw, 40, BG);
         gfx_rect(mx, my + 40, mw, 1, 0xFF5252);
         gfx_icon(UI_CHIP_18, mx + 16, my + 11, 0xFF5252);
-        gfx_text(&gfx_font_title, mx + 46, my + 8, title ? title : "Aviso POPS", TEXT);
+        ui_head(mx + 46, my + 8, mw - 60, title ? title : "Aviso POPS", TEXT);
 
-        gfx_text(&gfx_font_ui, mx + 30, my + 72, msg ? msg : "Erro desconhecido", 0xFF9FB0);
+        ui_text_wrap(&gfx_font_ui, mx + 30, my + 62, mw - 60, 24, 3, msg ? msg : "Erro desconhecido", 0xFF9FB0);
 
         gfx_rect(mx + 20, my + 140, mw - 40, 1, EDGE);
         gfx_text(&gfx_font_mono, mx + 30, my + 160, "Pressione [X] ou [O] para voltar ao Hub", LABEL);
@@ -308,17 +311,17 @@ int popstarter_show_debug_screen(const char *real_elf, const char *fake_argv, co
         gfx_rect(mx, my, mw, 40, BG);
         gfx_rect(mx, my + 40, mw, 1, ACID);
         gfx_icon(UI_CHIP_18, mx + 16, my + 11, ACID);
-        gfx_text(&gfx_font_title, mx + 46, my + 8, "DEPURACAO POPSTARTER (PLANO A)", ACID);
+        ui_head(mx + 46, my + 8, mw - 56, "DEPURACAO POPSTARTER (PLANO A)", ACID);
 
         int y = my + 54;
         gfx_text(&gfx_font_mono, mx + 24, y, "EXECUTAVEL REAL CARREGADO (EE):", LABEL);
         y += 22;
-        gfx_text(&gfx_font_mono, mx + 36, y, real_elf ? real_elf : "", TEXT);
+        ui_path(&gfx_font_mono, mx + 36, y, mw - 60, real_elf ? real_elf : "", TEXT);
 
         y += 32;
         gfx_text(&gfx_font_mono, mx + 24, y, "ARGUMENTO PASSADO AO POPSTARTER (ARGV[0] FICTICIO):", LABEL);
         y += 22;
-        gfx_text(&gfx_font_mono, mx + 36, y, fake_argv ? fake_argv : "", 0x4ADE80);
+        ui_path(&gfx_font_mono, mx + 36, y, mw - 60, fake_argv ? fake_argv : "", 0x4ADE80);
 
         y += 32;
         gfx_text(&gfx_font_mono, mx + 24, y, "ARQUIVOS DE SUPORTE NECESSARIOS:", LABEL);
@@ -328,12 +331,12 @@ int popstarter_show_debug_screen(const char *real_elf, const char *fake_argv, co
                  v->pops_elf_ok ? "OK" : "FALTA",
                  v->ioprp_ok ? "OK" : "FALTA",
                  v->pops_iox_ok ? "OK" : (v->has_wrong_pak ? "RENOMEAR!" : "FALTA"));
-        gfx_text(&gfx_font_mono, mx + 36, y, st_buf, TEXT2);
+        ui_text(&gfx_font_mono, mx + 36, y, mw - 60, st_buf, TEXT2);
 
         y += 32;
         gfx_text(&gfx_font_mono, mx + 24, y, "METODO DE CARREGAMENTO:", LABEL);
         y += 22;
-        gfx_text(&gfx_font_mono, mx + 36, y, "Plano A ativado: Zero copias de ELF em disco. Lançamento direto com argv[0].", TEXT);
+        ui_text(&gfx_font_mono, mx + 36, y, mw - 60, "Plano A ativado: Zero copias de ELF em disco. Lançamento direto com argv[0].", TEXT);
 
         /* Rodapé com botões de confirmação */
         gfx_rect(mx + 20, my + mh - 54, mw - 40, 1, EDGE);
@@ -438,24 +441,14 @@ int popstarter_launch(const GameItem *game)
         }
     }
 
-    /* 7. Garante instalação do stub no Memory Card (mc0:/BOOT/BOOT.ELF) para o atalho de retorno */
-    if (!boot_installer_is_installed(0)) {
-        log_info("POPStarter: instalando stub mc0:/BOOT/BOOT.ELF para garantir retorno com L2+R2+START+SELECT...");
-        boot_installer_install(0, 1, 1, NULL, 0);
-    }
+    /* 7. Mensagem, tarefas de fundo paradas e programa de volta ao HUB no memory card (retorno do POPS com
+     * L2+R2+START+SELECT) */
+    static const char starting[] = "INICIANDO PLAYSTATION (POPS)...";
+    launch_show(game->title, starting);
+    launch_stop_tasks("POPStarter");
+    launch_prepare_return(game->title, starting);
 
-    /* 8. Feedback visual na tela */
-    gfx_begin();
-    gfx_rect(0, 0, gfx_w(), gfx_h(), BG);
-    int tw = gfx_text_width(&gfx_font_title, game->title);
-    gfx_text(&gfx_font_title, (gfx_w() - tw) / 2, gfx_h() * 300 / GFX_H, game->title, TEXT);
-    const char *st_msg = "INICIANDO PLAYSTATION (POPS)...";
-    int sw = gfx_text_width(&gfx_font_mono, st_msg);
-    gfx_text(&gfx_font_mono, (gfx_w() - sw) / 2, gfx_h() * 355 / GFX_H, st_msg, ACID);
-    gfx_end();
-    gfx_flip();
-
-    /* 9. Desligamento seguro de subsistemas antes do boot */
+    /* 8. Desliga os subsistemas */
     smb_manager_shutdown();
     net_manager_shutdown();
     if (hdd_manager_is_present() && hdd_manager_get_state() != HDD_STATE_IDLE) {
@@ -467,14 +460,22 @@ int popstarter_launch(const GameItem *game)
     pad_shutdown();
     gfx_shutdown();
 
-    /* 10. Execução: Passa o POPSTARTER.ELF real como arquivo e fake_argv0 como argv[0] */
+    /* 9. Execução: arquivo POPSTARTER.ELF com fake_argv0 em argv[0]. run_loader recebe {arquivo, argv[0] do programa}.
+     * LoadELFFromFile nao serve: poe o caminho do arquivo em argv[0] e o nome do jogo em argv[1]; sem "XX." em
+     * argv[0] o POPStarter entra no modo HD e desiste (docs/sources.md, "Abertura de jogos e programas"). */
+    char *argv_loader[3];
+    argv_loader[0] = v.popstarter_elf_path;
+    argv_loader[1] = fake_argv0;
+    argv_loader[2] = NULL;
+
+    sbv_patch_disable_prefix_check();
+    watchdog_stop(); /* o vigia nao age durante a troca de programa */
+    run_loader(2, argv_loader);
+
+    /* So chega aqui se o run_loader voltar */
     char *argv_fake[2];
     argv_fake[0] = fake_argv0;
     argv_fake[1] = NULL;
-
-    sbv_patch_disable_prefix_check();
-
-    /* Tenta carregar através do LoadELFFromFile (IOP drivers e mass: ativos) */
     int ret = LoadELFFromFile(v.popstarter_elf_path, 1, argv_fake);
     if (ret <= 0) {
         /* Fallback direto com LoadExecPS2 caso LoadELFFromFile retorne */

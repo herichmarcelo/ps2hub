@@ -1,13 +1,26 @@
 #ifndef PS2L_GAMES_H
 #define PS2L_GAMES_H
 
+#include <stddef.h>
+#include "games/game.h"
+
+/* Chave da capa de um jogo: "ID|NOME", so "ID" ou so "NOME" (no maximo 63 caracteres). A tela pede a
+ * capa com ela e a tarefa de capas tira dela o nome do arquivo em COVER, entao os dois chegam sempre
+ * ao mesmo arquivo, ate quando o nome e cortado. */
+#define GAMES_COVER_KEY_LEN 64
+void games_cover_key(const GameItem *g, char *out_key, size_t max_len);
+
 void games_init(void);
 void games_update(float dt);
 void games_draw(void);
+int games_uses_start(void); /* 1 = aviso de erro aberto: START fecha o aviso, nao volta ao inicio */
 
 void games_enter_normal(void);
 void games_enter_emulator(const char *console_id);
 int  games_is_emulator_mode(void);
 const char *games_get_emulator_console(void);
+
+/* Modo diagnostico (L1 ao entrar em Meus Jogos): sem rede, capas, SMB e icones de save. */
+extern int g_games_diag;
 
 #endif

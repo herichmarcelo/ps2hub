@@ -7,6 +7,7 @@
 #include "net/net_manager.h"
 #include "util/ini.h"
 #include "util/log.h"
+#include "ui/games.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -18,6 +19,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define SAVE_ICON_MAGIC       "I3D1"
@@ -68,6 +70,8 @@ static volatile int s_q_head = 0;
 static volatile int s_q_tail = 0;
 static volatile int s_paused = 0;
 static volatile int s_tid = -1;
+static volatile int s_stop = 0;   /* partida de jogo: parar no proximo ponto sem trava */
+static volatile int s_parked = 0; /* parada em SleepThread, sem trava nenhuma: pode ser apagada */
 static unsigned char s_thread_stack[0x4000] __attribute__((aligned(16)));
 
 static char *s_index_buf = NULL;
@@ -627,28 +631,42 @@ static int load_ps2_save_icon_local(const char *norm_id)
     strip_alnum_upper(norm_id, clean_id, sizeof(clean_id));
     if (!clean_id[0]) return 0;
 
-    static const char *s_vmc_roots[] = { "mass:/VMC", "mass0:/VMC", "host:VMC", NULL };
-    for (int r = 0; s_vmc_roots[r]; r++) {
+    static const char *s_vmc_roots[] = { "mass:/VMC", "mass0:/VMC", "host:VMC", NULL, NULL };
+    static char s_vmc_mx[16];
+    int mx_unit = mx4sio_get_unit();
+    if (mx_unit > 0 && !s_vmc_roots[3]) { /* jogos do MX4SIO guardam a VMC no proprio cartao */
+        snprintf(s_vmc_mx, sizeof(s_vmc_mx), "mass%d:/VMC", mx_unit);
+        s_vmc_roots[3] = s_vmc_mx;
+    }
+    for (int r = 0; r < 4 && s_vmc_roots[r] && !s_stop; r++) {
         char vpath[256];
         snprintf(vpath, sizeof(vpath), "%s/%s.bin", s_vmc_roots[r], norm_id);
+        log_info("SaveIcon: tentando VMC %s", vpath);
         if (try_load_from_vmc(vpath, norm_id, clean_id, 1)) return 1;
 
         snprintf(vpath, sizeof(vpath), "%s/PS2HUB.bin", s_vmc_roots[r]);
+        log_info("SaveIcon: tentando VMC %s", vpath);
         if (try_load_from_vmc(vpath, norm_id, clean_id, 0)) return 1;
     }
+    if (s_stop) return 0; /* partida de jogo */
+    log_info("SaveIcon: VMCs sem icone para %s", norm_id);
 
     static const char *s_mc_roots[] = { "mc0:", "mc1:", NULL };
-    for (int m = 0; s_mc_roots[m]; m++) {
-        /* MX4SIO ocupa o Slot 2 (mc1): sondar mc1: via mcman junto com mx4sio_bd trava o SIO2 */
-        if (m == 1 && mx4sio_get_unit() >= 0) continue;
+    for (int m = 0; s_mc_roots[m] && !s_stop; m++) {
+        /* Com o driver do MX4SIO o slot 2 nao responde como Memory Card */
+        if (m == 1 && mx4sio_is_loaded()) continue;
+        /* Com o mmceman ativo, ler Memory Card via mcman disputa o SIO2: no SCPH-90001 a busca
+         * de icone travou (teste da 1.0.78). Nao le nenhum mcN: enquanto o MMCE estiver ativo. */
+        if (mmce_is_loaded()) continue;
         char root_dir[16];
         snprintf(root_dir, sizeof(root_dir), "%s/", s_mc_roots[m]);
+        log_info("SaveIcon: abrindo %s", root_dir);
         DIR *d = opendir(root_dir);
         if (!d) continue;
 
         struct dirent *ent;
         int ok = 0;
-        while ((ent = readdir(d)) != NULL && !ok) {
+        while (!s_stop && (ent = readdir(d)) != NULL && !ok) {
             if (ent->d_name[0] == '.') continue;
             if (!save_dir_matches_id(ent->d_name, clean_id)) continue;
 
@@ -702,6 +720,10 @@ static void save_icon_thread(void *arg)
 {
     (void)arg;
     for (;;) {
+        if (s_stop) { /* partida de jogo: aqui nao ha trava presa nem acesso a arquivo */
+            s_parked = 1;
+            for (;;) SleepThread();
+        }
         if (s_paused || s_q_head == s_q_tail) {
             usleep(50000); /* 50ms */
             continue;
@@ -712,8 +734,14 @@ static void save_icon_thread(void *arg)
         s_q_head = (s_q_head + 1) % SAVE_ICON_QUEUE_CAP;
 
         if (find_ram_slot(norm_id) || is_miss_cached(norm_id)) continue;
-        if (load_ps2_save_icon_local(norm_id)) continue;
-        if (load_i3d_from_disk(norm_id)) continue;
+        /* Leitura de Memory Card/MMCE/MX4SIO: uma tarefa por vez no SIO2 (a varredura de
+         * jogos usa a mesma trava). Estas funcoes nao pegam a trava de novo. */
+        log_info("Jogos: icone %s inicio", norm_id);
+        sio2_lock();
+        int found = load_ps2_save_icon_local(norm_id) || load_i3d_from_disk(norm_id);
+        sio2_unlock();
+        log_info("Jogos: icone %s fim (%s)", norm_id, found ? "ok" : "nao achou");
+        if (found) continue;
 
         LauncherConfig *cfg = ini_get();
         if (!cfg || !cfg->save_icons_download || !cfg->save_icons_url[0]) {
@@ -745,6 +773,7 @@ static void save_icon_thread(void *arg)
         log_info("SaveIcon: baixando '%s'", url);
         int st = http_get_url(url, dl_buf, SAVE_ICON_FILE_MAX_BYTES, &body_off, &body_len);
         if (st == 200 && body_len > (int)sizeof(I3dHeader)) {
+            sio2_lock(); /* a pasta de cache pode estar no MMCE */
             enforce_cache_limits();
             char path[256];
             build_cache_path(norm_id, path, sizeof(path));
@@ -755,6 +784,7 @@ static void save_icon_thread(void *arg)
                     fclose(wf);
                 }
             }
+            sio2_unlock();
             load_i3d_from_buf(norm_id, (const unsigned char *)(dl_buf + body_off), body_len);
             log_info("SaveIcon: '%s.i3d' salvo em cache (%d bytes)", norm_id, body_len);
         } else {
@@ -764,18 +794,15 @@ static void save_icon_thread(void *arg)
     }
 }
 
-void save_icon_init(void)
+static void save_icon_start_thread(void)
 {
-    if (s_tid >= 0) return;
-    memset(s_ram, 0, sizeof(s_ram));
-
     ee_thread_t th;
     memset(&th, 0, sizeof(th));
     th.func = save_icon_thread;
     th.stack = s_thread_stack;
     th.stack_size = sizeof(s_thread_stack);
     th.gp_reg = &_gp;
-    th.initial_priority = 48;
+    th.initial_priority = 0x50; /* abaixo da tela (0x40) e das capas (0x48): busca lenta nao congela a UI */
     s_tid = CreateThread(&th);
     if (s_tid >= 0) {
         StartThread(s_tid, NULL);
@@ -783,14 +810,16 @@ void save_icon_init(void)
     }
 }
 
-void save_icon_set_paused(int paused)
+void save_icon_init(void)
 {
-    s_paused = paused ? 1 : 0;
+    if (s_tid >= 0) return;
+    memset(s_ram, 0, sizeof(s_ram));
+    save_icon_start_thread();
 }
 
 void save_icon_request(const char *game_id)
 {
-    if (!game_id || !game_id[0] || s_paused) return;
+    if (!game_id || !game_id[0] || s_paused || g_games_diag) return; /* L1: modo diagnostico */
     char norm_id[32];
     normalize_id(game_id, norm_id, sizeof(norm_id));
     if (find_ram_slot(norm_id) || is_miss_cached(norm_id)) return;
@@ -892,12 +921,44 @@ int save_icon_draw(const char *game_id, int x, int y, float angle)
     return gfx_mesh(ic->tex, out, ic->nv, x, y);
 }
 
+static int save_icon_ms_since(clock_t t0)
+{
+    return (int)(((long long)(clock() - t0) * 1000) / CLOCKS_PER_SEC);
+}
+
 void save_icon_shutdown(void)
 {
+    /* Partida (launch_stop_tasks): a thread para sozinha no inicio do laco, sem trava, e so entao
+     * e apagada. Derrubar no meio de um acesso a arquivo prende as travas do SIO2 e do fileXio e
+     * trava o HUB (foto do vigia, 1.0.83). A principal dorme enquanto espera (prioridade 1). */
     s_paused = 1;
+    s_stop = 1;
     if (s_tid >= 0) {
+        clock_t t0 = clock();
+        while (!s_parked && save_icon_ms_since(t0) < 10000) usleep(10000);
+        int tid = s_tid;
+        if (s_parked) {
+            TerminateThread(tid); /* parada em SleepThread, sem trava nenhuma */
+            DeleteThread(tid);
+            s_tid = -1;
+            log_info("Partida: tarefa de icones parada com seguranca em %d ms (tid=%d)", save_icon_ms_since(t0), tid);
+        } else {
+            log_warn("Partida: tarefa de icones nao parou em %d ms (tid=%d); segue sem ser derrubada",
+                     save_icon_ms_since(t0), tid);
+        }
+    }
+}
+
+void save_icon_resume(void)
+{
+    if (!s_stop) return;
+    s_stop = 0;
+    if (s_parked && s_tid >= 0) { /* parou depois do limite de espera */
         TerminateThread(s_tid);
         DeleteThread(s_tid);
         s_tid = -1;
     }
+    s_parked = 0;
+    s_paused = 0;
+    if (s_tid < 0) save_icon_start_thread();
 }

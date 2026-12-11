@@ -12,6 +12,9 @@ int games_scan_quick(void);
 /* Realiza a varredura exclusiva de mídias e partições do HDD (quando READY) */
 int games_scan_hdd_only(void);
 
+/* Junta a lista os jogos do cartao SD do MX4SIO (quando ele aparece, depois do boot) */
+int games_scan_mx4sio_only(void);
+
 /* Realiza a varredura exclusiva do compartilhamento de rede SMB (quando CONNECTED) */
 int games_scan_smb_only(void);
 

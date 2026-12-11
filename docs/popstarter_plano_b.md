@@ -7,6 +7,11 @@ Este documento especifica a arquitetura, o fluxo de execução, a gestão de arq
 ## 1. Contexto e Motivação do Plano B
 
 ### 1.1. Limitação do Plano A no POPStarter
+
+> **Correção de 2026-12-10 (1.0.87).** A explicação abaixo era uma suposição e está errada: o POPStarter não confere de
+> onde foi carregado. O Plano A falhava porque `LoadELFFromFile` põe o nome do jogo em `argv[1]`. Com o nome em
+> `argv[0]` (1.0.87) o mesmo arquivo entra no modo USB, sem cópia (`docs/testes_1.0.87.md`, teste 16).
+
 No **Plano A**, o PS2 HUB tentava carregar o binário `POPSTARTER.ELF` único localizado centralmente em `mass:/SYS-LOAD/pops/POPSTARTER.ELF` repassando um `argv[0]` fictício (`mass:/EMULADORES/POPS/XX.<NomeDoJogo>.ELF`). 
 Contudo, determinadas revisões do POPStarter (notadamente builds USB/SMB baseadas em IOP RP252) inspecionam o seu próprio caminho físico de carregamento a partir de estruturas internas do SifLoadElf / contexto do kernel, ou não herdam o `argv[0]` repassado pelo loader quando inicializam o subsistema IOP. Como resultado, o jogo não abre e o emulador falha em localizar o respectivo `.VCD`.
 

@@ -4,16 +4,21 @@ Este guia documenta o funcionamento completo das capas no formato **`.c16` (GS C
 
 ---
 
-## 1. Pasta Padrão no Pendrive / Dispositivo
+## 1. Pasta única: `COVER/` no dispositivo de onde o HUB iniciou (desde a 1.0.85)
 
-Todas as capas `.c16` ficam padronizadas exclusivamente na pasta **`COVER/`** na raiz do dispositivo:
+As capas dos jogos PS2 de Meus Jogos ficam num lugar só: a pasta **`COVER/`** ao lado do `launcher.elf`, no
+mesmo lugar de `SYS-CONF/` e `SYS-LOAD/`. É o modelo do NULD, com a pasta chamada `COVER` (não `covers`).
 
 ```text
-mass:/COVER/       (Pendrive USB)
-mass0:/COVER/      (USB porta 0)
-mass1:/COVER/      (MX4SIO)
-host:COVER/        (HostFS / PCSX2)
+HUB em mmce0:/launcher.elf   ->  mmce0:/COVER/    (MMCE / SD2PSX)
+HUB em mass0:/launcher.elf   ->  mass0:/COVER/    (pendrive USB)
+HUB em mass1:/launcher.elf   ->  mass1:/COVER/    (MX4SIO)
+HUB em host:                 ->  host:/COVER/     (HostFS / PCSX2)
+HUB iniciado do memory card  ->  mass0:/COVER/    (o memory card nunca guarda capas)
 ```
+
+O HUB não procura capas em outro dispositivo. Exemplo: com o HUB no MMCE, `mass0:/COVER` não é lido. Para usar
+capas de outro dispositivo, copie a pasta `COVER` para o dispositivo do HUB.
 
 ---
 
@@ -26,11 +31,17 @@ Para cada jogo, existem dois arquivos:
 | `<ID>.c16` | Capa grande (item em foco / lista) | `256 × 368` px | `256 × 256` px | `188.432 B` (PS2) / `131.088 B` (quadrada) |
 | `<ID>_s.c16` | Miniatura do carrossel / grade | `184 × 264` px | `184 × 184` px | `97.168 B` (PS2) / `67.728 B` (quadrada) |
 
-### Formatos de `<ID>` aceitos na busca (`try_load_cached_c16`)
-O leitor separa automaticamente chaves compostas (`"ID|Nome do Jogo"`) e busca em `COVER/` nesta ordem:
-1. **Dash (padrão principal):** `SLUS-21065.c16` / `MALL-02604.c16`
-2. **OPL:** `SLUS_210.65.c16` / `MALL_026.04.c16`
-3. **Serial bruto ou nome do arquivo (sem extensão):** `SLUS_210.65.c16` ou `Nome do Jogo.c16`
+### Nome do `<ID>` (jogos PS2, desde a 1.0.85)
+Cada jogo tem um nome só. A tela abre exatamente esse arquivo e nenhum outro:
+1. **Jogo com serial:** o serial com traço, por exemplo `SLUS-21065.c16` e `SLUS-21065_s.c16`. O serial do OPL
+   (`SLUS_210.65`) vira `SLUS-21065`.
+2. **Jogo sem serial (ex.: HDD `HDL_0003`):** o nome do arquivo do jogo sem extensão, por exemplo
+   `Nome do Jogo.c16`. Os caracteres `\ / : * ? " < > |` viram `_`.
+
+Arquivos `.c16` com o nome no formato do OPL (`SLUS_210.65.c16`) não são mais lidos. Renomeie para
+`SLUS-21065.c16` ou deixe o download baixar de novo.
+
+O modo emulador (ROMs e PS1/POPS) continua com a busca antiga.
 
 ---
 
@@ -52,12 +63,24 @@ O leitor separa automaticamente chaves compostas (`"ID|Nome do Jogo"`) e busca e
 
 ## 4. Fluxo no PS2 HUB (`src/games/covers_mgr.c`)
 
-1. **Leitura rápida (Cache `.c16`):**
-   - Ao exibir um card, `covers_load_c16_dim()` chama `try_load_cached_c16()`, que abre diretamente `<root>/COVER/<ID>[_s].c16` sem precisar decodificar JPEG/PNG na CPU.
-2. **Fallback para JPG/PNG antigos:**
-   - Se não houver `.c16` em `COVER/`, o launcher procura `.png`/`.jpg` existentes em disco e converte em memória em tempo real (sem apagar nem regravar seus arquivos antigos).
-3. **Download automático ou manual ("Buscar Capa"):**
-   - Quando uma capa nova é baixada da rede, `covers_save_downloaded_as_c16()` converte na própria EE (Lanczos linear + Floyd-Steinberg dither via `cover_from_image()`) e grava `<ID>.c16` e `<ID>_s.c16` automaticamente em `<root>/COVER/`.
+1. **Tela (1 arquivo por capa):**
+   - Ao exibir um card, o HUB abre só `<casa>/COVER/<ID>[_s].c16`.
+   - Sem esse arquivo aparece a capa genérica: a tela nunca decodifica JPEG/PNG nem procura em outras pastas.
+2. **Conferência (tarefa de capas, aos 60 s de boot e a cada entrada em Meus Jogos):**
+   - Para cada jogo abre só `<casa>/COVER/<ID>_s.c16`, com a trava do SIO2 quando a casa é MMCE ou MX4SIO.
+   - O log grava o resultado: `covers_dl: conferencia em mmce0:/COVER: N jogos em X ms (...)`.
+3. **Conversão única das imagens que você já tem (roda mesmo com o download desligado):**
+   - Jogo sem `.c16` tem a imagem convertida uma vez para o par `.c16` em `<casa>/COVER/`. A imagem original fica
+     onde está.
+   - Lugares testados, cada um como `.png` e `.jpg`:
+     - `<casa>/COVER/<ID>`;
+     - `<casa>/ART/<SERIAL_OPL>_COV` (pasta ART do OPL);
+     - `ART/<SERIAL_OPL>_COV` no dispositivo do jogo;
+     - a pasta antiga `<casa>/covers/<ID>`.
+4. **Download automático ou manual ("Buscar Capa"):**
+   - A capa baixada (xlenore) ou lida do compartilhamento SMB é convertida na própria EE (`cover_from_image()`).
+   - Só o par `<ID>.c16` / `<ID>_s.c16` é gravado em `<casa>/COVER/`.
+   - Imagem que não decodifica entra no cache de falhas (`DECODE_FAIL`).
 
 ---
 

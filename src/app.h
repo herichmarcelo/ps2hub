@@ -30,8 +30,11 @@ void app_goto(ScreenId id);
 void app_draw_placeholder(const char *title_key);
 AppState *app_state(void);
 unsigned app_accent(void);
-/* Rede de seguranca de video: pede START para manter o modo atual (HD/VGA) ou volta para Auto */
-void app_video_confirm_begin(void);
+/* Troca o modo de video com rede de seguranca. 480i/576i: grava na hora. HD/VGA: mostra o modo, pede START e so
+ * entao grava; sem resposta volta ao modo que estava gravado. */
+void app_video_change(int mode);
+/* O usuario viu a imagem neste modo e confirmou: grava, e os proximos boots nao perguntam de novo */
+void app_video_keep(int mode);
 int app_video_confirm_active(void);
 
 #endif

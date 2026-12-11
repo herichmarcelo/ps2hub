@@ -10,6 +10,7 @@
 
 #include "ui/text_editor.h"
 #include "ui/screens.h"
+#include "ui/ui_text.h"
 #include "app.h"
 #include "gfx/gfx.h"
 #include "gfx/ui_data.h"
@@ -33,7 +34,6 @@
 
 #define MAX_EDITOR_LINES 2048
 #define MAX_LINE_LEN     160
-#define VISIBLE_ROWS     13
 #define ROW_HEIGHT       24
 #define MAX_VISIBLE_CHARS 95
 
@@ -104,6 +104,7 @@ static const char s_kb_upper[4][14] = {
 /* Ações do Teclado (4 linhas x 3 colunas) */
 typedef struct {
     const char *label;
+    const char *brief; /* na tela estreita o nome inteiro nao cabe no botao */
     int id;
 } KbActionBtn;
 
@@ -123,11 +124,23 @@ enum {
 };
 
 static const KbActionBtn s_action_grid[4][3] = {
-    { { "Espaco",         ACT_SPACE },      { "+ Linha Acima", ACT_INS_ABOVE }, { "Sair",       ACT_EXIT } },
-    { { "Apagar",         ACT_BACKSPACE },  { "+ Linha Abaixo",ACT_INS_BELOW }, { "Recarregar", ACT_RELOAD } },
-    { { "CAPS / Shift",   ACT_CAPS },       { "- Excluir Linha",ACT_DEL_LINE }, { "Topo",       ACT_HOME } },
-    { { "Limpar Linha",   ACT_CLEAR_LINE }, { "Salvar",        ACT_SAVE },      { "Fim",        ACT_END } }
+    { { "Espaco",       "Espaco", ACT_SPACE },      { "+ Linha Acima",   "+ Acima",  ACT_INS_ABOVE }, { "Sair",       "Sair",  ACT_EXIT } },
+    { { "Apagar",       "Apagar", ACT_BACKSPACE },  { "+ Linha Abaixo",  "+ Abaixo", ACT_INS_BELOW }, { "Recarregar", "Reler", ACT_RELOAD } },
+    { { "CAPS / Shift", "Caps",   ACT_CAPS },       { "- Excluir Linha", "- Linha",  ACT_DEL_LINE },  { "Topo",       "Topo",  ACT_HOME } },
+    { { "Limpar Linha", "Limpar", ACT_CLEAR_LINE }, { "Salvar",          "Salvar",   ACT_SAVE },      { "Fim",        "Fim",   ACT_END } }
 };
+
+/* Altura do painel do teclado e linhas de texto que cabem acima dele: 13 em 720p, 9 em 960x540, 6 em 480i */
+static int kb_height(void)
+{
+    return !ui_compact() ? 216 : (gfx_h() >= 540) ? 176 : 156;
+}
+
+static int visible_rows(void)
+{
+    int box_h = ui_compact() ? (gfx_h() - 48) - kb_height() - 14 - 64 : 328;
+    return (box_h - 10) / ROW_HEIGHT;
+}
 
 /* Notificação Toast */
 static char s_toast[64] = {0};
@@ -244,8 +257,8 @@ static void insert_line_below(void)
     s_lines[ins][0] = '\0';
     s_line_count++;
     s_cur_row = ins;
-    if (s_cur_row >= s_scroll_row + VISIBLE_ROWS)
-        s_scroll_row = s_cur_row - VISIBLE_ROWS + 1;
+    if (s_cur_row >= s_scroll_row + visible_rows())
+        s_scroll_row = s_cur_row - visible_rows() + 1;
     s_modified = 1;
     sync_buf_from_line();
     snprintf(s_toast, sizeof(s_toast), "Linha inserida abaixo");
@@ -551,8 +564,8 @@ static void execute_action_btn(int act_id)
     case ACT_END:
         sync_line_from_buf();
         s_cur_row = s_line_count - 1;
-        if (s_cur_row >= VISIBLE_ROWS)
-            s_scroll_row = s_cur_row - VISIBLE_ROWS + 1;
+        if (s_cur_row >= visible_rows())
+            s_scroll_row = s_cur_row - visible_rows() + 1;
         sync_buf_from_line();
         sound_play(SFX_MOVE, 70);
         break;
@@ -654,8 +667,8 @@ void text_editor_update(float dt)
         if (s_cur_row < s_line_count - 1) {
             sync_line_from_buf();
             s_cur_row++;
-            if (s_cur_row >= s_scroll_row + VISIBLE_ROWS)
-                s_scroll_row = s_cur_row - VISIBLE_ROWS + 1;
+            if (s_cur_row >= s_scroll_row + visible_rows())
+                s_scroll_row = s_cur_row - visible_rows() + 1;
             sync_buf_from_line();
             sound_play(SFX_MOVE, 65);
         }
@@ -738,8 +751,8 @@ void text_editor_update(float dt)
             if (s_cur_row < s_line_count - 1) {
                 sync_line_from_buf();
                 s_cur_row++;
-                if (s_cur_row >= s_scroll_row + VISIBLE_ROWS)
-                    s_scroll_row = s_cur_row - VISIBLE_ROWS + 1;
+                if (s_cur_row >= s_scroll_row + visible_rows())
+                    s_scroll_row = s_cur_row - visible_rows() + 1;
                 sync_buf_from_line();
                 sound_play(SFX_MOVE, 65);
             } else {
@@ -774,12 +787,19 @@ void text_editor_update(float dt)
 
 static void draw_header(void)
 {
-    /* Emblema Circular NULD com corte característico */
-    splash_mark(92.0f, 44.0f, 22.0f);
+    int gw = gfx_w();
+    int compact = ui_compact();
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int st_w = 136;
+    int st_x = gw - margin - st_w;
 
-    /* Título Oficial */
-    gfx_text(&gfx_font_title, 130, 20, "EDITOR DE TEXTO", TEXT);
-    int title_w = gfx_text_width(&gfx_font_title, "EDITOR DE TEXTO");
+    /* Emblema Circular NULD com corte característico */
+    if (compact) splash_mark((float)(margin + 14), 32.0f, 14.0f);
+    else         splash_mark(92.0f, 44.0f, 22.0f);
+
+    /* Título Oficial: na tela estreita usa a letra menor, para sobrar lugar ao nome do arquivo */
+    int title_x = compact ? margin + 38 : 130;
+    int title_w = ui_head(title_x, compact ? ui_title_y() : 20, compact ? (st_x - title_x) / 2 : 600, "EDITOR DE TEXTO", TEXT);
 
     /* Badge com a Extensão do Arquivo */
     const char *dot = strrchr(s_display_name, '.');
@@ -791,34 +811,29 @@ static void draw_header(void)
         else if (strcasecmp(dot, ".cnf") == 0) { badge = "CNF"; badge_bg = 0x818CF8; }
         else if (strcasecmp(dot, ".log") == 0) { badge = "LOG"; badge_bg = 0xA78BFA; }
     }
-    int badge_x = 130 + title_w + 24;
+    int badge_x = title_x + title_w + (compact ? 14 : 24);
     int badge_w = gfx_text_width(&gfx_font_mono, badge) + 16;
     if (badge_w < 44) badge_w = 44;
     gfx_rect(badge_x, 24, badge_w, 20, badge_bg);
-    gfx_text(&gfx_font_mono, badge_x + (badge_w - gfx_text_width(&gfx_font_mono, badge)) / 2, 26, badge, BG);
+    gfx_text(&gfx_font_mono, badge_x + (badge_w - gfx_text_width(&gfx_font_mono, badge)) / 2, ui_mid(&gfx_font_mono, 24, 20), badge, BG);
 
     /* Nome do Arquivo */
-    char disp_trunc[48];
-    snprintf(disp_trunc, sizeof(disp_trunc), "%.36s", s_display_name);
-    gfx_text(&gfx_font_ui, badge_x + badge_w + 14, 24, disp_trunc, TEXT);
+    int name_x = badge_x + badge_w + 14;
+    ui_text(&gfx_font_ui, name_x, 24, st_x - 14 - name_x, s_display_name, TEXT);
 
     /* Indicador de Status (SALVO / MODIFICADO) centralizado na caixa */
-    int gw = gfx_w();
-    int margin = (gw < 1000) ? 20 : 64;
-    int st_x = gw - margin - 136;
-    int st_w = 136;
     if (s_modified) {
         const char *st_lbl = "* MODIFICADO";
         int st_tw = gfx_text_width(&gfx_font_mono, st_lbl);
         gfx_rect(st_x, 23, st_w, 22, 0x451A03);
         frame1(st_x, 23, st_w, 22, COLOR_MODIFIED);
-        gfx_text(&gfx_font_mono, st_x + (st_w - st_tw) / 2, 26, st_lbl, COLOR_MODIFIED);
+        gfx_text(&gfx_font_mono, st_x + (st_w - st_tw) / 2, ui_mid(&gfx_font_mono, 23, 22), st_lbl, COLOR_MODIFIED);
     } else {
         const char *st_lbl = "SALVO";
         int st_tw = gfx_text_width(&gfx_font_mono, st_lbl);
         gfx_rect(st_x, 23, st_w, 22, 0x064E3B);
         frame1(st_x, 23, st_w, 22, COLOR_SAVED);
-        gfx_text(&gfx_font_mono, st_x + (st_w - st_tw) / 2, 26, st_lbl, COLOR_SAVED);
+        gfx_text(&gfx_font_mono, st_x + (st_w - st_tw) / 2, ui_mid(&gfx_font_mono, 23, 22), st_lbl, COLOR_SAVED);
     }
 
     /* Linha Divisora Horizontal Padrão NULD (y = 56) */
@@ -830,8 +845,8 @@ static void draw_text_area(void)
     int gw = gfx_w();
     int gh = gfx_h();
     int compact = (gw < 1000 || gh < 600);
-    int margin = compact ? 20 : 64;
-    int kb_h = compact ? 156 : 216;
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
+    int kb_h = kb_height();
     int footer_y = compact ? (gh - 48) : 642;
     const int box_x = margin;
     const int box_y = 64;
@@ -848,12 +863,14 @@ static void draw_text_area(void)
     gfx_rect(box_x, box_y, gutter_w, box_h, 0x06080C);
     gfx_rect(box_x + gutter_w, box_y, 1, box_h, EDGE);
 
-    /* Scissor configurado uma única vez para proteger o texto */
+    /* Scissor configurado uma única vez para proteger o texto. Ate a 1.0.87 ele comecava depois da coluna dos
+     * numeros das linhas, e os numeros nunca apareciam. */
     const int text_x = box_x + gutter_w + 10;
     const int text_w = box_w - gutter_w - 20;
-    gfx_scissor(text_x, box_y + 2, text_x + text_w, box_y + box_h - 2);
+    const int vis = visible_rows();
+    gfx_scissor(box_x + 1, box_y + 2, text_x + text_w, box_y + box_h - 2);
 
-    for (int r = 0; r < VISIBLE_ROWS; r++) {
+    for (int r = 0; r < vis; r++) {
         int line_idx = s_scroll_row + r;
         if (line_idx >= s_line_count)
             break;
@@ -923,15 +940,15 @@ static void draw_text_area(void)
     gfx_scissor(0, 0, gw - 1, gh - 1);
 
     /* Barra de Scroll Lateral */
-    if (s_line_count > VISIBLE_ROWS) {
+    if (s_line_count > vis) {
         int sb_x = box_x + box_w - 7;
         int sb_y = box_y + 4;
         int sb_h = box_h - 8;
         gfx_rect(sb_x, sb_y, 4, sb_h, 0x101520);
 
-        int thumb_h = (VISIBLE_ROWS * sb_h) / s_line_count;
+        int thumb_h = (vis * sb_h) / s_line_count;
         if (thumb_h < 18) thumb_h = 18;
-        int thumb_y = sb_y + (s_scroll_row * (sb_h - thumb_h)) / (s_line_count - VISIBLE_ROWS);
+        int thumb_y = sb_y + (s_scroll_row * (sb_h - thumb_h)) / (s_line_count - vis);
         gfx_rect(sb_x, thumb_y, 4, thumb_h, ACID);
     }
 }
@@ -941,9 +958,9 @@ static void draw_keyboard_panel(void)
     int gw = gfx_w();
     int gh = gfx_h();
     int compact = (gw < 1000 || gh < 600);
-    int margin = compact ? 20 : 64;
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
     int footer_y = compact ? (gh - 48) : 642;
-    const int kb_h = compact ? 156 : 216;
+    const int kb_h = kb_height();
     const int kb_x = margin;
     const int kb_y = compact ? (footer_y - kb_h - 6) : 404;
     const int kb_w = gw - margin * 2;
@@ -968,26 +985,27 @@ static void draw_keyboard_panel(void)
     gfx_text(&gfx_font_mono, in_x + 10, in_y + 5, line_tag, ACID);
     int tag_w = gfx_text_width(&gfx_font_mono, line_tag) + 16;
 
-    /* Texto Editável com Cursor */
+    /* Texto Editável com Cursor: linha comprida anda para o lado, com o cursor sempre a vista */
+    char prefix[MAX_LINE_LEN];
+    const char *before = prefix;
+    const char *shown = s_edit_buf;
+    snprintf(prefix, sizeof(prefix), "%.*s", s_edit_cur, s_edit_buf);
+    while (*before && gfx_text_width(&gfx_font_mono, before) > in_w - tag_w - 14) {
+        before++;
+        shown++;
+    }
     gfx_scissor(in_x + tag_w, in_y + 2, in_x + in_w - 10, in_y + in_h - 2);
-    gfx_text(&gfx_font_mono, in_x + tag_w, in_y + 5, s_edit_buf, TEXT);
+    gfx_text(&gfx_font_mono, in_x + tag_w, in_y + 5, shown, TEXT);
 
     /* Cursor Piscante */
-    if (s_focus == FOCUS_KEYBOARD && (s_blink_timer % 60) < 36) {
-        char prefix[MAX_LINE_LEN];
-        int cur_clamped = s_edit_cur;
-        if (cur_clamped > s_edit_len) cur_clamped = s_edit_len;
-        strncpy(prefix, s_edit_buf, cur_clamped);
-        prefix[cur_clamped] = '\0';
-        int cur_x = in_x + tag_w + gfx_text_width(&gfx_font_mono, prefix);
-        gfx_rect(cur_x, in_y + 4, 2, 20, ACID);
-    }
+    if (s_focus == FOCUS_KEYBOARD && (s_blink_timer % 60) < 36)
+        gfx_rect(in_x + tag_w + gfx_text_width(&gfx_font_mono, before), in_y + 4, 2, 20, ACID);
     gfx_scissor(0, 0, gw - 1, gh - 1);
 
-    /* ─── 2. Matriz QWERTY de Caracteres ─── */
-    const int key_gap = (kb_w < 700) ? 3 : 5;
-    const int key_w = (kb_w < 700) ? ((kb_w - 32 - 13 * key_gap) / 14) : 44;
-    const int key_h = compact ? 22 : 34;
+    /* ─── 2. Matriz QWERTY de Caracteres: na tela compacta, metade da largura; o resto e dos botoes ─── */
+    const int key_gap = (in_w < 700) ? 3 : 5;
+    const int key_w = compact ? (in_w * 52 / 100 - 12 * key_gap) / 13 : 44;
+    const int key_h = !compact ? 34 : (gh >= 540) ? 27 : 22;
     const int kx_start = kb_x + 16;
     const int ky_start = in_y + in_h + 8;
 
@@ -999,22 +1017,20 @@ static void draw_keyboard_panel(void)
 
             char ch = s_kb_caps ? s_kb_upper[r][c] : s_kb_lower[r][c];
             char str[2] = { ch, '\0' };
+            int sx = compact ? (key_w - gfx_text_width(&gfx_font_mono, str)) / 2 : 17;
+            int sy = compact ? (key_h - gfx_text_height(&gfx_font_mono)) / 2 : 7;
 
-            if (is_sel) {
-                gfx_rect(kx, ry, key_w, key_h, ACID);
-                gfx_text(&gfx_font_mono, kx + 17, ry + 7, str, BG);
-            } else {
-                gfx_rect(kx, ry, key_w, key_h, ROW);
-                frame1(kx, ry, key_w, key_h, EDGE);
-                gfx_text(&gfx_font_mono, kx + 17, ry + 7, str, TEXT);
-            }
+            gfx_rect(kx, ry, key_w, key_h, is_sel ? ACID : ROW);
+            if (!is_sel) frame1(kx, ry, key_w, key_h, EDGE);
+            gfx_text(&gfx_font_mono, kx + sx, ry + sy, str, is_sel ? BG : TEXT);
         }
     }
 
     /* ─── 3. Botões de Ação à Direita ─── */
-    const int act_x_start = kx_start + 13 * (key_w + key_gap) + 16;
-    const int act_btn_w[3] = { 135, 155, 135 };
-    const int act_gap = 8;
+    const int act_x_start = kx_start + 13 * (key_w + key_gap) + (compact ? 8 : 16);
+    const int act_gap = compact ? 6 : 8;
+    const int act_w = (in_x + in_w - act_x_start - 2 * act_gap) / 3;
+    const int act_btn_w[3] = { compact ? act_w : 135, compact ? act_w : 155, compact ? act_w : 135 };
 
     for (int r = 0; r < 4; r++) {
         int ry = ky_start + r * (key_h + key_gap);
@@ -1023,23 +1039,16 @@ static void draw_keyboard_panel(void)
         for (int c = 0; c < 3; c++) {
             int bw = act_btn_w[c];
             int is_sel = (s_focus == FOCUS_KEYBOARD && s_kb_row == r && s_kb_col == (13 + c));
-            const char *label = s_action_grid[r][c].label;
+            const char *label = (bw < 130) ? s_action_grid[r][c].brief : s_action_grid[r][c].label;
 
             unsigned fill_col = is_sel ? ACID : ROW;
             unsigned text_col = is_sel ? BG : TEXT;
             if (s_action_grid[r][c].id == ACT_SAVE && !is_sel) text_col = COLOR_SAVED;
             if (s_action_grid[r][c].id == ACT_EXIT && !is_sel) text_col = 0xF87171;
 
-            if (is_sel) {
-                gfx_rect(bx, ry, bw, key_h, fill_col);
-                int tw = gfx_text_width(&gfx_font_ui, label);
-                gfx_text(&gfx_font_ui, bx + (bw - tw) / 2, ry + 6, label, text_col);
-            } else {
-                gfx_rect(bx, ry, bw, key_h, fill_col);
-                frame1(bx, ry, bw, key_h, EDGE);
-                int tw = gfx_text_width(&gfx_font_ui, label);
-                gfx_text(&gfx_font_ui, bx + (bw - tw) / 2, ry + 6, label, text_col);
-            }
+            gfx_rect(bx, ry, bw, key_h, fill_col);
+            if (!is_sel) frame1(bx, ry, bw, key_h, EDGE);
+            ui_center(&gfx_font_ui, bx + 4, ry + (compact ? (key_h - gfx_text_height(&gfx_font_ui)) / 2 : 6), bw - 8, label, text_col);
 
             bx += bw + act_gap;
         }
@@ -1072,7 +1081,7 @@ static void draw_footer(void)
     int gw = gfx_w();
     int gh = gfx_h();
     int compact = (gw < 1000 || gh < 600);
-    int margin = compact ? 20 : 64;
+    int margin = compact ? ((gw < 800) ? 20 : 36) : 64;
     int footer_y = compact ? (gh - 48) : 642;
 
     /* Linha divisora superior do rodapé */
@@ -1111,7 +1120,7 @@ static void draw_exit_confirm_modal(void)
     gfx_rect(dx + 24, dy + 52, dw - 48, 1, EDGE);
 
     gfx_text(&gfx_font_ui, dx + 24, dy + 70, "O arquivo foi modificado no editor.", TEXT);
-    gfx_text(&gfx_font_ui, dx + 24, dy + 94, "Deseja salvar antes de voltar ao Gerenciador de Arquivos?", TEXT2);
+    ui_text_wrap(&gfx_font_ui, dx + 24, dy + 94, dw - 48, 22, 2, "Deseja salvar antes de voltar ao Gerenciador de Arquivos?", TEXT2);
 
     int bw = 150;
     int bh = 36;

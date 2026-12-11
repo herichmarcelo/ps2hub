@@ -5,6 +5,7 @@
 #include "util/log.h"
 #include "util/i18n.h"
 #include "util/ini.h"
+#include "games/igr.h"
 #include "irx/irx_modules.h"
 
 #include <kernel.h>
@@ -16,6 +17,7 @@
 #include <string.h>
 
 char g_boot_path[256] = {0};
+int g_boot_safe = 0; /* SELECT segurado no boot: video basico e MX4SIO sem carga automatica */
 
 int main(int argc, char *argv[])
 {
@@ -51,8 +53,10 @@ int main(int argc, char *argv[])
         }
     }
 
-    log_info("BOOT: iniciado de '%s' (MMCE=%d, MX4SIO unit=%d)", g_boot_path[0] ? g_boot_path : "(vazio)",
-             mmce_is_loaded(), mx4sio_get_unit());
+    /* argv[1] vem do BOOT.ELF do memory card: "BOOT.ELF:<tempo que ele levou>" (src/boot/boot.c) */
+    log_info("BOOT: iniciado de '%s' (MMCE=%d)%s%s", g_boot_path[0] ? g_boot_path : "(vazio)", mmce_is_loaded(),
+             argc > 1 && argv[1] ? " por " : "", argc > 1 && argv[1] ? argv[1] : "");
+    igr_log_last_return();
 
     /* 3. Carrega configuracoes do launcher (pode ler de mass:/, mass0:, mc0:, host:) */
     ini_load(NULL);
@@ -65,7 +69,13 @@ int main(int argc, char *argv[])
     pad_wait_ready(1000); /* o controle leva varios quadros ate ficar STABLE */
     pad_poll();
     int boot_video_mode = cfg->video_mode;
-    if (pad_held(PAD_SELECT)) {
+    /* Com START, L1 ou R1 junto nao e pedido de modo seguro: sao os seis botoes da volta do jogo, que o usuario ainda
+     * segura. Sem esta separacao a volta trocava o 720p por 480i e pulava o MX4SIO. */
+    int return_combo = pad_held(PAD_SELECT) && pad_held(PAD_START | PAD_L1 | PAD_R1);
+    if (return_combo)
+        log_info("BOOT: botoes da volta do jogo ainda segurados; SELECT nao conta como modo seguro");
+    if (pad_held(PAD_SELECT) && !return_combo) {
+        g_boot_safe = 1;
         /* Auto = 480i em console NTSC / 576i em console PAL (TV PAL antiga pode nao mostrar 60 Hz) */
         boot_video_mode = 6;
         log_info("BOOT: SELECT pressionado -> forcando modo seguro Auto (480i/576i)");
@@ -75,14 +85,19 @@ int main(int argc, char *argv[])
             cfg->boot_video_pending = 0;
             ini_save(cfg);
         }
+    } else if (!GFX_VIDEO_IS_SD(boot_video_mode) && boot_video_mode == cfg->video_ok) {
+        /* Modo que o usuario ja confirmou: abre direto, sem perguntar e sem gravar nada. Ate a 1.0.86 todo boot
+         * em HD pedia START de novo e, sem resposta em 30 s, gravava 480i por cima do 720p. */
+        log_info("BOOT: modo de video %d ja confirmado pelo usuario", boot_video_mode);
+        cfg->boot_video_pending = 0;
     } else if (cfg->boot_video_pending && !GFX_VIDEO_IS_SD(boot_video_mode)) {
-        log_warn("BOOT: Rede de seguranca ativada (boot anterior em modo %d falhou) -> voltando para Auto (SD)", boot_video_mode);
+        log_warn("BOOT: Rede de seguranca ativada (boot anterior em modo %d sem confirmacao) -> voltando para Auto (SD)", boot_video_mode);
         boot_video_mode = 6;
         cfg->video_mode = 6;
         cfg->boot_video_pending = 0;
         ini_save(cfg);
     } else if (!GFX_VIDEO_IS_SD(boot_video_mode)) {
-        cfg->boot_video_pending = 1;
+        cfg->boot_video_pending = 1; /* HD nunca confirmado (launcher.ini editado a mao): app.c pede START */
         ini_save(cfg);
     }
 
@@ -91,6 +106,7 @@ int main(int argc, char *argv[])
     /* 5. Inicializa o subsistema grafico GS (com o Ajuste de Tela salvo para cada modo) */
     for (int m = 0; m < GFX_VIDEO_MODE_COUNT && m < 20; m++)
         gfx_screen_adjust_set(m, cfg->scr_x[m], cfg->scr_y[m], cfg->scr_pct[m] ? cfg->scr_pct[m] : 100);
+    gfx_set_menu480(cfg->menu_480p);
     if (gfx_init_mode(boot_video_mode) == 0) {
         printf("Falha ao inicializar o subsistema de video GS\n");
         SleepThread();

@@ -12,6 +12,7 @@
 #include "ui/hub.h"
 #include "ui/screens.h"
 #include "ui/games.h"
+#include "ui/ui_text.h"
 #include "app.h"
 #include "gfx/gfx.h"
 #include "gfx/ui_data.h"
@@ -87,35 +88,47 @@ static void frame2(int x, int y, int w, int h, unsigned rgb)
 
 static int tag(int x, const char *t, int icon, unsigned edge, unsigned ink, int filled)
 {
+    int y   = ui_tag_y();
     int pad = (icon != -1) ? 8 + 18 + 6 : 12;
     int w   = pad + gfx_text_width(&gfx_font_mono, t) + 12;
     if (theme_is_curved()) {
         if (filled) {
-            gfx_rrect(x, 86, w, 26, 13, edge, edge);
+            gfx_rrect(x, y, w, 26, 13, edge, edge);
             ink = INVERSO;
         } else {
-            gfx_rrect(x, 86, w, 26, 13, PANEL, PANEL);
+            gfx_rrect(x, y, w, 26, 13, PANEL, PANEL);
             gfx_alpha(0x80);
-            gfx_rrect(x, 86, w, 26, 13, edge, edge);
-            gfx_rrect(x + 1, 87, w - 2, 24, 12, PANEL, PANEL);
+            gfx_rrect(x, y, w, 26, 13, edge, edge);
+            gfx_rrect(x + 1, y + 1, w - 2, 24, 12, PANEL, PANEL);
         }
     } else {
         if (filled) {
-            gfx_rect(x, 86, w, 26, edge);
+            gfx_rect(x, y, w, 26, edge);
             ink = BG;
         } else {
-            frame1(x, 86, w, 26, edge);
+            frame1(x, y, w, 26, edge);
         }
     }
     if (icon >= 0)
-        gfx_icon(icon, x + 8, 90, ink);
-    gfx_text(&gfx_font_mono, x + pad, 91, t, ink);
+        gfx_icon(icon, x + 8, y + 4, ink);
+    gfx_text(&gfx_font_mono, x + pad, y + 5, t, ink);
     return x + w + 10;
+}
+
+/* Nome curto do modo de video em uso. Pela altura da tela nao da: o menu inteiro do 480p tem a mesma do 1080i. */
+static const char *res_label(void)
+{
+    static const char *const names[6] = { "720p", "1080i", "480p", "480i", "576i", "576p" };
+    int m = gfx_get_video_mode();
+    if (m >= 0 && m < 6) return names[m];
+    if (m == 6) return (gfx_h() > 448) ? "576i" : "480i"; /* Auto: PAL ou NTSC */
+    return "VGA";
 }
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
 {
-    const int y = 652;
+    int gh = gfx_h();
+    const int y = (gh < 600) ? (gh - 36) : 652;
     int lw = gfx_text_width(&gfx_font_ui, label);
     gfx_alpha(0x80);
     gfx_text(&gfx_font_ui, x - lw, y + 3, label, TEXT);
@@ -379,7 +392,7 @@ void hub_draw(void)
     int margin = compact ? ((gw < 800) ? 24 : 40) : 64;
     int header_h = compact ? 84 : 138;
     int footer_y = compact ? (gh - 64) : 636;
-    int footer_text_y = compact ? (gh - 42) : 658;
+    int footer_text_y = compact ? (gh - 34) : 658; /* como em Meus Jogos, na linha das dicas */
     float focus_h = compact ? (gh < 500 ? 160.0f : 226.0f) : (float)CARD_FOCUS_H;
     int card_cy = compact ? (header_h + (footer_y - header_h) / 2 - 14) : CARD_CY;
 
@@ -391,36 +404,25 @@ void hub_draw(void)
     }
 
     /* 2. HEADER NULD: Emblema circular com corte acid (splash_mark) + Título + Badges */
-    const char *res_lbl = (gh == 448) ? "480i" :
-                          (gh == 512) ? "576i" :
-                          (gh == 480) ? "480p" :
-                          (gh == 576) ? "576p" :
-                          (gh == 540) ? "1080i" : "720p";
-    if (compact) {
+    int bx = compact ? (margin + 44) : 140;
+    if (compact)
         splash_mark((float)(margin + 16), 42.0f, 16.0f);
-        gfx_text(&gfx_font_title, margin + 44, 16, "PS2 HUB", TEXT);
-        int bx = margin + 44;
-        bx = tag(bx, res_lbl, UI_CHIP_18, EDGE, TEXT, 0);
-        (void)bx;
-    } else {
+    else
         splash_mark(92.0f, 73.0f, 24.0f);
-        gfx_text(&gfx_font_title, 140, 34, "PS2 HUB", TEXT);
-        int bx = 140;
-        bx = tag(bx, "SISTEMA", -1, EDGE, TEXT2, 0);
-        bx = tag(bx, "NULD & wLE", -1, EDGE, ACID, 0);
-        bx = tag(bx, res_lbl, UI_CHIP_18, EDGE, TEXT, 0);
-        (void)bx;
-    }
+    gfx_text(&gfx_font_title, bx, compact ? ui_title_y() : 34, "PS2 HUB", TEXT);
+    bx = tag(bx, "SISTEMA", -1, EDGE, TEXT2, 0);
+    bx = tag(bx, "NULD & wLE", -1, EDGE, ACID, 0);
+    tag(bx, res_label(), UI_CHIP_18, EDGE, TEXT, 0);
 
     /* Status do sistema à direita (relógio RTC real com fallback seguro) */
     char status_str[48];
     time_t now_t = time(NULL);
     struct tm *tm_now = (now_t != (time_t)-1) ? localtime(&now_t) : NULL;
     if (tm_now && tm_now->tm_year >= 100) {
-        snprintf(status_str, sizeof(status_str), compact ? "%02d:%02d:%02d" : "%02d:%02d:%02d   IOP: 36.8MHz",
+        snprintf(status_str, sizeof(status_str), "%02d:%02d:%02d   IOP: 36.8MHz",
                  tm_now->tm_hour, tm_now->tm_min, tm_now->tm_sec);
     } else {
-        snprintf(status_str, sizeof(status_str), compact ? "v%s" : "v%s   IOP: 36.8MHz", APP_VERSION);
+        snprintf(status_str, sizeof(status_str), "v%s   IOP: 36.8MHz", APP_VERSION);
     }
     int sw = gfx_text_width(&gfx_font_mono, status_str);
     gfx_text(&gfx_font_mono, gw - margin - sw, compact ? 22 : 34, status_str, TEXT2);
