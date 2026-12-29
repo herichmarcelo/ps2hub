@@ -17,10 +17,89 @@ static const unsigned char s_bayer4[4][4] = {
     { 15,  7, 13,  5 }
 };
 
+/* Reducao pela media da area. Ate a 1.0.91-teste de 2026-12-29 so se liam 4 pontos vizinhos por ponto de saida:
+ * de 512 para 184 a maior parte da imagem era pulada, e letras e linhas finas saiam quebradas.
+ * acc[] recebe a soma ponderada de uma linha de saida; a soma dos pesos e xs * ys (passos em 1/256). */
+#define AREA_MAX_W 512
+static unsigned area_x(int x, int xs, int sw, int *first, int *last)
+{
+    int a = x * xs, b = a + xs - 1;
+    *first = a >> 8;
+    *last = b >> 8;
+    if (*last >= sw) *last = sw - 1;
+    return (unsigned)a;
+}
+
+static int area_to_rgb555(const unsigned char *src, int sw, int sh, unsigned short *dst, int dw, int dh)
+{
+    int xs = (sw << 8) / dw, ys = (sh << 8) / dh;
+    if (xs < 256 || ys < 256 || xs > 2048 || ys > 2048 || dw > AREA_MAX_W) return 0;
+    unsigned *acc = malloc((size_t)dw * 3 * sizeof(unsigned));
+    if (!acc) return 0;
+    unsigned area = (unsigned)xs * (unsigned)ys;
+    for (int y = 0; y < dh; y++) {
+        int ya = y * ys, yb = ya + ys;
+        memset(acc, 0, (size_t)dw * 3 * sizeof(unsigned));
+        for (int r = ya >> 8; r < sh && (r << 8) < yb; r++) {
+            int t = r << 8, wy = (yb < t + 256 ? yb : t + 256) - (ya > t ? ya : t);
+            const unsigned char *row = src + r * sw * 3;
+            for (int x = 0; x < dw; x++) {
+                int c0, c1, xa = (int)area_x(x, xs, sw, &c0, &c1), xb = xa + xs;
+                unsigned s0 = 0, s1 = 0, s2 = 0;
+                for (int c = c0; c <= c1; c++) {
+                    int l = c << 8;
+                    unsigned wx = (unsigned)((xb < l + 256 ? xb : l + 256) - (xa > l ? xa : l));
+                    s0 += row[c * 3] * wx; s1 += row[c * 3 + 1] * wx; s2 += row[c * 3 + 2] * wx;
+                }
+                acc[x * 3] += s0 * wy; acc[x * 3 + 1] += s1 * wy; acc[x * 3 + 2] += s2 * wy;
+            }
+        }
+        for (int x = 0; x < dw; x++) {
+            int d = ((int)s_bayer4[y & 3][x & 3] - 8) >> 1, v[3];
+            for (int c = 0; c < 3; c++) {
+                int k = (int)((acc[x * 3 + c] + area / 2) / area) + d;
+                v[c] = (k < 0 ? 0 : k > 255 ? 255 : k) >> 3;
+            }
+            dst[y * dw + x] = 0x8000 | v[2] << 10 | v[1] << 5 | v[0];
+        }
+    }
+    free(acc);
+    return 1;
+}
+
+void cover_shrink(const unsigned short *src, int w, int h, unsigned short *dst, int dw, int dh)
+{
+    int xs = (w << 8) / dw, ys = (h << 8) / dh;
+    unsigned area = (unsigned)xs * (unsigned)ys;
+    for (int y = 0; y < dh; y++)
+        for (int x = 0; x < dw; x++) {
+            int c0, c1, xa = (int)area_x(x, xs, w, &c0, &c1), xb = xa + xs, ya = y * ys, yb = ya + ys;
+            unsigned sr = 0, sg = 0, sb = 0;
+            for (int r = ya >> 8; r < h && (r << 8) < yb; r++) {
+                int t = r << 8;
+                unsigned wy = (unsigned)((yb < t + 256 ? yb : t + 256) - (ya > t ? ya : t));
+                const unsigned short *row = src + r * w;
+                for (int c = c0; c <= c1; c++) {
+                    int l = c << 8;
+                    unsigned wt = wy * (unsigned)((xb < l + 256 ? xb : l + 256) - (xa > l ? xa : l)), p = row[c];
+                    sr += (p & 31) * wt; sg += (p >> 5 & 31) * wt; sb += (p >> 10 & 31) * wt;
+                }
+            }
+            /* 1/16 de nivel + matriz 4x4: a media nao muda e os degrade nao formam faixas */
+            unsigned d = s_bayer4[y & 3][x & 3], a16 = area / 16;
+            sr = (sr / a16 + d) >> 4; sg = (sg / a16 + d) >> 4; sb = (sb / a16 + d) >> 4;
+            if (sr > 31) sr = 31;
+            if (sg > 31) sg = 31;
+            if (sb > 31) sb = 31;
+            dst[y * dw + x] = (unsigned short)(0x8000 | sb << 10 | sg << 5 | sr);
+        }
+}
+
 static void resample_to_rgb555(const unsigned char *src, int sw, int sh,
                                unsigned short *dst, int dw, int dh)
 {
     if (!src || !dst || sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return;
+    if (area_to_rgb555(src, sw, sh, dst, dw, dh)) return;
 
     int x_step = (sw << 16) / dw;
     int y_step = (sh << 16) / dh;

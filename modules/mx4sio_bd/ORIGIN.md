@@ -69,3 +69,7 @@ held the SIO2 lock. The unmount takes the filesystem lock, and a file operation 
 while it waits for the SIO2 lock, so a failed card check at that moment left both waiting forever
 (and the pads, which share SIO2, with them). The disconnect now runs after the unlock.
 Test: `.github/scripts/test_mx4sio_detect_unlock.py`.
+
+Card left in the middle of a read (PS2 HUB, 2026-12-29): `spisd_init_card()` sends CMD12 when CMD0 gets an answer that is
+neither idle (0x01) nor empty (0xFF). Leaving a game resets the IOP but not the card, which may still be in a CMD18 read.
+Host test with a simulated card: `sh tools/mx4sio_teste/rodar.sh`. Not proven on the console yet.

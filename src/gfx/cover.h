@@ -10,6 +10,8 @@
 // sq: capa quadrada (PS1 / apps)
 #define COVER_TALL(sq, w, h) ((sq) ? (w) : (h))
 
+/* Reduz uma capa de 16 bits pela media de todos os pontos (dw <= w e dh <= h), no tamanho exato da saida */
+void cover_shrink(const unsigned short *src, int w, int h, unsigned short *dst, int dw, int dh);
 void cover_half(const unsigned short *big, unsigned short *half, int sq);
 int cover_from_image(const unsigned char *img, int n, unsigned short *big, unsigned short *small, int sq);
 int cover_from_image_wh(const unsigned char *img, int n, unsigned short *big, int bw, int bh,

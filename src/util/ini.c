@@ -63,6 +63,7 @@ void ini_set_defaults(LauncherConfig *cfg)
     cfg->lang = 0;         /* pt-BR */
     cfg->video_mode = 6;   /* Auto (NTSC 480i / PAL 576i mantendo proporcao 1280x720) */
     cfg->video_ok = -2;    /* -2 = chave ausente no arquivo; ini_load troca por -1 ou pelo modo gravado */
+    cfg->tv_wide = 1;      /* TV 16:9 */
     cfg->menu_480p = 1;    /* Menu inteiro em 480p */
     cfg->waves_bg = 1;     /* Ondas azuis ativadas */
     cfg->cover_download = 1; /* Download de capas ativado por padrão */
@@ -258,6 +259,8 @@ int ini_load(LauncherConfig *cfg)
             cfg->boot_video_pending = atoi(val);
         else if (strcmp(key, "boot_mc_keep") == 0)
             cfg->boot_mc_keep = atoi(val) ? 1 : 0;
+        else if (strcmp(key, "tv_wide") == 0)
+            cfg->tv_wide = atoi(val) != 0;
         else if (strcmp(key, "menu_480p") == 0)
             cfg->menu_480p = atoi(val) != 0;
         else if (strcmp(key, "waves_bg") == 0)
@@ -467,6 +470,7 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "video_ok=%d\n", cfg->video_ok);
     fprintf(f, "boot_video_pending=%d\n", cfg->boot_video_pending);
     fprintf(f, "boot_mc_keep=%d\n", cfg->boot_mc_keep);
+    fprintf(f, "tv_wide=%d\n", cfg->tv_wide);
     fprintf(f, "menu_480p=%d\n", cfg->menu_480p);
     for (int m = 0; m < 20; m++) {
         int pct = cfg->scr_pct[m] ? cfg->scr_pct[m] : 100;

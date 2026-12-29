@@ -706,3 +706,24 @@ cortado com "..." (`ui_text`). Pacote refeito. Falta ver na TV/PCSX2 em 480p.
 - O usuário abriu o HUB comprimido no PCSX2 e funcionou. Falta o teste no PS2 físico.
 - A conferir no console: o tempo de abertura pelo MMCE, e se o HUB continua sabendo de onde foi aberto (`g_boot_path`,
   usado pelas capas e pelo `PS2HUB.TXT`). Suspeita, sem prova: o stub do `ps2-packer` precisa repassar o `argv[0]`.
+
+## MX4SIO não aparece depois da volta do jogo (2026-12-29, relato do usuário no PS2)
+Fato: a volta pelos seis botões chegou ao HUB no console. Os jogos do MX4SIO não apareceram. Causa ainda sem prova: falta
+o `launcher.log` da volta. Linhas que decidem:
+- `SELECT no boot - driver nao carregado sozinho`: SELECT foi o último botão solto (falha 1);
+- `slot 2 tem um Memory Card` ou `sem cartao na ultima busca`: falha 2;
+- `MX4SIO-BD carregado` e depois `nenhum cartao SD em 15 s`: o driver entrou e o cartão não respondeu (falta estudar o driver).
+Falhas achadas no código e corrigidas:
+1. `src/main.c`: só SELECT segurado valia como modo seguro, mesmo na volta. Agora o recado do `ee_core` (`igr_came_back`) conta.
+2. `src/games/mx4sio_auto.c`: uma única falha gravava "sem cartão" (`mx4sio_auto=4`) mesmo em quem já teve cartão, e o
+   driver não subia mais em nenhum boot. Agora mantém o automático e tenta mais 3 vezes, a cada 3 s.
+
+Resposta do usuário (2026-12-29): desligando e ligando o PS2, os jogos do MX4SIO voltam. Isso descarta a falha 2 como causa (o
+"sem cartão" gravado continuaria depois de desligar). Resta a falha 1 ou o cartão, que não perde a energia na volta do jogo.
+
+3. Falha achada no driver: `spisd_init_card()` só mandava `CMD0`. Um cartão interrompido no meio de uma leitura (`CMD18`) pode
+   só aceitar `CMD12`. Agora o driver manda `CMD12` quando a resposta ao `CMD0` não é nem "pronto" nem vazia.
+   - Teste no PC com cartão simulado (`sh tools/mx4sio_teste/rodar.sh`): preso na leitura, driver antigo 0/1000, novo
+     1000/1000; ligado do zero, 1000/1000 nos dois, sem `CMD12`.
+   - **Suspeita forte, sem prova:** que o cartão do usuário fica nesse estado. Só o console prova.
+   - Não cobre: cartão interrompido no meio de uma gravação (VMC no MX4SIO).

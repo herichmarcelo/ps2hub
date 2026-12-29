@@ -1148,6 +1148,50 @@ void games_cover_key(const GameItem *g, char *out_key, size_t max_len)
 
 /* ─── Desenho da capa ─────────────────────────────────────────────────────── */
 
+/* Copias das capas ja reduzidas para os pixels exatos da tela. O GS so mistura 4 pontos ao encolher: de 256 para 70
+ * (grade em 480i) ele pula a maior parte da capa. No maximo 2 copias novas por quadro; ate la vai a versao do GS. */
+#define FIT_SLOTS 32
+typedef struct { const void *src; unsigned sum; int sw, sh, w, h; unsigned used; unsigned short *pix; } CoverFit;
+static CoverFit s_fit[FIT_SLOTS];
+static unsigned s_fit_clock;
+
+static void draw_cover_pixels(const unsigned short *pix, int tw, int th, int x, int y, int w, int h)
+{
+    static int frame = -1, built;
+    int pw, ph;
+    gfx_box_pixels(x, y, w, h, &pw, &ph);
+    if (pw <= 0 || ph <= 0 || pw > tw || ph > th || pw > 256 || (pw == tw && ph == th)) {
+        gfx_image(pix, tw, th, x, y, w, h);
+        return;
+    }
+    /* a memoria de uma capa liberada pode ser reusada por outra: o endereco sozinho nao identifica a imagem */
+    unsigned sum = 0;
+    for (int i = 0, n = tw * th, st = n / 97; i < n; i += st) sum = sum * 31 + pix[i];
+    CoverFit *old = &s_fit[0];
+    s_fit_clock++;
+    for (int i = 0; i < FIT_SLOTS; i++) {
+        CoverFit *f = &s_fit[i];
+        if (f->pix && f->src == pix && f->sum == sum && f->sw == tw && f->sh == th && f->w == pw && f->h == ph) {
+            f->used = s_fit_clock;
+            gfx_image_exact(f->pix, pw, ph, x, y);
+            return;
+        }
+        if (f->used < old->used) old = f;
+    }
+    if (frame != s_frame_cnt) { frame = s_frame_cnt; built = 0; }
+    unsigned short *out = built < 2 ? memalign(64, (size_t)pw * ph * 2) : NULL;
+    if (!out) {
+        gfx_image(pix, tw, th, x, y, w, h);
+        return;
+    }
+    built++;
+    cover_shrink(pix, tw, th, out, pw, ph);
+    SyncDCache(out, (u8 *)out + pw * ph * 2);
+    free(old->pix);
+    *old = (CoverFit){ pix, sum, tw, th, pw, ph, s_fit_clock, out };
+    gfx_image_exact(out, pw, ph, x, y);
+}
+
 /* Todos os consoles usam a capa no padrao do PS2: SNES deitada (paisagem), os outros em pe; PS1 quadrada.
  * Os cartuchos desenhados (SNES / Mega Drive) sairam na 1.0.91: pesavam ~170 KB no ELF e destoavam do resto. */
 static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int is_sel)
@@ -1158,6 +1202,7 @@ static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int i
     int is_pops = is_pops_mode();
     int sq = is_pops || (g && (g->platform == PLATFORM_PS1 || (g->platform == PLATFORM_APPS && s_games_mode != GAMES_MODE_EMU)));
     int is_curved = theme_is_curved();
+    gfx_fit_image(&x, &y, &w, &h);
 
     if (theme_is_techstep_layout()) {
         theme_draw_techstep_sel(x, y, w, h, is_sel, 0);
@@ -1183,7 +1228,7 @@ static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int i
             if (is_sel) {
                 theme_cover_update((const unsigned short *)pix, tex_w, tex_h);
             }
-            gfx_image(pix, tex_w, tex_h, x, y, w, h);
+            draw_cover_pixels((const unsigned short *)pix, tex_w, tex_h, x, y, w, h);
 
             if (theme_is_dragonball_z()) {
                 if (is_sel) {
@@ -1698,12 +1743,14 @@ void games_draw(void)
 
         if (sel_game) {
             int cx3    = ctx - cur_w / 2;
+            int fx = cx3, fy = cy_top, fw = cur_w, fh = cur_h;
+            gfx_fit_image(&fx, &fy, &fw, &fh); /* a moldura acompanha a capa ja corrigida */
             if (!theme_is_curved() || theme_is_sly_cooper())
-                splash_hud(cx3 - 8, cy_top - 8, cur_w + 16, cur_h + 16, 28);
+                splash_hud(fx - 8, fy - 8, fw + 16, fh + 16, 28);
             draw_cover_card(sel_game, cx3, cy_top, cur_w, cur_h, 1);
             if (sel_game->platform == PLATFORM_PS2 && sel_game->game_id[0]) {
                 save_icon_request(sel_game->game_id);
-                save_icon_draw(sel_game->game_id, cx3 - 20, cy_top + cur_h - 54, (float)s_frame_cnt * 0.03f);
+                save_icon_draw(sel_game->game_id, fx - 20, fy + fh - 54, (float)s_frame_cnt * 0.03f);
             }
         }
     } else if (s_view == VIEW_GRID) {
@@ -1755,12 +1802,14 @@ void games_draw(void)
                 int x      = cell_x + (base_w - w) / 2;
                 int y      = cell_y + (base_h - h) / 2;
 
+                int fx = x, fy = y, fw = w, fh = h;
+                gfx_fit_image(&fx, &fy, &fw, &fh);
                 if (!theme_is_curved())
-                    splash_hud(x - 8, y - 8, w + 16, h + 16, 20);
+                    splash_hud(fx - 8, fy - 8, fw + 16, fh + 16, 20);
                 draw_cover_card(sel_game, x, y, w, h, 1);
                 if (sel_game->platform == PLATFORM_PS2 && sel_game->game_id[0]) {
                     save_icon_request(sel_game->game_id);
-                    save_icon_draw(sel_game->game_id, x - 16, y + h - 52, (float)s_frame_cnt * 0.03f);
+                    save_icon_draw(sel_game->game_id, fx - 16, fy + fh - 52, (float)s_frame_cnt * 0.03f);
                 }
             }
         }
@@ -1867,12 +1916,14 @@ void games_draw(void)
             int ch       = is_snes ? (cw * COVER_LW / COVER_LH) :
                            (sq ? cov_lw : cov_lh);
             int cy_cover = lcy + (cov_lh - ch) / 2;
+            int fx = lcx, fy = cy_cover, fw = cw, fh = ch;
+            gfx_fit_image(&fx, &fy, &fw, &fh);
             if (!theme_is_curved())
-                splash_hud(lcx - 12, cy_cover - 12, cw + 24, ch + 24, 30);
+                splash_hud(fx - 12, fy - 12, fw + 24, fh + 24, 30);
             draw_cover_card(sel_game, lcx, cy_cover, cw, ch, 1);
             if (sel_game->platform == PLATFORM_PS2 && sel_game->game_id[0]) {
                 save_icon_request(sel_game->game_id);
-                save_icon_draw(sel_game->game_id, lcx - 20, cy_cover + ch - 54, (float)s_frame_cnt * 0.03f);
+                save_icon_draw(sel_game->game_id, fx - 20, fy + fh - 54, (float)s_frame_cnt * 0.03f);
             }
         }
     }

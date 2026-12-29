@@ -150,12 +150,19 @@ static ConfigItem s_tab0_items[] = {
         "Inteiro mostra as telas completas, como em 720p. Letra grande mostra menos coisas, com letras maiores. Nos outros modos nao muda nada.",
         0, 2,
         { "Inteiro (como em 720p)", "Letra grande" }
+    },
+    {
+        "Formato da TV",
+        "Deixa as capas na proporcao certa em 480i, 480p e 576. Escolha 4:3 so em TV antiga, de tubo ou quadrada.",
+        0, 2,
+        { "16:9 (TV larga)", "4:3 (TV quadrada)" }
     }
 };
 #define TAB0_COUNT ((int)(sizeof(s_tab0_items) / sizeof(s_tab0_items[0])))
 #define TAB0_MENU480 9
+#define TAB0_TVWIDE 10
 /* Ordem na tela: "Menu em 480p" fica logo depois da resolucao */
-static const unsigned char s_tab0_order[] = { 0, 1, 2, 3, TAB0_MENU480, 4, 5, 6, 7, 8 };
+static const unsigned char s_tab0_order[] = { 0, 1, 2, 3, TAB0_MENU480, TAB0_TVWIDE, 4, 5, 6, 7, 8 };
 
 /* Estado do teste guiado "Maior Resolucao Possivel" (10s por modo) */
 static const int s_max_res_order[] = { 1, 0, 5, 2, 3, 4 };
@@ -1008,6 +1015,7 @@ void settings_init(void)
         s_tab0_items[6].val_idx = cfg->waves_bg ? 1 : 0;
         s_tab0_items[7].val_idx = cfg->cover_download ? 1 : 0;
         s_tab0_items[TAB0_MENU480].val_idx = cfg->menu_480p ? 0 : 1;
+        s_tab0_items[TAB0_TVWIDE].val_idx = cfg->tv_wide ? 0 : 1;
 
         s_tab1_items[0].val_idx = cfg->smb_proto % s_tab1_items[0].val_count;
         s_tab1_items[1].val_idx = (cfg->smb_port == 139) ? 1 : 0;
@@ -1716,6 +1724,11 @@ void settings_update(float dt)
             cfg->accent_index     = s_tab0_items[1].val_idx;
             cfg->waves_bg         = s_tab0_items[6].val_idx;
             cfg->cover_download   = s_tab0_items[7].val_idx;
+            if (cur == &s_tab0_items[TAB0_TVWIDE]) {
+                cfg->tv_wide = s_tab0_items[TAB0_TVWIDE].val_idx == 0;
+                gfx_set_tv_wide(cfg->tv_wide);
+                log_info("Settings: formato da TV = %s", cfg->tv_wide ? "16:9" : "4:3");
+            }
             if (cur == &s_tab0_items[TAB0_MENU480]) {
                 cfg->menu_480p = s_tab0_items[TAB0_MENU480].val_idx == 0;
                 gfx_set_menu480(cfg->menu_480p); /* em 480p a tela ja muda no proximo quadro */

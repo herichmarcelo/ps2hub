@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="site/">Site</a> ·
   <a href="#telas">Telas</a> ·
   <a href="#recursos">Recursos</a> ·
   <a href="#instalação">Instalação</a> ·
@@ -25,8 +26,9 @@
 </p>
 
 > [!WARNING]
-> **A 1.0.90 é uma versão de teste.** Sair do jogo pelos seis botões (L1+L2+R1+R2+START+SELECT) ainda trava no
-> SCPH-90001. O andamento está no [CHANGELOG](CHANGELOG.md).
+> **A 1.0.92 é uma versão de teste.** No SCPH-90001, sair do jogo pelos seis botões (L1+L2+R1+R2+START+SELECT) já voltou
+> ao HUB, mas os jogos do MX4SIO não apareceram depois da volta. A 1.0.92 traz a correção, que ainda falta conferir no
+> console. O andamento está no [CHANGELOG](CHANGELOG.md).
 
 > [!NOTE]
 > O PS2 HUB não traz BIOS, jogos nem os arquivos do POPS da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`). Use só os
@@ -59,7 +61,7 @@
 | **Mídia** | HMS: MP3, OGG, WAV, playlists M3U e vídeo MPEG-1/2 decodificado pelo IPU. |
 | **Loja** | Apps homebrew baixados por HTTPS/HTTP. |
 | **Saves em 3D** | Baixa os ícones `.i3d` e mostra o save girando ao lado da capa. |
-| **Voltar ao HUB** | L1+L2+R1+R2+START+SELECT durante o jogo. **Em teste:** ainda trava no SCPH-90001. |
+| **Voltar ao HUB** | L1+L2+R1+R2+START+SELECT durante o jogo. **Em teste** no SCPH-90001. |
 
 ## Instalação
 

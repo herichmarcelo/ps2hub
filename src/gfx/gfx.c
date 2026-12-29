@@ -608,6 +608,31 @@ int gfx_pix_h(void)
 	return view_h;
 }
 
+void gfx_box_pixels(int x, int y, int w, int h, int *pw, int *ph)
+{
+	*pw = pix_x(x + w) - pix_x(x);
+	*ph = pix_y(y + h) - pix_y(y);
+}
+
+/* Nos modos SD o ponto nao e quadrado: 640x448 esticado numa TV 16:9 deixa tudo 24% mais largo. Imagens (capas)
+ * encolhem no lado que sobra; textos e paineis continuam ocupando a tela toda. */
+static int s_tv_wide = 1;
+void gfx_set_tv_wide(int wide) { s_tv_wide = wide != 0; }
+
+void gfx_fit_image(int *x, int *y, int *w, int *h)
+{
+	if (cur_video_mode < 2 || cur_video_mode > 6) return; // 720p, 1080i e VGA: ponto quadrado
+	int num = (cv_on ? MENU480_W : out_w) * (s_tv_wide ? 9 : 3); // largura certa / largura pedida
+	int den = (cv_on ? MENU480_H : out_h) * (s_tv_wide ? 16 : 4);
+	int nw = *w, nh = *h;
+	if (num < den) nw = (*w * num + den / 2) / den;
+	else nh = (*h * den + num / 2) / num;
+	*x += (*w - nw) / 2;
+	*y += (*h - nh) / 2;
+	*w = nw;
+	*h = nh;
+}
+
 int gfx_pix_y(int y)
 {
 	return pix_y(y);
@@ -1154,6 +1179,20 @@ void gfx_image_tiled(const unsigned short *tiles, int w, int h, int x, int y) //
 			        0xFFFFFF, 0xFFFFFF, 0);
 			tiles += tw * th;
 		}
+}
+
+void gfx_image_exact(const void *pix, int w, int h, int x, int y)
+{
+	if (slot < 0 || w > SLOT_W) return;
+	unsigned long long tex0 = GS_SET_TEX0(slot >> 6, SLOT_W / 64, GS_PSM_16, log2up(SLOT_W), log2up(SLOT_H), 0, 0, 0,
+	                                      0, 0, 0, 0);
+	int px = pix_x(x), py = pix_y(y);
+	for (int r0 = 0; r0 < h; r0 += SLOT_H) {
+		int bh = h - r0 < SLOT_H ? h - r0 : SLOT_H;
+		band((const unsigned short *)pix + r0 * w, w, bh);
+		pquad16(tex0, px << 4, (py + r0) << 4, (px + w) << 4, (py + r0 + bh) << 4, 0, 0, w << 4, bh << 4, 0xFFFFFF,
+		        0xFFFFFF, 0);
+	}
 }
 
 static void ad(unsigned long long v, int reg) { PACK_GIFTAG(q, v, reg); q++; }

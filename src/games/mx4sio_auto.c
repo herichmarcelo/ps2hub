@@ -14,10 +14,13 @@ extern int g_boot_safe; /* main.c: SELECT segurado no boot */
  * (modules/mx4sio_bd/src/mx4sio.c, sd_detect_thread), entao 15 s sao umas 14 tentativas. */
 #define LOAD_AFTER_S 1.5f  /* o mesmo do HDD automatico (app.c) */
 #define SEARCH_S     15.0f /* sem cartao ate aqui: anota "sem cartao" */
+#define RETRIES      3     /* cartao que ja funcionou e nao subiu: tenta mais vezes nesta sessao */
+#define RETRY_S      3.0f
 #define ALIVE_S      5.0f  /* HUB vivo depois de ler o cartao: a tentativa deu certo */
 
 static int s_marked = 0;                    /* esta sessao gravou uma tentativa ainda sem resultado */
 static int s_before_mark = MX4SIO_AUTO_NOVO; /* valor antes da marca */
+static int s_retry = 0;                     /* tentativas que faltam quando o slot 2 pareceu ter Memory Card */
 static int s_scan_in = 0;                   /* quadros ate a leitura: o aviso precisa aparecer antes */
 
 static void set_state(int st)
@@ -49,16 +52,29 @@ static void auto_load(LauncherConfig *cfg)
         log_info("MX4SIO: sem cartao na ultima busca - abra MX4SIO em Arquivos para procurar de novo");
         return;
     }
-    if (!mx4sio_can_load())
+    if (!mx4sio_can_load()) {
+        s_retry = 0;
         return;
+    }
     if (st != MX4SIO_AUTO_OK) {
         /* Gravado ANTES de tocar no slot 2: se o console travar aqui, o proximo boot sabe */
         set_state(st == MX4SIO_AUTO_NOVO ? MX4SIO_AUTO_TRY1 : MX4SIO_AUTO_TRY2);
         s_before_mark = st;
         s_marked = 1;
     }
-    if (mx4sio_load() != 0)
-        set_state(MX4SIO_AUTO_SEM); /* Memory Card no slot 2, ou o driver recusou ficar; sem travar */
+    if (mx4sio_load() == 0) {
+        s_retry = 0;
+        return;
+    }
+    /* Memory Card no slot 2, ou o driver recusou ficar; sem travar.
+     * Quem ja teve cartao continua automatico: uma falha so (por exemplo na volta de um jogo) gravava "sem cartao" no
+     * launcher.ini, e o MX4SIO nao subia mais em nenhum boot. */
+    if (st != MX4SIO_AUTO_OK) {
+        set_state(MX4SIO_AUTO_SEM);
+        return;
+    }
+    s_retry = s_retry > 0 ? s_retry - 1 : RETRIES;
+    log_warn("MX4SIO: o driver nao entrou, mas este console ja teve cartao; tentativas que faltam: %d", s_retry);
 }
 
 static void scan_card(void)
@@ -84,6 +100,15 @@ void mx4sio_auto_tick(float dt)
         t_boot += dt;
         if (t_boot >= LOAD_AFTER_S && iop_mod_is_free()) {
             auto_done = 1;
+            auto_load(cfg);
+        }
+    }
+
+    if (s_retry > 0) {
+        static float t_retry = 0.0f;
+        t_retry += dt;
+        if (t_retry >= RETRY_S && iop_mod_is_free()) {
+            t_retry = 0.0f;
             auto_load(cfg);
         }
     }

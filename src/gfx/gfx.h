@@ -30,6 +30,11 @@ int gfx_pix_y(int y); // a linha de pixel onde cai o ponto y, com o mesmo arredo
 // Menu em 480p (modo 2): 1 = inteiro, 960x540 pontos desenhados em 720x480 pixels com letra propria (padrao);
 // 0 = letra grande, 720x480 pontos, como ate a 1.0.87. Vale na hora. Nos outros modos nao muda nada.
 void gfx_set_menu480(int full);
+void gfx_set_tv_wide(int wide); // formato da TV: 1 = 16:9, 0 = 4:3 (so muda imagens nos modos SD)
+// Encolhe a caixa de uma imagem, sem mudar o centro, para ela sair na proporcao certa na TV
+void gfx_fit_image(int *x, int *y, int *w, int *h);
+// Tamanho, em pixels da saida, da caixa dada em pontos
+void gfx_box_pixels(int x, int y, int w, int h, int *pw, int *ph);
 int gfx_is_sd(void); // 1 quando largura < 1280 (SD/EDTV/1080i), 0 em 720p
 // Ajuste de tela (overscan) por modo de video: tamanho pct (GFX_ADJ_MIN_PCT..100) e deslocamento em pixels
 // a partir do centro. gfx_w()/gfx_h() passam a ser o tamanho da area visivel. Aplica na hora se for o modo atual.
@@ -71,6 +76,8 @@ void gfx_sprite(const gfx_tex *t, int x, int y, int w, int h, int u, int v, int 
 // pixel-exact when dw x dh == w x h, bilinear otherwise. pix must be 16-byte aligned and written back from the
 // D-cache (SyncDCache once after loading); it is read by DMA during this call.
 void gfx_image(const void *pix, int w, int h, int x, int y, int dw, int dh);
+// imagem ja no tamanho de gfx_box_pixels(x, y, ...): um ponto da imagem = um pixel da saida
+void gfx_image_exact(const void *pix, int w, int h, int x, int y);
 // Pre-dithered backgrounds (docs/image-quality.md): Floyd-Steinberg straight to RGB555, col() gives 0..255 floats
 typedef void (*gfx_color_fn)(int x, int y, float *rgb, void *u);
 void gfx_fs_dither(unsigned short *dst, int w, int h, gfx_color_fn col, void *u); // CT16 pixels, bit 15 set

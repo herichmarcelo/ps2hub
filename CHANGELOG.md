@@ -4,6 +4,25 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.92] - 2026-12-29
+
+Versão de teste. Junta tudo o que estava no pacote `1.0.91-teste` (lista completa na seção 1.0.91 do `CHANGELOG.md` do
+projeto) e as correções abaixo. Imagem conferida no PCSX2 em 480i, 480p e 720p. Falta conferir a imagem na TV e o
+MX4SIO no console.
+
+### Adicionado
+- **Formato da TV (Configurações > Geral).** 16:9, que já vem escolhido, ou 4:3. Deixa as capas na proporção certa em
+  480i, 480p, 576i e 576p. Fica no `launcher.ini` como `tv_wide`.
+
+### Corrigido
+- **Capas largas em 480i e 576i.** Numa TV 16:9 elas saíam até 24% mais largas em 480i. Agora capa, moldura e a imagem
+  da Loja saem na proporção certa. Textos e painéis continuam ocupando a tela toda.
+- **Capas serrilhadas.** Ao diminuir a capa, a maior parte dos pontos era pulada. Agora todos entram na conta, na lista
+  de jogos e nas capas baixadas ou convertidas pelo HUB. As capas já gravadas ficam como estão até serem baixadas de novo.
+- **MX4SIO depois da volta do jogo.** Três correções: soltar o SELECT por último não liga mais o modo seguro, que pulava
+  o MX4SIO e trocava a imagem para 480i; uma falha só não marca mais o console como "sem cartão"; e o driver tira o
+  cartão de uma leitura interrompida antes de iniciá-lo.
+
 ## [1.0.91] - em teste
 
 Pacote de teste `1.0.91-teste`. O que já foi testado e o que falta está em `docs/guia_emuladores.md` (seção 7) e em

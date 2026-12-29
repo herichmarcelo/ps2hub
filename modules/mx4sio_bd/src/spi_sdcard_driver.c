@@ -171,6 +171,13 @@ int spisd_init_card()
     do {
         response = spisd_send_cmd(CMD0, 0);
         timeout--;
+        /* PS2 HUB: leaving a game resets the IOP but not the SD card, which keeps its power. If a multi block read
+         * (CMD18) was cut in the middle the card goes on sending data, and some cards only take CMD12 then: stop the
+         * read and try CMD0 again. A card that was just powered on, or no card (0xFF), never gets here. */
+        if (response != SPISD_R1_IDLE_FLAG && response != 0xFF) {
+            spisd_send_cmd(CMD12, 0);
+            mx_sio2_wait_equal(0xFF, 1000);
+        }
     } while ((response != SPISD_R1_IDLE_FLAG) && timeout > 0);
 
     if (!timeout) {

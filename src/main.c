@@ -84,6 +84,9 @@ int main(int argc, char *argv[])
     /* Com START, L1 ou R1 junto nao e pedido de modo seguro: sao os seis botoes da volta do jogo, que o usuario ainda
      * segura. Sem esta separacao a volta trocava o 720p por 480i e pulava o MX4SIO. */
     int return_combo = pad_held(PAD_SELECT) && pad_held(PAD_START | PAD_L1 | PAD_R1);
+    /* Quem solta os outros cinco antes do SELECT tambem esta voltando do jogo: o recado do ee_core diz isso */
+    if (pad_held(PAD_SELECT) && igr_came_back(NULL))
+        return_combo = 1;
     if (return_combo)
         log_info("BOOT: botoes da volta do jogo ainda segurados; SELECT nao conta como modo seguro");
     if (pad_held(PAD_SELECT) && !return_combo) {
@@ -119,6 +122,7 @@ int main(int argc, char *argv[])
     for (int m = 0; m < GFX_VIDEO_MODE_COUNT && m < 20; m++)
         gfx_screen_adjust_set(m, cfg->scr_x[m], cfg->scr_y[m], cfg->scr_pct[m] ? cfg->scr_pct[m] : 100);
     gfx_set_menu480(cfg->menu_480p);
+    gfx_set_tv_wide(cfg->tv_wide);
     if (gfx_init_mode(boot_video_mode) == 0) {
         printf("Falha ao inicializar o subsistema de video GS\n");
         SleepThread();

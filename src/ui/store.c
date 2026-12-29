@@ -1702,6 +1702,7 @@ static void store_draw_legacy(void)
                 unsigned short *lru_px = store_lru_get(real_idx, &tw, &th);
 
                 if (lru_px) {
+                    gfx_fit_image(&thumb_x, &thumb_y, &thumb_w, &thumb_h);
                     gfx_image(lru_px, tw, th, thumb_x, thumb_y, thumb_w, thumb_h);
                     frame1(thumb_x, thumb_y, thumb_w, thumb_h, is_tile_sel ? ACID : EDGE);
                 } else {
@@ -1804,8 +1805,10 @@ static void store_draw_legacy(void)
         unsigned short *lru_px = store_lru_get(d_idx, &tw, &th);
 
         if (lru_px) {
-            gfx_image(lru_px, tw, th, col1_x, col1_y, col1_w, col1_h);
-            frame2(col1_x, col1_y, col1_w, col1_h, ACID);
+            int fx = col1_x, fy = col1_y, fw = col1_w, fh = col1_h;
+            gfx_fit_image(&fx, &fy, &fw, &fh);
+            gfx_image(lru_px, tw, th, fx, fy, fw, fh);
+            frame2(fx, fy, fw, fh, ACID);
         } else {
             gfx_rect(col1_x, col1_y, col1_w, col1_h, 0x06080D);
             frame1(col1_x, col1_y, col1_w, col1_h, EDGE);
