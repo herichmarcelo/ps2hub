@@ -7,6 +7,11 @@ extern "C" {
 
 /* Verifica se o inicializador rapido esta instalado no Memory Card */
 int boot_installer_is_installed(int port);
+/* Dono de mcN:/BOOT/BOOT.ELF: 0 = nao existe, 1 = HUB, 2 = outro programa (wLaunchELF, por exemplo) */
+int boot_installer_owner(int port);
+/* 1 = o usuario deixou trocar o BOOT.ELF de outro programa (o antigo vira BOOT_OLD.ELF). Sem isso,
+ * boot_installer_prepare_return nao grava por cima dele. */
+void boot_installer_allow_foreign(int allow);
 
 /* Instala o forwarder mc%d:/BOOT/BOOT.ELF (~400 KB) e opcionalmente configura o FMCB.
  * port: 0 para mc0:, 1 para mc1:

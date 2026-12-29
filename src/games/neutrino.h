@@ -25,6 +25,8 @@ const NeutrinoError *neutrino_last_error(void);
 
 /* Localiza o executável OPNPS2LD.ELF (OPL) nos dispositivos suportados */
 int opl_find_elf(char *out_path, int max_len);
+/* OPL de menu (SYS-LOAD/opl/RIPTOPL.ELF), sem o lancador SMB. 0 se achou. */
+int opl_gui_find_elf(char *out_path, int max_len);
 
 /* Prepara argumentos BDM/mini, CFG/<ID>.cfg, CHT e executa o jogo via OPL */
 int opl_launch(const GameItem *game, const GameConfig *cfg);

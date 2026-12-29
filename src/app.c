@@ -4,6 +4,7 @@
 #include "games/mx4sio_auto.h"
 #include "games/save_icon.h"
 #include "games/scan.h"
+#include "games/emu_manager.h"
 #include "gfx/gfx.h"
 #include "gfx/splash.h"
 #include "gfx/theme.h"
@@ -11,8 +12,10 @@
 #include "input/pad.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
+#include "net/hublink_server.h"
 #include "ui/screens.h"
 #include "ui/games.h"
+#include "ui/intro.h"
 #include "util/i18n.h"
 #include "util/ini.h"
 #include "util/log.h"
@@ -22,6 +25,7 @@
 #include <libpad.h>
 #include <stdio.h>
 #include <time.h>
+#include "util/boottime.h"
 
 static AppState s_app;
 static float s_auto_hdd_timer = 0.0f;
@@ -32,11 +36,11 @@ static SmbState s_smb_last_state = SMB_STATE_OFF;
 static const char *const s_step_update[] = {
     "update Hub", "update Jogos", "update Emuladores", "update Apps", "update Loja", "update Downloads",
     "update Configuracoes", "update Gerenciador de Arquivos", "update Utilidades", "update Editor de Texto",
-    "update Assistente", "update Midia"};
+    "update Assistente", "update Midia", "update HUB Link"};
 static const char *const s_step_draw[] = {
     "draw Hub", "draw Jogos", "draw Emuladores", "draw Apps", "draw Loja", "draw Downloads",
     "draw Configuracoes", "draw Gerenciador de Arquivos", "draw Utilidades", "draw Editor de Texto",
-    "draw Assistente", "draw Midia"};
+    "draw Assistente", "draw Midia", "draw HUB Link"};
 #define STEP_N ((int)(sizeof(s_step_update) / sizeof(s_step_update[0])))
 
 void app_init(void) {
@@ -52,19 +56,34 @@ void app_init(void) {
    * O boot agora acontece em milissegundos. */
   smb_manager_init();
   theme_init();
+  boot_mark("temas");
   save_icon_init();
 
   hub_init();
+  boot_mark("tela inicial");
+  /* Tela de entrada (ui/intro.c) so entre a varredura de jogos e a de emuladores: hub_init/theme_init ja mandaram
+   * suas texturas e nada daqui ate intro_stop desenha. Ela so roda quando esta thread dorme no disco. */
+  intro_start();
+  clock_t t_scan = clock();
   log_info("Jogos: varredura inicio");
   games_init();
-  log_info("Jogos: varredura fim (%d jogos)", games_get_count(PLATFORM_ALL));
+  log_info("Jogos: varredura fim (%d jogos, %u ms)", games_get_count(PLATFORM_ALL),
+           (unsigned)((clock() - t_scan) * 1000 / CLOCKS_PER_SEC));
+  boot_mark("jogos");
+  intro_set_stage(1);
+  clock_t t_emu = clock();
   emulators_init();
+  log_info("Emuladores: varredura fim (%d consoles, %d ROMs, %u ms)", emu_get_console_count(), emu_boot_rom_total(),
+           (unsigned)((clock() - t_emu) * 1000 / CLOCKS_PER_SEC));
+  boot_mark("emuladores");
+  intro_stop();
   filemanager_init();
   utilities_init();
   text_editor_init();
   downloads_init();
   settings_init();
   wizard_init();
+  boot_mark("outras telas");
 
   LauncherConfig *cfg = ini_get();
   if (cfg && !cfg->wizard_completed) {
@@ -75,6 +94,8 @@ void app_init(void) {
   if (cfg && (cfg->cover_download || (cfg->smb_server[0] && cfg->smb_share[0]))) {
     net_manager_ensure_started();
   }
+  hublink_background_apply(); /* "HUB Link sempre ligado": o celular ja encontra o PS2 no menu */
+  boot_mark("rede (pedido) e HUB Link");
 
   log_info("App: inicializacao instantanea concluida (HDD e Rede em modo Lazy "
            "Load)");
@@ -86,6 +107,11 @@ void app_goto(ScreenId id) {
   log_info("Ecra: %d -> %d", (int)s_app.screen, (int)id);
   if (s_app.screen == SCREEN_STORE && id != SCREEN_STORE) {
     store_cleanup();
+  }
+  if (s_app.screen == SCREEN_HUBLINK && id != SCREEN_HUBLINK) {
+    LauncherConfig *hc = ini_get();
+    if (!(hc && hc->hublink_always))
+      hublink_server_stop(); /* fora da tela, o PS2 nao fica aberto na rede (a nao ser com "sempre ligado") */
   }
   if (s_app.screen == SCREEN_GAMES && id != SCREEN_GAMES && g_games_diag) {
     g_games_diag = 0;
@@ -155,6 +181,8 @@ void app_goto(ScreenId id) {
     wizard_init();
   } else if (id == SCREEN_MEDIA) {
     hms_init();
+  } else if (id == SCREEN_HUBLINK) {
+    hublink_init();
   }
 }
 
@@ -374,6 +402,9 @@ void app_tick(float dt) {
   }
   s_net_last_connected = cur_net;
 
+  /* HUB Link fora da tela dele: varrer de novo e "Jogar" pedidos pelo celular rodam aqui, na thread principal */
+  hublink_background_tick();
+
   /* START em qualquer tela secundária retorna ao Hub inicial. Com um teclado ou aviso aberto, START e dele: ate a
    * 1.0.87 a dica dizia "START OK" ou "START Salvar" e o HUB voltava ao inicio com o texto por confirmar. */
   int start_taken = (s_app.screen == SCREEN_SETTINGS && settings_uses_start()) ||
@@ -424,6 +455,9 @@ void app_tick(float dt) {
   case SCREEN_MEDIA:
     hms_update(dt);
     break;
+  case SCREEN_HUBLINK:
+    hublink_update(dt);
+    break;
   default:
     hub_update(dt);
     break;
@@ -466,6 +500,9 @@ void app_draw(void) {
     break;
   case SCREEN_MEDIA:
     hms_draw();
+    break;
+  case SCREEN_HUBLINK:
+    hublink_draw();
     break;
   default:
     hub_draw();

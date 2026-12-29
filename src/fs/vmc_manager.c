@@ -8,6 +8,7 @@
 #include "fs/vmc.h"
 #include "net/smb_manager.h"
 #include "util/log.h"
+#include "irx/irx_modules.h"
 
 #include <libmc.h>
 #include <stdio.h>
@@ -222,6 +223,17 @@ int vmc_manager_scan(void)
     if (s_card_count == 0) /* "mass:" e "mass0:" sao o mesmo pendrive: ate a 1.0.87 cada cartao saia duas vezes */
         scan_usb_dir("mass0:/VMC");
     scan_usb_dir("mass:/");
+
+    /* 1b. Cartao do MMCE e MX4SIO: ate a 1.0.90 a lista so olhava o pendrive (docs/itens_correcao_1.0.90.md, item 10) */
+    if (mmce_is_loaded()) {
+        scan_usb_dir("mmce0:/VMC");
+        scan_usb_dir("mmce1:/VMC");
+    }
+    if (mx4sio_is_loaded() && mx4sio_get_unit() > 0) { /* unidade 0 ja foi lida acima como mass: */
+        char mx_dir[16];
+        snprintf(mx_dir, sizeof(mx_dir), "mass%d:/VMC", mx4sio_get_unit());
+        scan_usb_dir(mx_dir);
+    }
 
     /* 2. Varredura Rede SMB (se conectada) */
     if (smb_manager_is_connected()) {

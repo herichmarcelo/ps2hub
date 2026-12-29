@@ -102,4 +102,14 @@ int covers_get_dl_status(int *out_done, int *out_total, int *out_got);
 /* Retorna o contador de revisões (incrementado sempre que uma nova capa é gravada em disco) */
 int covers_get_revision(void);
 
+/* HUB Link (celular) */
+/* Casa das capas (<casa>/COVER), a mesma que a tela de jogos usa. */
+const char *covers_home_root(void);
+/* Nome do arquivo da capa do jogo (sem extensao), ex. SLUS-20946. 1 se achou. */
+int covers_game_file_id(const GameItem *g, char *out_id, size_t id_sz);
+/* Caminho de <casa>/COVER/<id>.c16 (small=0) ou <id>_s.c16 (small=1). */
+void covers_file_path(const char *id, int small, char *out, size_t out_sz);
+/* A capa desse id mudou no disco: o card do jogo rele o arquivo. */
+void covers_reload_id(const char *id);
+
 #endif /* PS2L_COVERS_MGR_H */

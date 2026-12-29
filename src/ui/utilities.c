@@ -25,6 +25,7 @@
 #include "util/i18n.h"
 #include "util/log.h"
 #include "fs/hdd_manager.h"
+#include "games/save_icon.h"
 #include "fs/vmc_manager.h"
 #include "ui/usb_pad_wizard.h"
 #include "ui/ui_text.h"
@@ -867,6 +868,7 @@ static void update_hdd_view(void)
     }
     if (st == HDD_STATE_NO_DISK || st == HDD_STATE_ERROR) {
         if (pad_pressed(PAD_CROSS)) {
+            log_info("HDD UI: [X] Tentar Novamente (estado=%d)", (int)st);
             sound_play(SFX_CONFIRM, 85);
             s_hdd_scanned = 0;
             hdd_manager_request_load();
@@ -874,8 +876,10 @@ static void update_hdd_view(void)
             s_toast_timer = 90;
         }
         if (pad_pressed(PAD_CIRCLE)) {
+            log_info("HDD UI: [O] Voltar (estado=%d)", (int)st);
             sound_play(SFX_PANEL, 70);
             app_goto(SCREEN_HOME);
+            log_info("HDD UI: voltou para o inicio");
         }
         return;
     }
@@ -2677,16 +2681,30 @@ static void draw_vmc_saves_view(void)
         ui_head(p2_x + 16, dy, p2_w - 32, cur_save->title[0] ? cur_save->title : cur_save->dir_name, TEXT);
         dy += 34;
 
+        /* Icone 3D do save girando a direita das 4 linhas de dados (o mesmo da lista de jogos) */
+        int vw_r = vw;
+        if (cur_save->has_icon_sys) {
+            static unsigned s_vmc_icon_frame = 0;
+            const VmcCardInfo *ic_card = vmc_manager_get_card(s_vmc_sel);
+            if (ic_card) {
+                int ix = p2_x + p2_w - 64 - 24;
+                save_icon_request_vmc_save(ic_card->path, cur_save->dir_name);
+                save_icon_draw_vmc_save(ic_card->path, cur_save->dir_name, ix, dy + 12, (float)(s_vmc_icon_frame++) * 0.03f);
+                vw_r = ix - 12 - (p2_x + vx);
+                if (vw_r < 40) vw_r = vw;
+            }
+        }
+
         /* Pasta do Save */
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "DIRETORIO:", LABEL);
-        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, cur_save->dir_name, ACID);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw_r, cur_save->dir_name, ACID);
         dy += 22;
 
         /* Tamanho Total */
         char sz_bytes[48];
         snprintf(sz_bytes, sizeof(sz_bytes), "%u KB (%u bytes)", (unsigned)(cur_save->total_size / 1024), (unsigned)cur_save->total_size);
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "TAMANHO TOTAL:", LABEL);
-        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, sz_bytes, TEXT);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw_r, sz_bytes, TEXT);
         dy += 22;
 
         /* Data / Hora de modificação */
@@ -2695,15 +2713,15 @@ static void draw_vmc_saves_view(void)
                  cur_save->m_day, cur_save->m_month, cur_save->m_year,
                  cur_save->m_hour, cur_save->m_min, cur_save->m_sec);
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "DATA / HORA:", LABEL);
-        ui_text(&gfx_font_mono, p2_x + vx, dy, vw, dt_buf, TEXT2);
+        ui_text(&gfx_font_mono, p2_x + vx, dy, vw_r, dt_buf, TEXT2);
         dy += 22;
 
         /* Arquivo de Ícone */
         gfx_text(&gfx_font_mono, p2_x + 16, dy, "ARQUIVO ICONE:", LABEL);
         if (cur_save->has_icon_sys) {
-            ui_text(&gfx_font_mono, p2_x + vx, dy, vw, cur_save->icon_file[0] ? cur_save->icon_file : "icon.sys presente", 0x4ADE80);
+            ui_text(&gfx_font_mono, p2_x + vx, dy, vw_r, cur_save->icon_file[0] ? cur_save->icon_file : "icon.sys presente", 0x4ADE80);
         } else {
-            ui_text(&gfx_font_mono, p2_x + vx, dy, vw, "Sem icon.sys", 0xF87171);
+            ui_text(&gfx_font_mono, p2_x + vx, dy, vw_r, "Sem icon.sys", 0xF87171);
         }
         dy += 24;
 

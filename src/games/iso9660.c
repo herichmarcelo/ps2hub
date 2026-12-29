@@ -189,6 +189,44 @@ static int cnf_boot(const char *cnf, int ps1, char *out_file, int max_len)
 
 /* ─── Funções Públicas ────────────────────────────────────────────────────── */
 
+int iso9660_boot2_exe(iso_read_fn read_at, void *ctx, char *name, int name_len, unsigned *lba, unsigned *size)
+{
+    return iso9660_boot_exe(read_at, ctx, 0, name, name_len, lba, size);
+}
+
+/* PS2: chave BOOT2 e prefixo "cdrom0:" (rcheevos rc_hash_ps2). PS1: chave BOOT e prefixo "cdrom:" (rc_hash_psx,
+ * hash_disc.c:942). "BOOT" nao pega a linha "BOOT2": depois da chave so pode vir espaco ou '=', como no rcheevos. */
+int iso9660_boot_exe(iso_read_fn read_at, void *ctx, int ps1, char *name, int name_len, unsigned *lba, unsigned *size)
+{
+    static char cnf[2048];
+    const char *key = ps1 ? "BOOT" : "BOOT2", *prefix = ps1 ? "cdrom:" : "cdrom0:";
+    int klen = (int)strlen(key), plen = (int)strlen(prefix);
+    if (!read_at || !name || name_len < 2 || !iso_cnf(read_at, ctx, cnf, sizeof(cnf)))
+        return 0;
+    for (const char *p = cnf; *p;) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (strncasecmp(p, key, klen) == 0) {
+            const char *q = p + klen;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q == '=') {
+                q++;
+                while (*q == ' ' || *q == '\t') q++;
+                if (strncmp(q, prefix, plen) == 0) q += plen; /* so o prefixo exato, como o rcheevos */
+                while (*q == '\\') q++;
+                int m = 0;
+                while (q[m] && !isspace((unsigned char)q[m]) && q[m] != ';' && m < name_len - 1) m++;
+                memcpy(name, q, m);
+                name[m] = '\0';
+                return m > 0 && iso_find(read_at, ctx, name, lba, size);
+            }
+        }
+        const char *nl = strchr(p, '\n');
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return 0;
+}
+
 int iso9660_extract_from_reader(iso_read_fn read_at, void *ctx, int ps1, char *out_id, int max_len)
 {
     if (!read_at || !out_id || max_len < 4) return -1;
@@ -261,6 +299,11 @@ int iso9660_extract_vcd_id(const char *vcd_path, char *out_id, int max_len)
     }
 
     return -1;
+}
+
+int iso9660_find(iso_read_fn read_at, void *ctx, const char *path, unsigned *lba, unsigned *size)
+{
+    return iso_find(read_at, ctx, path, lba, size);
 }
 
 int iso9660_name_serial(const char *file, char *out_id, int max_len)

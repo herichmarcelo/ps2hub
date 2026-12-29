@@ -22,6 +22,8 @@ enum {
                              * Arquivos tenta de novo) */
 };
 
+#define INI_EMU_MOTORS 12
+
 typedef struct {
     /* Aparência e Idioma */
     int wizard_completed;   /* 1=Configurado/Concluido, 0=Primeiro boot (Wizard) */
@@ -32,12 +34,14 @@ typedef struct {
     int video_mode;         /* 0..6 Component/HDMI/Auto, 7..19 VGA (ver gfx.h) */
     int video_ok;           /* Ultimo modo HD/VGA confirmado pelo usuario (-1 = nenhum): nao pergunta de novo no boot */
     int boot_video_pending; /* 1 = modo HD/VGA novo, ainda sem confirmacao do usuario */
+    int boot_mc_keep;       /* 1 = o usuario nao deixou trocar o BOOT.ELF de outro programa no mc0: */
     int menu_480p;          /* 480p progressivo: 1 = menu inteiro (960x540 pontos), 0 = letra grande (720x480) */
     /* Ajustar Tela (overscan) por modo de video 0..19: deslocamento em px e tamanho em % (0 = 100) */
     short scr_x[20], scr_y[20];
     unsigned char scr_pct[20];
     int waves_bg;           /* 1=Ativado, 0=Desativado */
     int cover_download;     /* 1=Ativado (xlenore GitHub), 0=Desativado */
+    int games_sort;         /* L2 na lista de jogos: 0=por unidade (ordem da busca), 1=A-Z, 2=Z-A */
 
     /* Configurações de Rede */
     int net_mode;           /* 0=DHCP, 1=Estatico */
@@ -85,6 +89,12 @@ typedef struct {
     char snes_boxart_url[256];      /* URL repo de capas SNES (RetroArch / HarryTheTurtle) */
     char megadrive_boxart_url[256]; /* URL repo de capas Mega Drive / Genesis */
     char ps1_boxart_url[256];       /* URL repo de capas PS1 / POPS */
+    char wonderswan_boxart_url[256];/* URL repo de capas WonderSwan / Color */
+
+    /* Executavel escolhido a mao (SELECT na Central de Emuladores): emu_motor_<ID>=caminho.
+     * ID = id do console (SNES, WONDERSWAN...), POPS (POPSTARTER.ELF) ou EMBER. */
+    char emu_motor_id[INI_EMU_MOTORS][16];
+    char emu_motor_path[INI_EMU_MOTORS][192];
 
     /* POPS (PlayStation 1) */
     char pops_vcd_dir[128];     /* Pasta customizada para VCDs (vazio = pasta onde a ROM está) */
@@ -97,7 +107,16 @@ typedef struct {
     /* Icones de Save 3D (cache em ICONS/, download sob demanda) */
     int  save_icons_download;      /* 1=Ligado (padrao), 0=Desligado */
     char save_icons_url[192];      /* URL base raw.githubusercontent.com */
+
+    /* HUB Link e conquistas (RetroAchievements pelo celular) */
+    int  hublink_always;           /* 1 = servidor do HUB Link ligado tambem nos menus; 0 = so na tela HUB Link (padrao) */
+    int  ra_enabled;               /* 1 = conquistas ligadas (hash, pergunta ao celular, -ra=); 0 = desligadas (padrao) */
+    char ra_server[16];            /* IP do celular com o cliente; vazio = procura por broadcast */
 } LauncherConfig;
+
+/* Executavel do emulador escolhido a mao, ou NULL. path vazio apaga a escolha. */
+const char *ini_emu_motor(const char *id);
+void ini_set_emu_motor(const char *id, const char *path);
 
 void ini_set_defaults(LauncherConfig *cfg);
 int ini_load(LauncherConfig *cfg);

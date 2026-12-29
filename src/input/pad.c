@@ -14,6 +14,44 @@ static uint32_t s_held;
 static uint32_t s_pressed;
 static int s_ready;
 
+/* Toques vindos do celular (HUB Link). Fila de um produtor (thread do servidor) e um consumidor (pad_poll). */
+#define REMOTE_Q 16
+static volatile uint32_t s_rq[REMOTE_Q];
+static volatile unsigned s_rq_head, s_rq_tail; /* head: proximo a gravar; tail: proximo a ler */
+static uint32_t s_r_mask;
+static int s_r_frames; /* > 0: apertado; 0: solto; -1: um quadro solto antes do proximo */
+
+int pad_inject(uint32_t mask)
+{
+    unsigned h = s_rq_head;
+    if (((h + 1) % REMOTE_Q) == s_rq_tail)
+        return 0;
+    s_rq[h] = mask;
+    s_rq_head = (h + 1) % REMOTE_Q;
+    return 1;
+}
+
+static uint32_t remote_poll(void)
+{
+    if (s_r_frames > 0) {
+        s_r_frames--;
+        if (s_r_frames == 0)
+            s_r_frames = -1; /* solta por um quadro: dois toques iguais seguidos contam como dois */
+        return s_r_mask;
+    }
+    if (s_r_frames < 0) {
+        s_r_frames = 0;
+        return 0;
+    }
+    if (s_rq_tail != s_rq_head) {
+        s_r_mask = s_rq[s_rq_tail];
+        s_rq_tail = (s_rq_tail + 1) % REMOTE_Q;
+        s_r_frames = 1; /* este quadro + 1 */
+        return s_r_mask;
+    }
+    return 0;
+}
+
 int pad_init(void)
 {
     padInit(0);
@@ -77,6 +115,7 @@ void pad_poll(void)
     usb_pad_mgr_poll(&usb_raw);
 
     raw |= usb_raw;
+    raw |= remote_poll();
 
     s_pressed = raw & ~s_held;
     s_held = raw;

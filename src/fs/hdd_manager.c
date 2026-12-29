@@ -207,6 +207,9 @@ static void hdd_worker_thread(void *arg)
         s_hdd_formatted = 0;
         s_state = HDD_STATE_NO_DISK;
         iop_mod_unlock();
+        /* O console sem HD chegou ate a mensagem (doc itens_correcao_1.0.90.md, item 5): esta linha diz que a
+         * tarefa terminou e soltou o IOP */
+        log_info("HDD: [Worker] fim sem disco; IOP liberado");
         return;
     }
     s_hdd_present = 1;

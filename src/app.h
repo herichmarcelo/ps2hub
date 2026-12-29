@@ -15,7 +15,8 @@ typedef enum {
     SCREEN_UTILITIES,
     SCREEN_TEXT_EDITOR,
     SCREEN_WIZARD,
-    SCREEN_MEDIA
+    SCREEN_MEDIA,
+    SCREEN_HUBLINK /* HUB Link: o celular gerencia jogos e capas pela rede */
 } ScreenId;
 
 typedef struct {

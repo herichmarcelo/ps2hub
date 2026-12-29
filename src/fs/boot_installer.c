@@ -10,24 +10,17 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <time.h>
 #include <unistd.h>
 
 extern unsigned int size_boot_stub_elf;
 extern unsigned char boot_stub_elf[];
 
+/* 1 = mcN:/BOOT/BOOT.ELF e do HUB. Um BOOT.ELF de outro programa nao conta: a volta do jogo abriria esse programa. */
 int boot_installer_is_installed(int port)
 {
-    if (port < 0 || port > 1) port = 0;
-    char path[64];
-    snprintf(path, sizeof(path), "mc%d:/BOOT/BOOT.ELF", port);
-
-    FILE *f = fopen(path, "rb");
-    if (f) {
-        fclose(f);
-        return 1;
-    }
-    return 0;
+    return boot_installer_owner(port) == 1;
 }
 
 /* O mmceman (SD2PSX/MMCE) perde dados em gravacoes grandes: um fwrite unico de ~400 KB
@@ -116,6 +109,110 @@ static int write_and_verify(const char *path, long *out_written, long *out_read)
     return same;
 }
 
+/* Tamanho do arquivo, ou -1 se ele nao existe */
+static long boot_size(const char *path)
+{
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return -1;
+    long sz = lseek(fd, 0, SEEK_END);
+    close(fd);
+    return sz;
+}
+
+/* Todo BOOT.ELF do HUB, da 1.0.0 a 1.0.90, traz o texto "PS2HUB" (conferido em Release/<versao>/BOOT/BOOT.ELF) */
+static int has_hub_mark(const char *path)
+{
+    static unsigned char s_scan[BOOTINST_CHUNK + 8];
+    int fd = open(path, O_RDONLY);
+    if (fd < 0)
+        return 0;
+    int kept = 0, found = 0, r;
+    long total = 0;
+    while (!found && total < 4L * 1024 * 1024 && (r = read(fd, s_wbuf, BOOTINST_CHUNK)) > 0) {
+        memcpy(s_scan + kept, s_wbuf, (size_t)r);
+        int n = kept + r;
+        for (int i = 0; i + 6 <= n && !found; i++)
+            found = (s_scan[i] == 'P' && memcmp(s_scan + i, "PS2HUB", 6) == 0);
+        kept = n < 5 ? n : 5; /* o texto pode cair entre dois blocos */
+        memmove(s_scan, s_scan + n - kept, (size_t)kept);
+        total += r;
+    }
+    close(fd);
+    return found;
+}
+
+/* 0 = nao existe, 1 = BOOT.ELF do HUB, 2 = de outro programa (wLaunchELF, por exemplo) */
+static int boot_owner(const char *elf_path)
+{
+    long size = boot_size(elf_path);
+    if (size < 0)
+        return 0;
+    if (size == (long)size_boot_stub_elf || has_hub_mark(elf_path))
+        return 1;
+    return 2;
+}
+
+int boot_installer_owner(int port)
+{
+    /* O arquivo de outro programa e lido inteiro para procurar a marca: guarda a resposta enquanto o tamanho nao mudar */
+    static long s_size[2] = {-2, -2};
+    static int s_owner[2];
+    int p = port ? 1 : 0;
+    char path[40];
+    snprintf(path, sizeof(path), "mc%d:/BOOT/BOOT.ELF", p);
+    long size = boot_size(path);
+    if (size != s_size[p]) {
+        s_owner[p] = boot_owner(path);
+        s_size[p] = size;
+    }
+    return s_owner[p];
+}
+
+static int s_allow_foreign; /* 1 = o usuario deixou trocar o BOOT.ELF de outro programa */
+
+void boot_installer_allow_foreign(int allow)
+{
+    s_allow_foreign = allow;
+}
+
+/* Guarda o BOOT.ELF de outro programa em BOOT_OLD.ELF antes de gravar o do HUB. No memory card nao ha rename,
+ * entao copia e confere. Nunca apaga um BOOT_OLD.ELF que ja exista. */
+static int backup_foreign(const char *clean_dev, const char *elf_path, char *out_msg, int msg_len)
+{
+    char old[64];
+    snprintf(old, sizeof(old), "%s/BOOT/BOOT_OLD.ELF", clean_dev);
+    if (boot_size(old) >= 0) {
+        log_warn("BootInstaller: %s e de outro programa e %s ja existe: nada foi gravado", elf_path, old);
+        if (out_msg && msg_len > 0)
+            snprintf(out_msg, msg_len, "Ja existe BOOT_OLD.ELF: mova-o antes de instalar");
+        return 0;
+    }
+    long size = boot_size(elf_path);
+    unsigned char *buf = (size > 0 && size < 16L * 1024 * 1024) ? (unsigned char *)memalign(64, (size_t)size) : NULL;
+    long got = 0;
+    int fd = buf ? open(elf_path, O_RDONLY) : -1;
+    if (fd >= 0) {
+        int r;
+        while (got < size && (r = read(fd, s_wbuf, BOOTINST_CHUNK)) > 0) {
+            if (got + r > size)
+                r = (int)(size - got);
+            memcpy(buf + got, s_wbuf, (size_t)r);
+            got += r;
+        }
+        close(fd);
+    }
+    int ok = (buf && got == size && boot_installer_write_file(old, buf, (unsigned int)size));
+    free(buf);
+    log_info("BootInstaller: BOOT.ELF de outro programa (%ld bytes) guardado em %s: %s", size, old, ok ? "OK" : "FALHOU");
+    if (!ok) {
+        remove(old);
+        if (out_msg && msg_len > 0)
+            snprintf(out_msg, msg_len, "Falha ao guardar o BOOT.ELF antigo");
+    }
+    return ok;
+}
+
 int boot_installer_install_dev(const char *dev_root, int set_fmcb_autoboot, int set_fmcb_menu, char *out_msg, int msg_len)
 {
     if (!dev_root || dev_root[0] == '\0')
@@ -152,6 +249,10 @@ int boot_installer_install_dev(const char *dev_root, int set_fmcb_autoboot, int 
         else if (mx4sio_ensure_loaded() == 0)
             mx4sio_wait_card(4000);
     }
+
+    /* Nunca apaga o BOOT.ELF de outro programa: ele vira BOOT_OLD.ELF antes */
+    if (boot_owner(elf_path) == 2 && !backup_foreign(clean_dev, elf_path, out_msg, msg_len))
+        return 0;
 
     log_info("BootInstaller: Iniciando gravacao em %s (tamanho stub: %u bytes)", elf_path, size_boot_stub_elf);
 
@@ -345,6 +446,10 @@ int boot_installer_prepare_return(int port, void (*on_write)(int pct))
 
     clock_t t0 = clock();
     long size = file_size(elf);
+    if (size >= 0 && size != (long)size_boot_stub_elf && boot_installer_owner(port) == 2 && !s_allow_foreign) {
+        log_warn("Volta ao HUB: %s e de outro programa e o usuario nao deixou trocar", elf);
+        return 0;
+    }
     if (size < 0) { /* nada instalado: sem cartao formatado nao ha o que gravar nem o que avisar */
         char root[8];
         snprintf(root, sizeof(root), "%s/", dev);

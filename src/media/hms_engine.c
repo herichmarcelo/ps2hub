@@ -305,6 +305,7 @@ static void play_mp3_loop(const char *path) {
 
     HmsFile *fp = hms_fopen(path);
     if (!fp) {
+        log_warn("HMS MP3: nao abriu '%s'", path);
         lock_st();
         snprintf(s_st.error_msg, sizeof(s_st.error_msg), "Erro ao abrir MP3");
         unlock_st();
@@ -312,6 +313,7 @@ static void play_mp3_loop(const char *path) {
     }
 
     long file_size = fp->size;
+    log_info("HMS MP3: aberto '%s' (%ld bytes)", path, file_size);
 
     /* Fallback ID3v1 para arquivos em rede (ultimos 128 bytes) */
     if (is_smb && file_size > 128) {
@@ -377,6 +379,9 @@ static void play_mp3_loop(const char *path) {
     long total_bytes = file_size - data_start;
     if (total_bytes < 1) total_bytes = 1;
     mad_timer_t timer = mad_timer_zero;
+    long frames_ok = 0;
+    long bytes_out = 0;
+    log_info("HMS MP3: dados a partir de %ld; decodificando", data_start);
 
     size_t remaining = 0;
     int eof = 0;
@@ -447,8 +452,16 @@ static void play_mp3_loop(const char *path) {
                 }
                 continue;
             }
+            /* Ate a 1.0.90 este erro saia sem mensagem: a tela ficava parada sem som */
+            log_warn("HMS MP3: erro do libmad 0x%04x (%s) depois de %ld quadros", (unsigned)stream->error,
+                     mad_stream_errorstr(stream), frames_ok);
+            lock_st();
+            snprintf(s_st.error_msg, sizeof(s_st.error_msg), "MP3: erro 0x%04x ao decodificar",
+                     (unsigned)stream->error);
+            unlock_st();
             break;
         }
+        frames_ok++;
 
         remaining = (stream->next_frame) ? (size_t)(stream->bufend - stream->next_frame) : 0;
         mad_timer_add(&timer, frame->header.duration);
@@ -462,7 +475,10 @@ static void play_mp3_loop(const char *path) {
 
         if (!aud_configured || rate != cur_rate || ch != cur_ch) {
             struct audsrv_fmt_t fmt = { .bits = 16, .freq = rate, .channels = ch };
-            if (audsrv_set_format(&fmt) != 0) {
+            int fr = audsrv_set_format(&fmt);
+            log_info("HMS MP3: %d Hz, %d canais, %d kbps; audsrv_set_format=%d", rate, ch, cur_kbps, fr);
+            if (fr != 0) {
+                log_warn("HMS MP3: audsrv_set_format falhou: %s", audsrv_get_error_string());
                 lock_st();
                 snprintf(s_st.error_msg, sizeof(s_st.error_msg), "audsrv_set_format falhou");
                 unlock_st();
@@ -495,12 +511,16 @@ static void play_mp3_loop(const char *path) {
         int out_bytes = samples * ch * (int)sizeof(short);
         update_spectrum_from_pcm(pcm_out, samples, ch);
         audsrv_wait_audio(out_bytes);
-        audsrv_play_audio((const char *)pcm_out, out_bytes);
+        int pr = audsrv_play_audio((const char *)pcm_out, out_bytes);
+        if (pr > 0) bytes_out += pr;
+        if (frames_ok == 1)
+            log_info("HMS MP3: primeiro quadro enviado ao audsrv (%d de %d bytes)", pr, out_bytes);
 
         lock_st();
         s_st.elapsed_sec = (int)mad_timer_count(timer, MAD_UNITS_SECONDS);
         unlock_st();
     }
+    log_info("HMS MP3: fim (%ld quadros, %ld bytes de som, parada=%d)", frames_ok, bytes_out, (int)s_stop_req);
 
     mad_synth_finish(synth);
     mad_frame_finish(frame);

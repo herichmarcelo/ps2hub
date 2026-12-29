@@ -145,6 +145,15 @@ static const char *usb_state(u32 control)
     return control == 0xFFFFFFFFu ? "sem leitura" : hcfs[(control >> 6) & 3];
 }
 
+static int s_came_back = 0;
+static time_t s_came_back_at = 0;
+
+int igr_came_back(time_t *when)
+{
+    if (when) *when = s_came_back_at;
+    return s_came_back;
+}
+
 void igr_log_last_return(void)
 {
     static const char *const how[] = {
@@ -157,6 +166,8 @@ void igr_log_last_return(void)
     if (r->magic != IGR_REPORT_MAGIC || r->how < IGR_NORMAL || r->how > IGR_NO_ROM || r->modules > IGR_REPORT_MODULES)
         return;
     r->magic = 0;
+    s_came_back = 1; /* o jogo voltou pelo atalho nesta partida: as estatisticas somam o tempo (games/favorites.c) */
+    s_came_back_at = time(NULL);
     log_info("Volta do jogo: antes do pedido de reinicio, pausa de %u ms; USB %s (HcControl=%08x, quadro %u e %u)",
              (unsigned)r->pre_ms, usb_state(r->usb_control), (unsigned)r->usb_control,
              (unsigned)(r->usb_frame[0] & 0xFFFF), (unsigned)(r->usb_frame[1] & 0xFFFF));

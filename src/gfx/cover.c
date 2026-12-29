@@ -204,6 +204,19 @@ unsigned char *cover_rgb(const unsigned char *data, int n, int *pw, int *ph)
     return rgb;
 }
 
+/* Como cover_from_image, mas com o tamanho escolhido por quem chama (capas de emulador: SNES deitado) */
+int cover_from_image_wh(const unsigned char *img, int n, unsigned short *big, int bw, int bh,
+                        unsigned short *small, int sw, int sh)
+{
+    int w = 0, h = 0;
+    unsigned char *rgb = cover_rgb(img, n, &w, &h);
+    if (!rgb) return 0;
+    if (big) resample_to_rgb555(rgb, w, h, big, bw, bh);
+    if (small) resample_to_rgb555(rgb, w, h, small, sw, sh);
+    free(rgb);
+    return (big != NULL || small != NULL);
+}
+
 int cover_from_image(const unsigned char *img, int n, unsigned short *big, unsigned short *small, int sq)
 {
     int w = 0, h = 0;

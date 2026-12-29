@@ -12,4 +12,6 @@
 
 void cover_half(const unsigned short *big, unsigned short *half, int sq);
 int cover_from_image(const unsigned char *img, int n, unsigned short *big, unsigned short *small, int sq);
+int cover_from_image_wh(const unsigned char *img, int n, unsigned short *big, int bw, int bh,
+                        unsigned short *small, int sw, int sh);
 unsigned char *cover_rgb(const unsigned char *data, int n, int *pw, int *ph);

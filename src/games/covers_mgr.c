@@ -22,6 +22,7 @@
 #include <kernel.h>
 #include <malloc.h>
 #include <time.h>
+#include <errno.h>
 
 extern void *_gp;
 extern char g_boot_path[256];
@@ -739,7 +740,9 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
         }
 
         const char *stem = clean;
-        int is_ser = covers_is_valid_serial(clean);
+        /* Nos emuladores a chave e "SNES_<slug>|<arquivo>": "SNES_" tem 4 letras e passava por codigo de jogo
+         * de PS2, e a busca ia so para <raiz>/COVER, nunca para EMULADORES/SNES/COVER (1.0.91) */
+        int is_ser = !games_is_emulator_mode() && covers_is_valid_serial(clean);
         if (is_ser) has_valid_serial = 1;
 
         const char *under = strchr(clean, '_');
@@ -1087,12 +1090,25 @@ static int write_single_c16(const char *path, const void *px, unsigned w, unsign
     if (!path || !px || w == 0 || h == 0) return 0;
     unsigned hdr[4] = {0, w, h, 0};
     memcpy(hdr, "C16\0", 4);
+    errno = 0;
     FILE *f = fopen(path, "wb");
-    if (!f) return 0;
+    if (!f) {
+        log_warn("covers_mgr: .c16 nao criado (fopen, errno %d): %s", errno, path);
+        return 0;
+    }
     setvbuf(f, NULL, _IONBF, 0);
     size_t px_bytes = (size_t)w * (size_t)h * 2;
-    int ok = (fwrite(hdr, 16, 1, f) == 1) && (fwrite(px, px_bytes, 1, f) == 1);
-    if (fclose(f) != 0) ok = 0;
+    int ok = (fwrite(hdr, 16, 1, f) == 1);
+    if (!ok) log_warn("covers_mgr: .c16 cabecalho nao gravado (errno %d): %s", errno, path);
+    if (ok && fwrite(px, px_bytes, 1, f) != 1) {
+        ok = 0;
+        log_warn("covers_mgr: .c16 pixels nao gravados (%u bytes, errno %d; disco cheio?): %s",
+                 (unsigned)px_bytes, errno, path);
+    }
+    if (fclose(f) != 0 && ok) {
+        ok = 0;
+        log_warn("covers_mgr: .c16 nao fechado (fclose, errno %d): %s", errno, path);
+    }
     if (!ok) remove(path);
     return ok;
 }
@@ -1751,6 +1767,8 @@ static void cover_loader_park(void)
     for (;;) SleepThread();
 }
 
+static void *emu_load_c16(const char *key, int is_big, int *out_w, int *out_h); /* capas de emulador em .c16 */
+
 static void cover_loader_thread(void *arg)
 {
     (void)arg;
@@ -1797,10 +1815,12 @@ static void cover_loader_thread(void *arg)
             if (log_this) { s_logged_loads++; log_info("Jogos: capa %s inicio", serial); }
             void *pix = NULL;
             if (is_emu) {
-                /* Modo emulador: busca antiga, fora da mudanca da pasta COVER */
+                /* Modo emulador: o .c16 da pasta COVER do console (1 fopen); sem ele, a busca antiga da imagem
+                 * (ate a tarefa de capas converter) */
                 int bus = sio2_path_uses_bus(get_active_root());
                 if (bus) sio2_lock();
-                pix = covers_load_c16_dim(serial, is_big, is_square, &w, &h);
+                pix = emu_load_c16(serial, is_big, &w, &h);
+                if (!pix) pix = covers_load_c16_dim(serial, is_big, is_square, &w, &h);
                 if (bus) sio2_unlock();
             } else {
                 /* Jogos PS2: so <casa>/COVER/<id>[_s].c16, 1 arquivo (modelo NULD). Sem ele, capa generica;
@@ -2265,34 +2285,290 @@ void covers_emu_session_clear(const char *console_id)
 typedef struct {
     int total_roms;
     int missing_covers;
+    int converted;
 } EmuCountCtx;
 
-static void emu_count_missing_cb(const EmuConsole *c, const char *rom_filename, const char *game_id, const char *clean_title, void *userdata)
+/* ─── Capas de emulador em .c16 (1.0.91) ─────────────────────────────────────
+ * Como nos jogos de PS2: a capa fica pronta para a GS em <pasta COVER do console>/<nome da ROM>.c16 (grande) e
+ * _s.c16 (pequena, gravada por ultimo = marca de capa pronta). A tela le 1 arquivo, sem decodificar PNG/JPG.
+ * Tamanhos: POPS quadrado (256x256 / 184x184); SNES deitado (256x178 / 184x128: a GS do HUB desenha no maximo
+ * 256 de largura, gfx.c SLOT_W); os outros em pe como o PS2 (256x368 / 184x264).
+ * A pasta COVER e lida uma vez por conferencia (nomes guardados na memoria): ate a 1.0.90 cada ROM passava por
+ * covers_find_file duas vezes e, com 64 ROMs de SNES, a conferencia passou de 2 minutos no PCSX2 sem terminar. */
+static int emu_is_pops_id(const char *id)
 {
-    (void)clean_title;
-    if (!s_dl_running) return; /* partida de jogo: para de verificar */
-    EmuCountCtx *cnt = (EmuCountCtx *)userdata;
-    cnt->total_roms++;
+    return id && (strcasecmp(id, "POPS") == 0 || strcasecmp(id, "PS1") == 0);
+}
 
-    char stem[160];
-    strncpy(stem, rom_filename, sizeof(stem) - 1);
-    stem[sizeof(stem) - 1] = '\0';
-    char *dot = strrchr(stem, '.');
-    if (dot) *dot = '\0';
+static void emu_c16_dims(const char *console_id, int small, unsigned *w, unsigned *h)
+{
+    unsigned cw = small ? COVER_SW : COVER_W;
+    unsigned ch = small ? COVER_SH : COVER_H;
+    if (emu_is_pops_id(console_id)) ch = cw;
+    else if (console_id && strcasecmp(console_id, "SNES") == 0) ch = cw * cw / ch;
+    *w = cw;
+    *h = ch;
+}
 
+/* nome da capa = nome do arquivo da ROM sem extensao e sem espacos nas pontas (como games_cover_key) */
+static void emu_cover_name(const char *in, char *out, size_t n)
+{
+    while (*in == ' ' || *in == '\t') in++;
+    snprintf(out, n, "%s", in);
+    char *dot = strrchr(out, '.');
+    if (dot && dot != out) *dot = '\0';
+    size_t l = strlen(out);
+    while (l > 0 && (out[l - 1] == ' ' || out[l - 1] == '\t')) out[--l] = '\0';
+}
+
+#define EMU_HAVE_MAX 4096
+static unsigned s_emu_c16[EMU_HAVE_MAX];   /* <nome>_s.c16 da pasta */
+static int      s_emu_c16_n = 0;
+static unsigned s_emu_img[EMU_HAVE_MAX];   /* <nome>.png/.jpg/.jpeg da pasta */
+static int      s_emu_img_n = 0;
+static char     s_emu_have_dir[256] = "";
+static int      s_emu_have_ok = 0;
+
+static unsigned emu_name_hash(const char *s, size_t n)
+{
+    unsigned h = 2166136261u;
+    for (size_t i = 0; i < n && s[i]; i++) {
+        h ^= (unsigned char)tolower((unsigned char)s[i]);
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static void emu_have_load(const char *dir)
+{
+    s_emu_c16_n = 0;
+    s_emu_img_n = 0;
+    s_emu_have_ok = 1;
+    snprintf(s_emu_have_dir, sizeof(s_emu_have_dir), "%s", dir ? dir : "");
+    if (!dir || !dir[0]) return;
+    int bus = sio2_path_uses_bus(dir);
+    if (bus) sio2_lock();
+    DIR *dp = opendir(dir);
+    if (dp) {
+        struct dirent *de;
+        while ((de = readdir(dp)) != NULL) {
+            const char *dot = strrchr(de->d_name, '.');
+            if (!dot || dot == de->d_name) continue;
+            size_t base = (size_t)(dot - de->d_name);
+            if (strcasecmp(dot, ".c16") == 0) {
+                if (base > 2 && strncasecmp(dot - 2, "_s", 2) == 0 && s_emu_c16_n < EMU_HAVE_MAX)
+                    s_emu_c16[s_emu_c16_n++] = emu_name_hash(de->d_name, base - 2);
+            } else if (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg")) {
+                if (s_emu_img_n < EMU_HAVE_MAX) s_emu_img[s_emu_img_n++] = emu_name_hash(de->d_name, base);
+            }
+        }
+        closedir(dp);
+    }
+    if (bus) sio2_unlock();
+    log_info("covers_dl: pasta %s: %d capa(s) .c16, %d imagem(ns) png/jpg", dir, s_emu_c16_n, s_emu_img_n);
+}
+
+static int emu_hash_in(const unsigned *set, int n, const char *name)
+{
+    if (!name || !name[0]) return 0;
+    unsigned h = emu_name_hash(name, strlen(name));
+    for (int i = 0; i < n; i++)
+        if (set[i] == h) return 1;
+    return 0;
+}
+
+static void emu_have_ensure(const EmuConsole *c)
+{
+    const char *dir = c ? c->cover_dir : "";
+    if (!s_emu_have_ok || strcmp(s_emu_have_dir, dir) != 0) emu_have_load(dir);
+}
+
+static int emu_c16_has(const EmuConsole *c, const char *name)
+{
+    emu_have_ensure(c);
+    return emu_hash_in(s_emu_c16, s_emu_c16_n, name);
+}
+
+/* Decodifica a imagem e grava o par .c16 na pasta COVER do console.
+ * 1 = gravou; 0 = falha ao gravar ou sem memoria; -1 = imagem nao decodificada. */
+static int emu_save_image_as_c16(const EmuConsole *c, const char *name, const void *img, size_t len)
+{
+    if (!c || !c->cover_dir[0] || !name || !name[0] || !img || len == 0) return 0;
+    unsigned bw, bh, sw, sh;
+    emu_c16_dims(c->id, 0, &bw, &bh);
+    emu_c16_dims(c->id, 1, &sw, &sh);
+    unsigned short *big = (unsigned short *)memalign(64, (size_t)bw * bh * 2);
+    unsigned short *small = (unsigned short *)memalign(64, (size_t)sw * sh * 2);
+    int r = 0;
+    if (big && small) {
+        if (!cover_from_image_wh((const unsigned char *)img, (int)len, big, (int)bw, (int)bh, small, (int)sw, (int)sh)) {
+            r = -1;
+        } else {
+            char path[512];
+            int bus = sio2_path_uses_bus(c->cover_dir);
+            if (bus) sio2_lock();
+            ensure_dir_exists(c->cover_dir);
+            snprintf(path, sizeof(path), "%s/%s.c16", c->cover_dir, name);
+            if (write_single_c16(path, big, bw, bh)) {
+                snprintf(path, sizeof(path), "%s/%s_s.c16", c->cover_dir, name);
+                r = write_single_c16(path, small, sw, sh);
+            }
+            if (bus) sio2_unlock();
+            if (r) {
+                if (s_emu_c16_n < EMU_HAVE_MAX) s_emu_c16[s_emu_c16_n++] = emu_name_hash(name, strlen(name));
+                log_info("covers_mgr: capa .c16 de %s salva: %s/%s[.c16 / _s.c16] (%ux%u)", c->id, c->cover_dir, name, bw, bh);
+            } else {
+                log_warn("covers_mgr: falha ao gravar a capa .c16 %s em %s", name, c->cover_dir);
+            }
+        }
+    }
+    free(big);
+    free(small);
+    return r;
+}
+
+/* Le a imagem inteira (com a trava do SIO2 do dispositivo). NULL = nao abriu ou fora do limite. */
+static unsigned char *emu_read_image(const char *path, long *out_sz)
+{
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    unsigned char *img = NULL;
+    long sz = 0;
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        setvbuf(f, NULL, _IONBF, 0);
+        fseek(f, 0, SEEK_END);
+        sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz > 16 && sz <= (6 << 20)) img = (unsigned char *)malloc((size_t)sz);
+        if (img && fread(img, 1, (size_t)sz, f) != (size_t)sz) {
+            free(img);
+            img = NULL;
+        }
+        fclose(f);
+    }
+    if (bus) sio2_unlock();
+    *out_sz = sz;
+    return img;
+}
+
+/* Sem .c16: converte uma vez a imagem que ja existe (a original fica como esta).
+ * 1 = convertida; -1 = ha imagem mas nao virou .c16 (marcada para nao repetir nesta sessao); 0 = nao ha imagem. */
+static int emu_convert_local(const EmuConsole *c, const char *slug, const char *name)
+{
+    char path[512] = "";
+    if (emu_is_pops_id(c->id)) {
+        /* POPS: as capas tambem ficam em POPS/ART, nas pastas das ROMs etc. (busca antiga) */
+        FILE *f = covers_find_file(name, path, sizeof(path));
+        if (!f && slug && slug[0]) f = covers_find_file(slug, path, sizeof(path));
+        if (!f) return 0;
+        fclose(f);
+    } else {
+        emu_have_ensure(c);
+        const char *pick = emu_hash_in(s_emu_img, s_emu_img_n, name) ? name :
+                           (emu_hash_in(s_emu_img, s_emu_img_n, slug) ? slug : NULL);
+        if (!pick) return 0;
+        static const char *exts[] = { "png", "jpg", "jpeg", "PNG", "JPG", "JPEG", NULL };
+        for (int e = 0; exts[e] && !path[0]; e++) {
+            char t[512];
+            snprintf(t, sizeof(t), "%s/%s.%s", c->cover_dir, pick, exts[e]);
+            FILE *f = fopen(t, "rb");
+            if (f) {
+                fclose(f);
+                snprintf(path, sizeof(path), "%s", t);
+            }
+        }
+        if (!path[0]) return 0;
+    }
+    long sz = 0;
+    unsigned char *img = emu_read_image(path, &sz);
+    int r = img ? emu_save_image_as_c16(c, name, img, (size_t)sz) : -1;
+    free(img);
+    if (r > 0) {
+        log_info("covers_mgr: %s convertida uma vez para .c16 (veio de %s)", name, path);
+        return 1;
+    }
+    log_warn("covers_mgr: imagem %s nao convertida (%s)", path, r < 0 ? "formato nao lido" : "falha ao gravar");
+    emu_session_failed_add(c->id, name);
+    return -1;
+}
+
+/* Tela: le <pasta COVER do console>/<nome>[_s].c16 (1 fopen). Chave "CONSOLE_slug|nome" ou so o nome. */
+static void *emu_load_c16(const char *key, int is_big, int *out_w, int *out_h)
+{
+    const char *cid = games_get_emulator_console();
+    const EmuConsole *c = (cid && cid[0]) ? emu_find_console(cid) : NULL;
+    if (!c || !c->cover_dir[0] || !key) return NULL;
+    const char *pipe = strchr(key, '|');
+    /* a chave ja vem sem extensao (games_cover_key): um ponto aqui e do nome, ex.: "(v1.1)" */
+    char name[160];
+    const char *src = pipe ? pipe + 1 : key;
+    while (*src == ' ' || *src == '\t') src++;
+    snprintf(name, sizeof(name), "%s", src);
+    size_t l = strlen(name);
+    while (l > 0 && (name[l - 1] == ' ' || name[l - 1] == '\t')) name[--l] = '\0';
+    if (!name[0]) return NULL;
+
+    unsigned tw, th;
+    emu_c16_dims(c->id, !is_big, &tw, &th);
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s%s.c16", c->cover_dir, name, is_big ? "" : "_s");
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    setvbuf(f, NULL, _IONBF, 0);
+    unsigned hdr[4] = {0};
+    void *pix = NULL;
+    if (fread(hdr, 16, 1, f) == 1 && memcmp(hdr, "C16\0", 4) == 0 && hdr[1] == tw && hdr[2] == th) {
+        size_t sz = (size_t)tw * th * 2;
+        pix = memalign(64, sz);
+        if (pix && fread(pix, sz, 1, f) != 1) {
+            free(pix);
+            pix = NULL;
+        }
+    }
+    fclose(f);
+    if (!pix) return NULL;
+    SyncDCache(pix, (u8 *)pix + (size_t)tw * th * 2);
+    if (out_w) *out_w = (int)tw;
+    if (out_h) *out_h = (int)th;
+    return pix;
+}
+
+static const char *emu_slug_of(const char *game_id)
+{
     const char *slug = game_id;
     if (strncasecmp(slug, "SNES_", 5) == 0) slug += 5;
     else if (strncasecmp(slug, "MEGADRIVE_", 10) == 0) slug += 10;
     else if (strncasecmp(slug, "GENESIS_", 8) == 0) slug += 8;
     else if (strncasecmp(slug, "MD_", 3) == 0) slug += 3;
+    else if (strncasecmp(slug, "WONDERSWAN_", 11) == 0) slug += 11;
     else if (strncasecmp(slug, "POPS_", 5) == 0) slug += 5;
     else if (strncasecmp(slug, "PS1_", 4) == 0) slug += 4;
     else if (strchr(slug, '_')) slug = strchr(slug, '_') + 1;
+    return slug;
+}
 
-    if (!covers_has_emu_cover(c ? c->cover_dir : NULL, slug, stem) &&
-        !emu_session_failed_has(c ? c->id : "EMU", stem)) {
-        cnt->missing_covers++;
+/* Conferencia: tem .c16 -> pronto; tem imagem -> converte agora; senao -> fica para o download */
+static void emu_count_missing_cb(const EmuConsole *c, const char *rom_filename, const char *game_id, const char *clean_title, void *userdata)
+{
+    (void)clean_title;
+    if (!s_dl_running || !c) return; /* partida de jogo: para de verificar */
+    EmuCountCtx *cnt = (EmuCountCtx *)userdata;
+    cnt->total_roms++;
+
+    char name[160];
+    emu_cover_name(rom_filename, name, sizeof(name));
+    const char *slug = emu_slug_of(game_id ? game_id : "");
+
+    if (emu_c16_has(c, name)) return;
+    if (emu_session_failed_has(c->id, name)) return;
+    int cv = emu_convert_local(c, slug, name);
+    if (cv > 0) {
+        cnt->converted++;
+        return;
     }
+    if (cv < 0) return; /* imagem existe mas nao virou .c16: nao baixa por cima */
+    cnt->missing_covers++;
 }
 
 typedef struct {
@@ -2313,23 +2589,16 @@ static void process_emu_rom_cover_cb(const EmuConsole *c, const char *rom_filena
     stem[sizeof(stem) - 1] = '\0';
     char *dot = strrchr(stem, '.');
     if (dot) *dot = '\0';
+    char name[160]; /* nome do .c16: o mesmo que a tela procura */
+    emu_cover_name(rom_filename, name, sizeof(name));
 
-    const char *slug = game_id;
-    if (strncasecmp(slug, "SNES_", 5) == 0) slug += 5;
-    else if (strncasecmp(slug, "MEGADRIVE_", 10) == 0) slug += 10;
-    else if (strncasecmp(slug, "GENESIS_", 8) == 0) slug += 8;
-    else if (strncasecmp(slug, "MD_", 3) == 0) slug += 3;
-    else if (strncasecmp(slug, "POPS_", 5) == 0) slug += 5;
-    else if (strncasecmp(slug, "PS1_", 4) == 0) slug += 4;
-    else if (strchr(slug, '_')) slug = strchr(slug, '_') + 1;
-
-    /* 1. Já possui PNG na pasta COVER do console? */
-    if (covers_has_emu_cover(c->cover_dir, slug, stem)) {
+    /* 1. Já tem o .c16 (ou a conferência acabou de converter a imagem local)? */
+    if (emu_c16_has(c, name)) {
         return;
     }
 
     /* 2. Já falhou nesta sessão? */
-    if (emu_session_failed_has(c->id, stem)) {
+    if (emu_session_failed_has(c->id, name)) {
         return;
     }
 
@@ -2343,6 +2612,12 @@ static void process_emu_rom_cover_cb(const EmuConsole *c, const char *rom_filena
             repo_url = ctx->cfg ? ctx->cfg->megadrive_boxart_url : NULL;
             if (!repo_url || !repo_url[0]) {
                 repo_url = "https://github.com/herichmarcelo/Sega_-_Mega_Drive_-_Genesis/tree/master/Named_Boxarts";
+            }
+        } else if (strncasecmp(c->id, "WONDERSWAN", 10) == 0 || strcasecmp(c->id, "WS") == 0 ||
+                   strcasecmp(c->id, "WSC") == 0) {
+            repo_url = ctx->cfg ? ctx->cfg->wonderswan_boxart_url : NULL;
+            if (!repo_url || !repo_url[0]) {
+                repo_url = "https://github.com/herichmarcelo/Project_Covers/tree/main/Covers/WonderSwan";
             }
         } else if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
             repo_url = ctx->cfg ? ctx->cfg->ps1_boxart_url : NULL;
@@ -2391,7 +2666,9 @@ static void process_emu_rom_cover_cb(const EmuConsole *c, const char *rom_filena
                 }
 
                 if (status == 200 && body_len > 1024) {
-                    covers_save_emu_png(c->cover_dir, stem, (unsigned char *)ctx->net_buf + body_off, body_len);
+                    /* baixou: grava ja em .c16; so se a imagem nao for lida fica o PNG (a tela ainda le) */
+                    if (emu_save_image_as_c16(c, name, (unsigned char *)ctx->net_buf + body_off, body_len) <= 0)
+                        covers_save_emu_png(c->cover_dir, name, (unsigned char *)ctx->net_buf + body_off, body_len);
                     s_dl_got++;
                     s_covers_rev++;
                     success = 1;
@@ -2418,7 +2695,7 @@ static void process_emu_rom_cover_cb(const EmuConsole *c, const char *rom_filena
             }
 
             if (!success && cand_count > 0 && ctx->has_net && net_manager_is_connected()) {
-                emu_session_failed_add(c->id, stem);
+                emu_session_failed_add(c->id, name);
             }
         }
     }
@@ -2469,8 +2746,11 @@ int covers_manual_search_emu(const char *console_id, const char *rom_filename, c
     }
     if (s_cover_lock >= 0) SignalSema(s_cover_lock);
 
-    /* 1. Checa se já existe localmente */
-    if (covers_has_emu_cover(c->cover_dir, NULL, stem)) {
+    /* 1. Checa se já existe localmente (.c16 ou imagem que a tarefa de capas ainda vai converter) */
+    char mname[160];
+    emu_cover_name(rom_filename, mname, sizeof(mname));
+    s_emu_have_ok = 0;
+    if (emu_c16_has(c, mname) || covers_has_emu_cover(c->cover_dir, NULL, stem)) {
         s_covers_rev++;
         if (s_cover_sema >= 0) SignalSema(s_cover_sema);
         if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n("cover.found"));
@@ -2490,6 +2770,12 @@ int covers_manual_search_emu(const char *console_id, const char *rom_filename, c
         repo_url = cfg ? cfg->megadrive_boxart_url : NULL;
         if (!repo_url || !repo_url[0]) {
             repo_url = "https://github.com/herichmarcelo/Sega_-_Mega_Drive_-_Genesis/tree/master/Named_Boxarts";
+        }
+    } else if (strncasecmp(c->id, "WONDERSWAN", 10) == 0 || strcasecmp(c->id, "WS") == 0 ||
+               strcasecmp(c->id, "WSC") == 0) {
+        repo_url = cfg ? cfg->wonderswan_boxart_url : NULL;
+        if (!repo_url || !repo_url[0]) {
+            repo_url = "https://github.com/herichmarcelo/Project_Covers/tree/main/Covers/WonderSwan";
         }
     } else if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
         repo_url = cfg ? cfg->ps1_boxart_url : NULL;
@@ -2548,7 +2834,8 @@ int covers_manual_search_emu(const char *console_id, const char *rom_filename, c
         }
 
         if (status == 200 && body_len > 1024) {
-            covers_save_emu_png(c->cover_dir, stem, (unsigned char *)net_buf + body_off, body_len);
+            if (emu_save_image_as_c16(c, mname, (unsigned char *)net_buf + body_off, body_len) <= 0)
+                covers_save_emu_png(c->cover_dir, mname, (unsigned char *)net_buf + body_off, body_len);
             s_covers_rev++;
             if (s_cover_sema >= 0) SignalSema(s_cover_sema);
             success = 1;
@@ -2673,13 +2960,21 @@ static void covers_dl_thread(void *arg)
             /* Modo Emulador: conta capas de ROMs faltantes para o console ativo (so com o download ligado;
              * a conferencia/conversao da pasta COVER e so dos jogos PS2) */
             const LauncherConfig *ecfg = ini_get();
+            EmuCountCtx cnt = {0, 0, 0};
+            s_emu_have_ok = 0; /* le a pasta COVER de novo a cada conferencia */
+            emu_for_each_rom_console(emu_console, emu_count_missing_cb, &cnt);
+            if (!s_dl_running) break; /* partida de jogo */
+            if (cnt.converted > 0) {
+                log_info("covers_dl: [%s] %d imagem(ns) local(is) convertida(s) para .c16", emu_console, cnt.converted);
+                s_covers_rev++; /* os cards leem de novo, agora o .c16 */
+            }
             if (!ecfg || !ecfg->cover_download) {
+                if (cnt.missing_covers > 0)
+                    log_info("covers_dl: download de capas desligado; %d ROM(s) de %s ficam com a capa generica.",
+                             cnt.missing_covers, emu_console);
                 s_dl_state = 0;
                 continue;
             }
-            EmuCountCtx cnt = {0, 0};
-            emu_for_each_rom_console(emu_console, emu_count_missing_cb, &cnt);
-            if (!s_dl_running) break; /* partida de jogo */
             s_dl_total = cnt.missing_covers;
 
             if (s_dl_total == 0) {
@@ -3065,4 +3360,28 @@ void covers_resume(void)
     if (s_cover_loader_tid < 0) cover_loader_start();
     s_covers_rev++; /* a leitura interrompida ficou marcada como "sem capa": os cards leem de novo */
     covers_start_downloader();
+}
+
+/* ─── HUB Link (celular) ───────────────────────────────────────────────────── */
+const char *covers_home_root(void)
+{
+    return covers_home();
+}
+
+int covers_game_file_id(const GameItem *g, char *out_id, size_t id_sz)
+{
+    char key[GAMES_COVER_KEY_LEN];
+    if (!g || !out_id || id_sz < 2) return 0;
+    games_cover_key(g, key, sizeof(key));
+    return covers_key_to_id(key, out_id, id_sz);
+}
+
+void covers_file_path(const char *id, int small, char *out, size_t out_sz)
+{
+    covers_c16_path(id, small, out, out_sz);
+}
+
+void covers_reload_id(const char *id)
+{
+    if (id && id[0]) covers_refresh_slots(id);
 }

@@ -5,7 +5,9 @@
 #include "net/smb_manager.h"
 #include "sound/sound.h"
 #include "gfx/gfx.h"
+#include "input/pad.h"
 #include "util/log.h"
+#include "util/ini.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -82,6 +84,18 @@ int ember_find_elf(char *out_path, int max_len)
 {
     if (!out_path || max_len <= 0) return -1;
 
+    /* 1. Escolhido a mao com SELECT na Central de Emuladores */
+    const char *pick = ini_emu_motor("EMBER");
+    if (pick && pick[0]) {
+        FILE *fp = fopen(pick, "rb");
+        if (fp) {
+            fclose(fp);
+            strncpy(out_path, pick, max_len - 1);
+            out_path[max_len - 1] = '\0';
+            return 0;
+        }
+    }
+
     for (int i = 0; s_ember_candidates[i]; i++) {
         FILE *f = fopen(s_ember_candidates[i], "rb");
         if (f) {
@@ -100,9 +114,39 @@ int ember_is_available(void)
     return (ember_find_elf(tmp, sizeof(tmp)) == 0);
 }
 
+/* 1 se o ember.elf ainda tem algum dos bytes originais que ensure_ember_elf_unlocked troca */
+static int ember_elf_needs_patch(const char *elf_path)
+{
+    static const struct { long off; unsigned char b[4]; } orig[] = {
+        {0x106584, {0x2b, 0x0c, 0x40, 0x10}},
+        {0x1bbc28, {'g', 'a', 'm', 'e'}},
+        {0x156cc8, {0x21, 0x10, 0x62, 0x02}},
+        {0x157cf8, {0x30, 0x03, 0xa4, 0x8f}},
+        {0x15804c, {0x30, 0x03, 0xa4, 0x8f}},
+    };
+    FILE *f = fopen(elf_path, "rb");
+    if (!f) return 0;
+    int need = 0;
+    for (unsigned i = 0; i < sizeof(orig) / sizeof(orig[0]); i++) {
+        unsigned char b[4];
+        if (fseek(f, orig[i].off, SEEK_SET) == 0 && fread(b, 1, 4, f) == 4 && memcmp(b, orig[i].b, 4) == 0)
+            need = 1;
+    }
+    fclose(f);
+    return need;
+}
+
 static int ensure_ember_elf_unlocked(const char *elf_path)
 {
     if (!elf_path) return -1;
+    /* O ember.elf do pacote ja vem com as trocas. So abre para escrita se faltar alguma: no console de teste o
+     * ember.elf fica no cartao do MMCE, e nao escrever nele sem necessidade tira um risco (doc
+     * itens_correcao_1.0.90.md, item 4). */
+    if (!ember_elf_needs_patch(elf_path)) {
+        log_info("Ember: ember.elf ja tem as trocas; nada gravado em %s", elf_path);
+        return 0;
+    }
+    log_info("Ember: ember.elf sem as trocas; gravando em %s", elf_path);
     FILE *f = fopen(elf_path, "r+b");
     if (!f) return -1;
 
@@ -266,6 +310,9 @@ int ember_launch(const GameItem *game)
     smb_manager_shutdown();
     net_manager_shutdown();
     sound_shutdown();
+    /* Fecha a porta do controle, como Neutrino, POPS e emuladores ja faziam antes do run_loader. Sem isso o padman
+     * do IOP, que continua ligado, segue gravando o estado do controle na memoria que agora e do Ember. */
+    pad_shutdown();
     gfx_shutdown();
 
     sbv_patch_disable_prefix_check();

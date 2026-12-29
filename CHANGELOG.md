@@ -4,6 +4,69 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [1.0.91] - em teste
+
+Pacote de teste `1.0.91-teste`. O que já foi testado e o que falta está em `docs/guia_emuladores.md` (seção 7) e em
+`docs/itens_correcao_1.0.90.md`.
+
+### Adicionado
+- **Logo próprio do HUB.** O círculo cortado do NULD saiu do cabeçalho de todas as telas (Início, Meus Jogos,
+  Emuladores, Configurações, Loja, Downloads, Mídia e HUB Link). No lugar entra o "H" do HUB num octógono, com miras
+  e cantoneiras, desenhado em vetor: fica nítido em 480p, 720p e 1080i e usa as cores do tema (texto e destaque),
+  inclusive nos temas da pasta `THEMES`. O tema Sly Cooper continua com a máscara do Sly.
+- **Tela de entrada no boot.** Enquanto o HUB procura jogos e emuladores aparece o logo, quantos jogos já achou no
+  USB, MX4SIO, MMCE e PC, se HD e SMB carregam depois, e o total de ROMs dos emuladores. Ela só desenha quando a
+  procura está esperando o disco e some assim que a procura termina, sem tempo mínimo. O `launcher.log` ganhou o
+  tempo da procura de jogos, o da de emuladores e quantos quadros a tela de entrada desenhou.
+- **Estatísticas por jogo.** O HUB conta quantas vezes cada jogo foi aberto e quanto tempo foi jogado, e guarda a nota
+  dada no celular, em `estatisticas.txt` (ao lado do `favoritos.txt`). O tempo só conta as partidas que voltam ao HUB
+  pelo atalho do controle; desligar o PS2 no meio perde o tempo daquela partida. A lista mostra `3X  NOTA 4/5` no jogo
+  selecionado.
+- **HUB Link: biblioteca, notas e configurações pelo celular (app 0.4.0).** O app mostra os jogos separados por mídia
+  (MMCE, MX4SIO, USB, HD, SMB) e os dos emuladores, guarda a última lista para ver com o PS2 desligado ("visto em"),
+  muda tema, idioma e resolução (a resolução passa pela mesma confirmação da TV e volta sozinha em 30 s) e abre ROMs de
+  emulador. Conquistas de SNES, Mega Drive e WonderSwan aparecem só para consulta.
+  Conquistas de PS1 em `.VCD` também aparecem só para consulta: o PS2 calcula o hash do jogo e o app mostra a lista.
+  ROMs em subpastas dos emuladores agora abrem pelo celular.
+- **Capas dos emuladores no HUB Link (app 0.5.2).** O app pedia a capa da ROM na pasta de capas do HUB, mas as
+  dos emuladores ficam em `EMULADORES/<console>/COVER`; todas vinham vazias. O HUB agora entrega pelo console e pelo
+  nome da ROM, o card usa a proporção da capa (SNES deitada) e ROM sem capa mostra "sem capa".
+- **HUB Link 0.5.1: conquistas junto do jogo e visual próprio.** A lista de conquistas fica na página de cada jogo,
+  abaixo das estatísticas, e o card mostra o selo `RA x/y`. A aba Conquistas tem só a conta, o cliente, o jogo ao vivo
+  e os desbloqueios recentes; a página do xeRAbora saiu da tela e o núcleo próprio passou a ser o padrão. O PS1 fica em
+  Emuladores (sem aba própria), cada plataforma tem um ícone desenhado pelo app e as capas ficam guardadas no celular,
+  aparecendo na hora e trocadas só se mudaram no PS2.
+- **HUB Link 0.5.0: núcleo de conquistas próprio, em teste.** Fica ao lado do xeRAbora, ligado por uma opção escondida
+  na aba Conquistas. No PC ele dá o mesmo resultado que o xeRAbora; no console ainda não foi testado. Desbloqueios
+  feitos sem internet ficam guardados e são enviados quando o app abre de novo. Nova tela Licenças.
+- **L2 muda a ordem da lista de jogos:** por unidade (como antes: MX4SIO, MMCE e USB agrupados), A-Z e Z-A. Vale para
+  Todos, Favoritos e PT-BR, e para as ROMs dos emuladores; Últimos jogados fica na ordem em que foram jogados. A escolha
+  fica no `launcher.ini` (`games_sort`). A troca acontece ao soltar o L2, para não atrapalhar o atalho L2+R2+SELECT.
+- **WonderSwan na Central de Emuladores.** Pasta `EMULADORES/WONDERSWAN` (ROMs `ws`, `wsc`, `pc2`, `zip`) e executável em
+  `SYS-LOAD/wonderswan/`. As capas vêm de `wonderswan_boxart_url` no `launcher.ini`.
+- **SELECT na Central de Emuladores escolhe o executável do console.** A escolha fica no `launcher.ini` como
+  `emu_motor_<ID>`. No PS1 dá para escolher o POPStarter e o Ember; na lista de jogos, o triângulo escolhe qual usar.
+- **Núcleos do RetroArch para PS2 (`*_libretro*.elf`) recebem a ROM em argv[1].**
+- **Conquistas (RetroAchievements) pelo celular, em teste.** Com Configurações > Conquistas ligada, o app HUB Link
+  (cliente xeRAbora 2.2.0 dentro dele) faz o papel do PC. Jogos ISO do pendrive, MMCE e MX4SIO mostram o selo
+  CONQUISTAS, R2 abre a lista e o Neutrino abre com o agente de memória. Só softcore. Testes no PC e o que falta em
+  `docs/testes_conquistas.md`.
+- **Controle remoto pelo HUB Link.** Botões, tela atual e "Jogar no PS2" pelo celular; a opção "HUB Link sempre ligado"
+  deixa o servidor aberto nos menus.
+- **O celular continua pareado depois do jogo.** O código e o token ficam em `<casa>/HUBLINK/pareamento.txt`; o
+  quadrado na tela HUB Link gera um código novo e tira o acesso do celular. Enquanto o jogo roda, o app mostra
+  "Jogando" e volta sozinho quando o HUB responde.
+- **Conquistas: lista dos seus jogos no app.** `GET /api/conquistas` entrega o hash (rcheevos) de cada jogo de PS2
+  que pode ter conquistas; o PS2 calcula em segundo plano o que falta. A aba Conquistas do app abre em "Meus jogos".
+- **App HUB Link 0.3.0: login e conquistas do RetroAchievements sem a página do xeRAbora.** Entra com usuário e
+  senha (só o token fica guardado, no arquivo do cliente embutido), mostra quais jogos têm conquistas, o progresso e,
+  tocando no jogo, cada conquista com selo e pontos. A aba "Ao vivo" acompanha o jogo rodando no PS2: presença,
+  pontos, conquistas em andamento e as desbloqueadas.
+
+### Mudado
+- **As capas dos emuladores são baixadas e gravadas em `.c16`.** Mega Drive e WonderSwan ficam no formato de capa de PS2,
+  e o SNES fica deitado. O cartão "DISC" não aparece mais nos emuladores.
+
 ## [1.0.90] - 2026-12-11
 
 Versão de teste da saída do jogo. Na 1.0.89 o console ainda parou na tela verde, com um jogo do MMCE. Esta versão mostra
@@ -23,6 +86,9 @@ fonte de cada fato em `docs/sources.md`.
 - **Se nada funcionar, o PS2 desliga sozinho.** A tela com os dados da falha fica 60 segundos, com a contagem na segunda
   linha, para dar tempo da foto. Depois o HUB manda o mesmo comando de desligar que o NULD usa. Se o PS2 não desligar, a
   tela pede para desligar pelo botão.
+- **O pacote não leva mais arquivos da Sony.** Antes do zip, o `make release` tira do `Release/` os arquivos do POPS
+  (`POPS.ELF`, `POPS.PAK`, `POPS_IOX.PAK` e `IOPRP252.IMG`) e as BIOS do PS1. O zip da 1.0.90 no GitHub foi trocado em
+  2026-12-11 por um sem eles.
 
 ### Adicionado
 - **O `launcher.log` conta mais sobre a volta:** `Volta do jogo: antes do pedido de reinicio, pausa de 501 ms; USB ligado,

@@ -216,7 +216,7 @@ void scr_open(void)
     D_CTRL |= 1;
     for (i = 0; i < ROWS; i++) /* apaga o que sobrou do jogo */
         draw(i);
-    text(" PS2 HUB  SAINDO DO JOGO  VOLTA R3");
+    text(" PS2 HUB  SAINDO DO JOGO  VOLTA R4");
     draw(0);
     text(" SE A TELA PARAR, TIRE UMA FOTO. O TEMPO DE CADA PASSO CORRE AO LADO DELE");
     draw(1);
@@ -289,7 +289,7 @@ void ps2hub_failure_screen(const IgrReport *r)
 
     for (i = 0; i < ROWS; i++)
         draw(i);
-    text(" PS2 HUB  O CONSOLE NAO REINICIOU AO SAIR DO JOGO  VOLTA R3");
+    text(" PS2 HUB  O CONSOLE NAO REINICIOU AO SAIR DO JOGO  VOLTA R4");
     draw(0);
     field("COMO", r->how);
     field_dec("ANTES", r->pre_ms);

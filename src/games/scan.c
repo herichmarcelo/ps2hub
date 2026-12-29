@@ -20,6 +20,8 @@ extern char g_boot_path[256];
 
 static GameItem s_games[MAX_GAMES];
 static int s_total_games = 0;
+/* Jogos achados por dispositivo (GameDevice), para a tela de entrada do boot (ui/intro.c), que le de outra thread */
+static volatile int s_dev_count[DEV_MMCE + 1];
 
 static const char *s_ignored_dirs[] = {
     "ART", "CFG", "CHT", "LNG", "THM", "VMC",
@@ -123,6 +125,12 @@ static void add_game(const char *title, const char *game_id, const char *path,
 
     log_info("Jogo detectado [%d]: '%s' (ID: %s, %u MB, Dev=%d)",
              s_total_games, g->title, g->game_id, g->size_mb, (int)dev);
+    if ((unsigned)dev <= DEV_MMCE) s_dev_count[dev]++; /* depois do item pronto */
+}
+
+int games_scan_dev_count(GameDevice dev)
+{
+    return (unsigned)dev <= DEV_MMCE ? s_dev_count[dev] : 0;
 }
 
 /* Dispositivos do SIO2 (MMCE, MX4SIO): cada acesso individual pega a trava do barramento,
@@ -233,6 +241,7 @@ void games_scan_init(void)
 int games_scan_quick(void)
 {
     s_total_games = 0;
+    for (int d = 0; d <= DEV_MMCE; d++) s_dev_count[d] = 0;
     log_info("Iniciando varredura rapida de boot (USB, MX4SIO, HostFS)...");
 
     /* O driver do MX4SIO entra depois do boot (games/mx4sio_auto.c); aqui so ve se o cartao ja apareceu */

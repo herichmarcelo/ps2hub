@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <strings.h>
 
 static LauncherConfig s_cfg;
 /* Caminho de onde o launcher.ini foi lido: ini_save grava no MESMO arquivo, senao as
@@ -120,6 +121,9 @@ void ini_set_defaults(LauncherConfig *cfg)
     strncpy(cfg->ps1_boxart_url,
             "https://github.com/herichmarcelo/psx-Cover",
             sizeof(cfg->ps1_boxart_url) - 1);
+    strncpy(cfg->wonderswan_boxart_url,
+            "https://github.com/herichmarcelo/Project_Covers/tree/main/Covers/WonderSwan",
+            sizeof(cfg->wonderswan_boxart_url) - 1);
     cfg->pops_vcd_dir[0] = '\0';
     snprintf(cfg->pops_engine_dir, sizeof(cfg->pops_engine_dir), "%s/SYS-LOAD/pops", boot_root);
     cfg->debug_pops = 0;
@@ -129,6 +133,37 @@ void ini_set_defaults(LauncherConfig *cfg)
     /* Sem repositorio oficial de icones: URL vazia desativa o download ate o usuario configurar
      * save_icons_url no launcher.ini (o valor antigo era um exemplo "SEU_USUARIO" que sempre falhava). */
     cfg->save_icons_url[0] = 0;
+    cfg->hublink_always = 0;
+    cfg->ra_enabled = 0;
+    cfg->ra_server[0] = 0;
+}
+
+const char *ini_emu_motor(const char *id)
+{
+    if (!id || !id[0]) return NULL;
+    for (int m = 0; m < INI_EMU_MOTORS; m++) {
+        if (s_cfg.emu_motor_id[m][0] && strcasecmp(s_cfg.emu_motor_id[m], id) == 0)
+            return s_cfg.emu_motor_path[m][0] ? s_cfg.emu_motor_path[m] : NULL;
+    }
+    return NULL;
+}
+
+void ini_set_emu_motor(const char *id, const char *path)
+{
+    if (!id || !id[0]) return;
+    int slot = -1, free_slot = -1;
+    for (int m = 0; m < INI_EMU_MOTORS; m++) {
+        if (s_cfg.emu_motor_id[m][0] && strcasecmp(s_cfg.emu_motor_id[m], id) == 0) { slot = m; break; }
+        if (!s_cfg.emu_motor_id[m][0] && free_slot < 0) free_slot = m;
+    }
+    if (!path || !path[0]) {
+        if (slot >= 0) { s_cfg.emu_motor_id[slot][0] = '\0'; s_cfg.emu_motor_path[slot][0] = '\0'; }
+        return;
+    }
+    if (slot < 0) slot = free_slot;
+    if (slot < 0) return;
+    snprintf(s_cfg.emu_motor_id[slot], sizeof(s_cfg.emu_motor_id[slot]), "%s", id);
+    snprintf(s_cfg.emu_motor_path[slot], sizeof(s_cfg.emu_motor_path[slot]), "%s", path);
 }
 
 LauncherConfig *ini_get(void)
@@ -221,12 +256,16 @@ int ini_load(LauncherConfig *cfg)
         }
         else if (strcmp(key, "boot_video_pending") == 0)
             cfg->boot_video_pending = atoi(val);
+        else if (strcmp(key, "boot_mc_keep") == 0)
+            cfg->boot_mc_keep = atoi(val) ? 1 : 0;
         else if (strcmp(key, "menu_480p") == 0)
             cfg->menu_480p = atoi(val) != 0;
         else if (strcmp(key, "waves_bg") == 0)
             cfg->waves_bg = atoi(val);
         else if (strcmp(key, "cover_download") == 0)
             cfg->cover_download = atoi(val);
+        else if (strcmp(key, "games_sort") == 0)
+            cfg->games_sort = (atoi(val) >= 0 && atoi(val) <= 2) ? atoi(val) : 0;
         else if (strcmp(key, "net_mode") == 0)
             cfg->net_mode = atoi(val);
         else if (strcmp(key, "ip_addr") == 0)
@@ -324,6 +363,13 @@ int ini_load(LauncherConfig *cfg)
             strncpy(cfg->ps1_boxart_url, val, sizeof(cfg->ps1_boxart_url) - 1);
             cfg->ps1_boxart_url[sizeof(cfg->ps1_boxart_url) - 1] = '\0';
         }
+        else if (strncmp(key, "emu_motor_", 10) == 0 && key[10]) {
+            ini_set_emu_motor(key + 10, val);
+        }
+        else if (strcmp(key, "wonderswan_boxart_url") == 0 || strcmp(key, "ws_boxart_url") == 0) {
+            strncpy(cfg->wonderswan_boxart_url, val, sizeof(cfg->wonderswan_boxart_url) - 1);
+            cfg->wonderswan_boxart_url[sizeof(cfg->wonderswan_boxart_url) - 1] = '\0';
+        }
         else if (strcmp(key, "pops_vcd_dir") == 0) {
             strncpy(cfg->pops_vcd_dir, val, sizeof(cfg->pops_vcd_dir) - 1);
             cfg->pops_vcd_dir[sizeof(cfg->pops_vcd_dir) - 1] = '\0';
@@ -340,6 +386,16 @@ int ini_load(LauncherConfig *cfg)
         }
         else if (strcmp(key, "save_icons_download") == 0) {
             cfg->save_icons_download = atoi(val);
+        }
+        else if (strcmp(key, "hublink_always") == 0) {
+            cfg->hublink_always = atoi(val) ? 1 : 0;
+        }
+        else if (strcmp(key, "ra_enabled") == 0) {
+            cfg->ra_enabled = atoi(val) ? 1 : 0;
+        }
+        else if (strcmp(key, "ra_server") == 0) {
+            strncpy(cfg->ra_server, val, sizeof(cfg->ra_server) - 1);
+            cfg->ra_server[sizeof(cfg->ra_server) - 1] = '\0';
         }
         else if (strcmp(key, "save_icons_url") == 0) {
             strncpy(cfg->save_icons_url, val, sizeof(cfg->save_icons_url) - 1);
@@ -410,6 +466,7 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "video_mode=%d\n", cfg->video_mode);
     fprintf(f, "video_ok=%d\n", cfg->video_ok);
     fprintf(f, "boot_video_pending=%d\n", cfg->boot_video_pending);
+    fprintf(f, "boot_mc_keep=%d\n", cfg->boot_mc_keep);
     fprintf(f, "menu_480p=%d\n", cfg->menu_480p);
     for (int m = 0; m < 20; m++) {
         int pct = cfg->scr_pct[m] ? cfg->scr_pct[m] : 100;
@@ -417,7 +474,8 @@ int ini_save(const LauncherConfig *cfg)
             fprintf(f, "screen_adj_%d=%d,%d,%d\n", m, cfg->scr_x[m], cfg->scr_y[m], pct);
     }
     fprintf(f, "waves_bg=%d\n", cfg->waves_bg);
-    fprintf(f, "cover_download=%d\n\n", cfg->cover_download);
+    fprintf(f, "cover_download=%d\n", cfg->cover_download);
+    fprintf(f, "games_sort=%d\n\n", cfg->games_sort);
 
     fprintf(f, "[Network]\n");
     fprintf(f, "net_mode=%d\n", cfg->net_mode);
@@ -470,6 +528,11 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "snes_boxart_url=%s\n", cfg->snes_boxart_url);
     fprintf(f, "megadrive_boxart_url=%s\n", cfg->megadrive_boxart_url);
     fprintf(f, "ps1_boxart_url=%s\n", cfg->ps1_boxart_url);
+    fprintf(f, "wonderswan_boxart_url=%s\n", cfg->wonderswan_boxart_url);
+    for (int m = 0; m < INI_EMU_MOTORS; m++) {
+        if (cfg->emu_motor_id[m][0] && cfg->emu_motor_path[m][0])
+            fprintf(f, "emu_motor_%s=%s\n", cfg->emu_motor_id[m], cfg->emu_motor_path[m]);
+    }
     fprintf(f, "pops_vcd_dir=%s\n", cfg->pops_vcd_dir);
     fprintf(f, "pops_engine_dir=%s\n", cfg->pops_engine_dir);
     fprintf(f, "debug_pops=%d\n\n", cfg->debug_pops);
@@ -480,7 +543,11 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "gsm=%s\n\n", gsm_val);
     fprintf(f, "[SaveIcons]\n");
     fprintf(f, "save_icons_download=%d\n", cfg->save_icons_download);
-    fprintf(f, "save_icons_url=%s\n", cfg->save_icons_url);
+    fprintf(f, "save_icons_url=%s\n\n", cfg->save_icons_url);
+    fprintf(f, "[HubLink]\n");
+    fprintf(f, "hublink_always=%d\n", cfg->hublink_always);
+    fprintf(f, "ra_enabled=%d\n", cfg->ra_enabled);
+    fprintf(f, "ra_server=%s\n", cfg->ra_server);
 
     int bad = ferror(f) != 0;
     bad |= fclose(f) != 0;

@@ -16,6 +16,7 @@
 #include "app.h"
 #include "games/emu_manager.h"
 #include "games/popstarter.h"
+#include "games/ember.h"
 #include "gfx/gfx.h"
 #include "gfx/ui_data.h"
 #include "gfx/splash.h"
@@ -30,6 +31,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <strings.h>
+#include <dirent.h>
 
 static int   s_sel = 0;
 static float s_anim_sel = 0.0f;
@@ -89,6 +92,337 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
     return x - 28;
 }
 
+/* ─── SELECT: escolher o executavel (ELF) do emulador ───────────────────────
+ * Um navegador de pastas simples (pastas e .elf), comecando em <raiz>/SYS-LOAD.
+ * A escolha vai para o launcher.ini (emu_motor_<ID>). No PSX ha dois motores:
+ * primeiro se escolhe qual (POPStarter ou Ember), depois o arquivo.
+ * Na lista de jogos do PSX, o triangulo escolhe qual dos dois usar em cada jogo. */
+#define PICK_MAX 96
+static int  s_pick_open = 0;      /* 0 fechado, 1 PSX: escolhendo o motor, 2 navegando */
+static int  s_pick_target = 0;    /* PSX: 0 POPStarter, 1 Ember */
+static char s_pick_id[32];
+static char s_pick_cname[64];
+static char s_pick_root[32];
+static char s_pick_dir[256];
+static char s_pick_name[PICK_MAX][96];
+static char s_pick_isdir[PICK_MAX];
+static int  s_pick_n = 0, s_pick_sel = 0;
+static char s_pick_msg[200];
+static int  s_pick_msg_timer = 0;
+
+static int pick_is_psx(const char *id)
+{
+    return id && (strcasecmp(id, "POPS") == 0 || strcasecmp(id, "PS1") == 0);
+}
+
+static int pick_ends_elf(const char *n)
+{
+    size_t l = strlen(n);
+    return l > 4 && strcasecmp(n + l - 4, ".elf") == 0;
+}
+
+static void pick_join(char *out, size_t n, const char *dir, const char *name)
+{
+    size_t l = strlen(dir);
+    if (l > 0 && (dir[l - 1] == '/' || dir[l - 1] == ':'))
+        snprintf(out, n, "%s%s", dir, name);
+    else
+        snprintf(out, n, "%s/%s", dir, name);
+}
+
+/* "mass:/EMULADORES/SNES" -> "mass:/"; sem dispositivo -> "mass:/" */
+static void pick_root_of(const char *path, char *out, size_t n)
+{
+    const char *c = path ? strchr(path, ':') : NULL;
+    if (!c) { snprintf(out, n, "mass:/"); return; }
+    snprintf(out, n, "%.*s:/", (int)(c - path), path);
+}
+
+static void pick_load(const char *dir)
+{
+    snprintf(s_pick_dir, sizeof(s_pick_dir), "%s", dir);
+    s_pick_n = 0;
+    s_pick_sel = 0;
+    DIR *d = opendir(dir);
+    if (!d) {
+        log_warn("Emulators: pasta nao abre: %s", dir);
+        return;
+    }
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL && s_pick_n < PICK_MAX) {
+        if (de->d_name[0] == '.') continue;
+        int is_dir = 0;
+        if (!pick_ends_elf(de->d_name)) {
+            char full[384];
+            pick_join(full, sizeof(full), dir, de->d_name);
+            DIR *t = opendir(full);
+            if (!t) continue;          /* arquivo que nao e .elf: nao aparece */
+            closedir(t);
+            is_dir = 1;
+        }
+        snprintf(s_pick_name[s_pick_n], sizeof(s_pick_name[0]), "%s", de->d_name);
+        s_pick_isdir[s_pick_n] = (char)is_dir;
+        s_pick_n++;
+    }
+    closedir(d);
+
+    /* pastas primeiro, depois .elf; cada grupo em ordem alfabetica */
+    for (int i = 1; i < s_pick_n; i++) {
+        for (int j = i; j > 0; j--) {
+            int a_dir = s_pick_isdir[j - 1], b_dir = s_pick_isdir[j];
+            int swap = (b_dir && !a_dir) ||
+                       (a_dir == b_dir && strcasecmp(s_pick_name[j - 1], s_pick_name[j]) > 0);
+            if (!swap) break;
+            char tn[96];
+            memcpy(tn, s_pick_name[j - 1], sizeof(tn));
+            memcpy(s_pick_name[j - 1], s_pick_name[j], sizeof(tn));
+            memcpy(s_pick_name[j], tn, sizeof(tn));
+            char td = s_pick_isdir[j - 1];
+            s_pick_isdir[j - 1] = s_pick_isdir[j];
+            s_pick_isdir[j] = td;
+        }
+    }
+}
+
+/* Pasta onde o navegador comeca: a do executavel atual, ou <raiz>/SYS-LOAD */
+static void pick_start_browser(const char *current)
+{
+    char start[256] = "";
+    if (current && current[0]) {
+        snprintf(start, sizeof(start), "%s", current);
+        char *sl = strrchr(start, '/');
+        if (sl) *sl = '\0'; else start[0] = '\0';
+        DIR *t = start[0] ? opendir(start) : NULL;
+        if (t) closedir(t); else start[0] = '\0';
+    }
+    if (!start[0]) pick_join(start, sizeof(start), s_pick_root, "SYS-LOAD");
+    DIR *t = opendir(start);
+    if (t) closedir(t); else snprintf(start, sizeof(start), "%s", s_pick_root);
+    pick_load(start);
+    s_pick_open = 2;
+}
+
+static void pick_current(char *out, size_t n)
+{
+    out[0] = '\0';
+    if (pick_is_psx(s_pick_id)) {
+        if (s_pick_target == 1) {
+            if (ember_find_elf(out, (int)n) != 0) out[0] = '\0';
+        } else {
+            PopsValidation pv;
+            popstarter_validate(NULL, &pv);
+            if (pv.popstarter_elf_ok) snprintf(out, n, "%s", pv.popstarter_elf_path);
+        }
+    } else {
+        const EmuConsole *c = emu_find_console(s_pick_id);
+        if (c && c->motor_elf[0]) snprintf(out, n, "%s", c->motor_elf);
+    }
+}
+
+static void pick_open(const EmuConsole *c)
+{
+    snprintf(s_pick_id, sizeof(s_pick_id), "%s", c->id);
+    snprintf(s_pick_cname, sizeof(s_pick_cname), "%s", c->name);
+    pick_root_of(c->dir_path[0] ? c->dir_path : c->motor_elf, s_pick_root, sizeof(s_pick_root));
+    s_pick_target = 0;
+    if (pick_is_psx(c->id)) {
+        s_pick_open = 1;               /* primeiro: qual motor do PSX */
+    } else {
+        char cur[256];
+        pick_current(cur, sizeof(cur));
+        pick_start_browser(cur);
+    }
+}
+
+static void pick_apply(const char *path)
+{
+    LauncherConfig *cfg = ini_get();
+    if (pick_is_psx(s_pick_id) && s_pick_target == 1) {
+        ini_set_emu_motor("EMBER", path);
+        snprintf(s_pick_msg, sizeof(s_pick_msg), "Ember: %s", path);
+    } else if (pick_is_psx(s_pick_id)) {
+        /* o POPStarter procura POPS.ELF, IOPRP252.IMG e POPS_IOX.PAK na mesma pasta */
+        ini_set_emu_motor("POPS", path);
+        if (cfg) {
+            snprintf(cfg->pops_engine_dir, sizeof(cfg->pops_engine_dir), "%s", path);
+            char *sl = strrchr(cfg->pops_engine_dir, '/');
+            if (sl) *sl = '\0';
+        }
+        const char *base = strrchr(path, '/');
+        base = base ? base + 1 : path;
+        if (strcasecmp(base, "POPSTARTER.ELF") == 0)
+            snprintf(s_pick_msg, sizeof(s_pick_msg), "POPStarter: %s", path);
+        else
+            snprintf(s_pick_msg, sizeof(s_pick_msg), "Pasta do POPS: %s (o arquivo precisa se chamar POPSTARTER.ELF)",
+                     cfg ? cfg->pops_engine_dir : path);
+    } else {
+        ini_set_emu_motor(s_pick_id, path);
+        snprintf(s_pick_msg, sizeof(s_pick_msg), "%s: %s", s_pick_id, path);
+    }
+    if (cfg) ini_save(cfg);
+    log_info("Emulators: executavel escolhido para %s%s: %s", s_pick_id,
+             pick_is_psx(s_pick_id) ? (s_pick_target ? " (Ember)" : " (POPStarter)") : "", path);
+    s_pick_msg_timer = 240;
+    s_pick_open = 0;
+
+    /* recarrega os consoles e volta a selecionar o mesmo */
+    emu_manager_rescan();
+    int cnt = emu_get_console_count();
+    for (int i = 0; i < cnt; i++) {
+        const EmuConsole *c = emu_get_console(i);
+        if (c && strcasecmp(c->id, s_pick_id) == 0) { s_sel = i; break; }
+    }
+}
+
+/* 1 = a janela tratou o controle neste quadro */
+static int pick_update(void)
+{
+    if (!s_pick_open) return 0;
+
+    if (s_pick_open == 1) {            /* PSX: POPStarter ou Ember */
+        if (pad_pressed(PAD_UP) || pad_pressed(PAD_DOWN)) {
+            s_pick_target = !s_pick_target;
+            sound_play(SFX_MOVE, 70);
+        }
+        if (pad_pressed(PAD_CROSS)) {
+            sound_play(SFX_CONFIRM, 80);
+            char cur[256];
+            pick_current(cur, sizeof(cur));
+            pick_start_browser(cur);
+        } else if (pad_pressed(PAD_CIRCLE) || pad_pressed(PAD_SELECT)) {
+            sound_play(SFX_EDGE, 75);
+            s_pick_open = 0;
+        }
+        return 1;
+    }
+
+    if (pad_pressed(PAD_UP)) {
+        if (s_pick_sel > 0) { s_pick_sel--; sound_play(SFX_MOVE, 70); }
+        else sound_play(SFX_EDGE, 80);
+    }
+    if (pad_pressed(PAD_DOWN)) {
+        if (s_pick_sel < s_pick_n - 1) { s_pick_sel++; sound_play(SFX_MOVE, 70); }
+        else sound_play(SFX_EDGE, 80);
+    }
+    if (pad_pressed(PAD_LEFT)) { s_pick_sel -= 8; if (s_pick_sel < 0) s_pick_sel = 0; }
+    if (pad_pressed(PAD_RIGHT)) { s_pick_sel += 8; if (s_pick_sel > s_pick_n - 1) s_pick_sel = s_pick_n > 0 ? s_pick_n - 1 : 0; }
+
+    if (pad_pressed(PAD_CROSS) && s_pick_n > 0) {
+        char full[256];
+        pick_join(full, sizeof(full), s_pick_dir, s_pick_name[s_pick_sel]);
+        sound_play(SFX_CONFIRM, 80);
+        if (s_pick_isdir[s_pick_sel]) pick_load(full);
+        else pick_apply(full);
+        return 1;
+    }
+    if (pad_pressed(PAD_CIRCLE)) {
+        sound_play(SFX_PANEL, 70);
+        if (strcasecmp(s_pick_dir, s_pick_root) == 0) {
+            s_pick_open = 0;           /* na raiz: fecha */
+        } else {
+            char up[256];
+            snprintf(up, sizeof(up), "%s", s_pick_dir);
+            size_t l = strlen(up);
+            if (l > 0 && up[l - 1] == '/') up[--l] = '\0';
+            char *sl = strrchr(up, '/');
+            if (sl && sl > up && sl[-1] == ':') sl[1] = '\0';   /* "mass:/X" -> "mass:/" */
+            else if (sl) *sl = '\0';
+            else snprintf(up, sizeof(up), "%s", s_pick_root);
+            char prev[96] = "";
+            const char *bn = strrchr(s_pick_dir, '/');
+            if (bn) snprintf(prev, sizeof(prev), "%s", bn + 1);
+            pick_load(up);
+            for (int i = 0; i < s_pick_n; i++)
+                if (strcasecmp(s_pick_name[i], prev) == 0) { s_pick_sel = i; break; }
+        }
+        return 1;
+    }
+    if (pad_pressed(PAD_SELECT) || pad_pressed(PAD_TRIANGLE)) {
+        sound_play(SFX_EDGE, 75);
+        s_pick_open = 0;
+    }
+    return 1;
+}
+
+static void pick_draw(int gw, int gh)
+{
+    if (s_pick_msg_timer > 0) {
+        s_pick_msg_timer--;
+        if (!s_pick_open) {
+            int mw = gw - 160;
+            int my = gh - 110;
+            gfx_alpha(0x80);
+            gfx_rect(80, my, mw, 34, PANEL);
+            frame1(80, my, mw, 34, ACID);
+            ui_text(&gfx_font_mono, 92, my + 8, mw - 24, s_pick_msg, ACID);
+        }
+    }
+    if (!s_pick_open) return;
+
+    gfx_alpha(0x50);
+    gfx_rect(0, 0, gw, gh, 0x000000);
+    gfx_alpha(0x80);
+
+    int pw = gw - 120; if (pw > 820) pw = 820;
+    int ph = gh - 100; if (ph > 520) ph = 520;
+    int px = (gw - pw) / 2, py = (gh - ph) / 2;
+    gfx_rect(px, py, pw, ph, BG);
+    frame2(px, py, pw, ph, ACID);
+
+    char title[128];
+    snprintf(title, sizeof(title), "EXECUTAVEL DO EMULADOR - %s", s_pick_cname);
+    ui_text(&gfx_font_ui, px + 20, py + 14, pw - 40, title, TEXT);
+    gfx_rect(px + 20, py + 48, pw - 40, 1, EDGE);
+
+    if (s_pick_open == 1) {
+        gfx_text(&gfx_font_mono, px + 20, py + 62, "O PSX tem dois motores. Qual executavel quer escolher?", LABEL);
+        for (int r = 0; r < 2; r++) {
+            int ry = py + 96 + r * 70;
+            int sel = (r == s_pick_target);
+            if (sel) { gfx_rect(px + 20, ry, pw - 40, 58, ROW); gfx_rect(px + 20, ry, 4, 58, ACID); }
+            gfx_text(&gfx_font_ui, px + 36, ry + 6, r ? "Ember (ember.elf)" : "POPStarter (POPSTARTER.ELF)", sel ? TEXT : LABEL);
+            char cur[256];
+            int keep = s_pick_target;
+            s_pick_target = r;
+            pick_current(cur, sizeof(cur));
+            s_pick_target = keep;
+            ui_text(&gfx_font_mono, px + 36, ry + 34, pw - 72, cur[0] ? cur : "nao encontrado",
+                    cur[0] ? 0x4ADE80 : 0xFF9FB0);
+        }
+        ui_text(&gfx_font_mono, px + 20, py + ph - 56, pw - 40,
+                "Na lista de jogos do PSX, o triangulo escolhe qual dos dois usar em cada jogo.", LABEL);
+        gfx_text(&gfx_font_mono, px + 20, py + ph - 30, "[X] escolher arquivo   [O] fechar", ACID);
+        return;
+    }
+
+    ui_text(&gfx_font_mono, px + 20, py + 58, pw - 40, s_pick_dir, ACID);
+    int list_y = py + 86;
+    int row_h = 28;
+    int vis = (ph - 86 - 44) / row_h;
+    if (vis < 1) vis = 1;
+    int top = (s_pick_sel >= vis) ? s_pick_sel - vis + 1 : 0;
+
+    if (s_pick_n == 0) {
+        gfx_text(&gfx_font_mono, px + 20, list_y + 6, "Nenhuma pasta ou .elf aqui. [O] volta uma pasta.", 0xFF9FB0);
+    }
+    for (int i = 0; i < vis && top + i < s_pick_n; i++) {
+        int idx = top + i;
+        int ry = list_y + i * row_h;
+        int sel = (idx == s_pick_sel);
+        if (sel) { gfx_rect(px + 20, ry, pw - 40, row_h - 2, ROW); gfx_rect(px + 20, ry, 4, row_h - 2, ACID); }
+        const char *tag = s_pick_isdir[idx] ? "[DIR]" : "[ELF]";
+        gfx_text(&gfx_font_mono, px + 32, ry + 5, tag, s_pick_isdir[idx] ? 0xFBBF24 : 0x4ADE80);
+        ui_text(&gfx_font_mono, px + 96, ry + 5, pw - 130, s_pick_name[idx], sel ? TEXT : LABEL);
+    }
+    if (s_pick_n > vis) {
+        char pos[32];
+        snprintf(pos, sizeof(pos), "%d/%d", s_pick_sel + 1, s_pick_n);
+        int w = gfx_text_width(&gfx_font_mono, pos);
+        gfx_text(&gfx_font_mono, px + pw - 20 - w, py + ph - 30, pos, LABEL);
+    }
+    gfx_text(&gfx_font_mono, px + 20, py + ph - 30, "[X] abrir pasta / usar .elf   [O] voltar   [SELECT] fechar", ACID);
+}
+
 void emulators_init(void)
 {
     emu_manager_init();
@@ -129,6 +463,18 @@ void emulators_update(float dt)
             sound_play(SFX_CONFIRM, 80);
         }
         return;
+    }
+
+    if (pick_update()) return;
+
+    /* SELECT: escolher o executavel do emulador do console selecionado */
+    if (pad_pressed(PAD_SELECT) && !pad_held(PAD_L2 | PAD_R2) && total > 0) {
+        const EmuConsole *c = emu_get_console(s_sel);
+        if (c) {
+            sound_play(SFX_PANEL, 80);
+            pick_open(c);
+            return;
+        }
     }
 
     /* Voltar ao Hub principal com Círculo */
@@ -405,14 +751,18 @@ void emulators_draw(void)
             gfx_rect(ix, BY(4), iw, BH(4), ROW);
             frame1(ix, BY(4), iw, BH(4), EDGE);
             gfx_text(&gfx_font_mono, ix + 12, TY(4, 0, 2, 8), "Pressione [X] para entrar e listar todos os jogos.", TEXT);
-            ui_text(&gfx_font_mono, ix + 12, TY(4, 1, 2, 28), iw - 24, compact ? "Plano A ativo: execucao direta, sem clonar o ELF." :
-                    "Plano A ativo: Execucao direta sem clonar arquivos ELF em disco.", 0x4ADE80);
+            {
+                char ember_path[256], ember_line[300];
+                int ember_ok = (ember_find_elf(ember_path, sizeof(ember_path)) == 0);
+                snprintf(ember_line, sizeof(ember_line), "Ember: %s", ember_ok ? ember_path : "nao encontrado ([SELECT] escolhe)");
+                ui_text(&gfx_font_mono, ix + 12, TY(4, 1, 2, 28), iw - 24, ember_line, ember_ok ? 0x4ADE80 : 0xFF9F43);
+            }
         } else {
             /* Motor ELF para outros consoles */
             gfx_text(&gfx_font_mono, ix, BY(0) - up, "EXECUTAVEL / MOTOR DO EMULADOR:", LABEL);
             gfx_rect(ix, BY(0), iw, BH(0), BG);
             frame1(ix, BY(0), iw, BH(0), cur->motor_elf[0] ? ACID : EDGE);
-            const char *elf_display = cur->motor_elf[0] ? cur->motor_elf : "Nenhum ELF encontrado em SYS-LOAD/";
+            const char *elf_display = cur->motor_elf[0] ? cur->motor_elf : "Nenhum ELF encontrado. [SELECT] escolhe o executavel";
             ui_text(&gfx_font_mono, ix + 10, TY(0, 0, 1, 8), iw - 20, elf_display, cur->motor_elf[0] ? TEXT : 0xFF9FB0);
 
             /* Diretório de ROMs */
@@ -461,4 +811,8 @@ void emulators_draw(void)
     hx = hint(hx, UI_CIRCLE_14, NULL, i18n("hint.back"));
     hx = hint(hx, UI_CROSS_14,  NULL, "Abrir Console");
     hx = hint(hx, UI_TRIANGLE_14, NULL, "Re-escanear");
+    hx = hint(hx, -1, "SELECT", "Executavel");
+
+    gfx_scissor(0, 0, gw - 1, gh - 1);
+    pick_draw(gw, gh);
 }

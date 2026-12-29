@@ -37,6 +37,9 @@ static int        s_console_count = 0;
 
 static GameItem   s_rom_list[MAX_EMU_ROMS];
 static int        s_rom_count = 0;
+/* ROMs contadas por emu_manager_init, para a tela de entrada do boot (ui/intro.c), que le de outra thread */
+static volatile int s_boot_roms = 0;
+int emu_boot_rom_total(void) { return s_boot_roms; }
 static char       s_loaded_console[32] = {0};
 
 /* Raízes de busca para dispositivos de armazenamento */
@@ -70,6 +73,18 @@ static const EmuConsole s_builtin_consoles[] = {
         .name = "Sega Mega Drive / Genesis",
         .exts = "bin,gen,md,smd,zip,gz",
         .motor_spec = "SYS-LOAD/pgen/*.elf",
+        .motor_elf = "",
+        .dir_path = "",
+        .roms_dir = "",
+        .cover_dir = "",
+        .game_count = 0,
+        .is_available = 0
+    },
+    {
+        .id = "WONDERSWAN",
+        .name = "Bandai WonderSwan / Color",
+        .exts = "ws,wsc,pc2,zip",
+        .motor_spec = "SYS-LOAD/wonderswan/*.elf",
         .motor_elf = "",
         .dir_path = "",
         .roms_dir = "",
@@ -317,6 +332,21 @@ static int is_rom_extension(const char *filename, const char *exts_list)
 
 /* ─── Descoberta de Consoles ──────────────────────────────────────────────── */
 
+/* Executavel escolhido com SELECT na Central (launcher.ini emu_motor_<ID>), se ainda existir */
+static int emu_motor_from_ini(const char *id, char *out, size_t n)
+{
+    const char *p = ini_emu_motor(id);
+    if (!p || !p[0]) return 0;
+    FILE *f = fopen(p, "rb");
+    if (!f) {
+        log_warn("Emu: motor escolhido para %s nao existe mais: %s", id, p);
+        return 0;
+    }
+    fclose(f);
+    snprintf(out, n, "%s", p);
+    return 1;
+}
+
 static void check_and_add_console(const char *id, const char *name, const char *exts, const char *motor, const char *full_dir)
 {
     for (int i = 0; i < s_console_count; i++) {
@@ -349,7 +379,14 @@ static void check_and_add_console(const char *id, const char *name, const char *
             closedir(d_roms);
             strncpy(c->roms_dir, test_roms, sizeof(c->roms_dir) - 1);
         } else {
-            strncpy(c->roms_dir, full_dir, sizeof(c->roms_dir) - 1);
+            snprintf(test_roms, sizeof(test_roms), "%s/ROM", full_dir);
+            d_roms = opendir(test_roms);
+            if (d_roms) {
+                closedir(d_roms);
+                strncpy(c->roms_dir, test_roms, sizeof(c->roms_dir) - 1);
+            } else {
+                strncpy(c->roms_dir, full_dir, sizeof(c->roms_dir) - 1);
+            }
         }
     }
     snprintf(c->cover_dir, sizeof(c->cover_dir), "%s/COVER", full_dir);
@@ -365,6 +402,9 @@ static void check_and_add_console(const char *id, const char *name, const char *
             c->is_available = 0;
             log_warn("Emu: POPSTARTER.ELF nao encontrado para %s", id);
         }
+    } else if (emu_motor_from_ini(id, c->motor_elf, sizeof(c->motor_elf))) {
+        c->is_available = 1;
+        log_info("Emu: motor de %s escolhido a mao: %s", id, c->motor_elf);
     } else if (resolve_motor_elf(c->motor_spec, c->motor_elf, sizeof(c->motor_elf)) == 0) {
         c->is_available = 1;
     } else {
@@ -422,6 +462,7 @@ void emu_manager_init(void)
 
     s_console_count = 0;
     s_rom_count = 0;
+    s_boot_roms = 0;
     s_loaded_console[0] = '\0';
 
     /* 1. Procura pela pasta EMULADORES/ nos dispositivos */
@@ -504,13 +545,16 @@ void emu_manager_init(void)
         const char *scan_dir = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
         if (scan_dir[0] != '\0') {
             c->game_count = count_roms_quick(scan_dir, c->exts, 0);
+            s_boot_roms += c->game_count;
             if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
                 static const char *ember_paths[] = {
                     "mass:/SYS-LOAD/ember/games", "mass0:/SYS-LOAD/ember/games",
                     "mass:/EMBER/games", "mass0:/EMBER/games", NULL
                 };
                 for (int p = 0; ember_paths[p]; p++) {
-                    c->game_count += count_roms_quick(ember_paths[p], c->exts, 0);
+                    int n_ember = count_roms_quick(ember_paths[p], c->exts, 0);
+                    c->game_count += n_ember;
+                    s_boot_roms += n_ember;
                 }
             }
         } else {
@@ -686,9 +730,10 @@ static void scan_roms_recursive(const char *dir_path, const EmuConsole *c, int d
     closedir(d);
 }
 
-static void scan_roms_cb_helper(const char *dir_path, const EmuConsole *c, int depth, EmuRomCallback cb, void *userdata)
+static void scan_roms_cb_helper(const char *dir_path, const EmuConsole *c, int depth, EmuRomCallback cb,
+                                EmuRomDirCallback dcb, void *userdata)
 {
-    if (!dir_path || !c || !cb || depth > 1) return;
+    if (!dir_path || !c || (!cb && !dcb) || depth > 1) return;
 
     DIR *d = opendir(dir_path);
     if (!d) return;
@@ -719,7 +764,8 @@ static void scan_roms_cb_helper(const char *dir_path, const EmuConsole *c, int d
             char game_id[48];
             emu_clean_title(de->d_name, title, sizeof(title));
             emu_get_cover_id(c->id, de->d_name, game_id, sizeof(game_id));
-            cb(c, de->d_name, game_id, title, userdata);
+            if (dcb) dcb(c, dir_path, de->d_name, game_id, title, userdata);
+            else cb(c, de->d_name, game_id, title, userdata);
             continue;
         }
 
@@ -731,7 +777,7 @@ static void scan_roms_cb_helper(const char *dir_path, const EmuConsole *c, int d
                 if (stat(full_entry, &st) == 0 && S_ISDIR(st.st_mode)) {
                     char sub_with_slash[384];
                     snprintf(sub_with_slash, sizeof(sub_with_slash), "%s/", full_entry);
-                    scan_roms_cb_helper(sub_with_slash, c, depth + 1, cb, userdata);
+                    scan_roms_cb_helper(sub_with_slash, c, depth + 1, cb, dcb, userdata);
                 }
             }
         }
@@ -760,7 +806,36 @@ void emu_for_each_rom_console(const char *console_id, EmuRomCallback cb, void *u
         } else {
             snprintf(norm, sizeof(norm), "%s", folder);
         }
-        scan_roms_cb_helper(norm, c, 0, cb, userdata);
+        scan_roms_cb_helper(norm, c, 0, cb, NULL, userdata);
+    }
+}
+
+/* Como emu_for_each_rom_console, mas o callback recebe a pasta da ROM (com '/' no fim): pasta + nome = o caminho
+ * que a tela do emulador usa (scan_roms_recursive). PS1/POPS tambem varre as pastas do Ember, como
+ * emu_load_console_roms. */
+void emu_for_each_rom_console_dir(const char *console_id, EmuRomDirCallback cb, void *userdata)
+{
+    if (!cb) return;
+    if (s_console_count == 0) {
+        emu_manager_init();
+    }
+    for (int i = 0; i < s_console_count; i++) {
+        const EmuConsole *c = &s_consoles[i];
+        if (console_id && console_id[0] != '\0' && strcasecmp(c->id, console_id) != 0) continue;
+        const char *folder = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
+        if (!folder || !folder[0]) continue;
+        char norm[384];
+        size_t len = strlen(folder);
+        snprintf(norm, sizeof(norm), "%s%s", folder, (len > 0 && folder[len - 1] != '/') ? "/" : "");
+        scan_roms_cb_helper(norm, c, 0, NULL, cb, userdata);
+        if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
+            static const char *ember_paths[] = {
+                "mass:/SYS-LOAD/ember/games/", "mass0:/SYS-LOAD/ember/games/",
+                "mass:/EMBER/games/", "mass0:/EMBER/games/", NULL
+            };
+            for (int p = 0; ember_paths[p]; p++)
+                scan_roms_cb_helper(ember_paths[p], c, 0, NULL, cb, userdata);
+        }
     }
 }
 
@@ -978,7 +1053,14 @@ int emu_launch_game(const char *console_id, const GameItem *game)
 
     /* 6. Monta argv e executa */
     char arg_rom[512];
-    snprintf(arg_rom, sizeof(arg_rom), "rom=%s", snes_rom_path);
+    if (strncasecmp(console_id, "WONDERSWAN", 10) == 0 || strstr(c->motor_elf, "_libretro") ||
+        strstr(c->motor_elf, "_LIBRETRO")) {
+        /* Nucleo do RetroArch (*_libretro_ps2.elf) e Oswan: caminho da ROM puro em argv[1] (sem "rom=").
+         * RetroArch: frontend/drivers/platform_ps2.c, frontend_ps2_get_env() usa argv[1] como content_path. */
+        snprintf(arg_rom, sizeof(arg_rom), "%s", snes_rom_path);
+    } else {
+        snprintf(arg_rom, sizeof(arg_rom), "rom=%s", snes_rom_path);
+    }
 
     /* 
      * Convenção do 2nd-stage loader (loader.c):

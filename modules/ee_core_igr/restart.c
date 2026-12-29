@@ -62,7 +62,6 @@
 
 extern const u32 iop_stub[], iop_stub_end[];
 
-static int s_sif0_off;
 
 static void pause_ms(u32 ms)
 {
@@ -134,20 +133,10 @@ void ps2hub_before_reset(void)
 static int wait_flag(u32 flag, u32 ms)
 {
     u32 t = ticks();
+    /* Desde a r4 so le o aviso do IOP, como o NULD (while(!SifIopSync())). Ate a r3 religava aqui o canal SIF0 a
+     * cada volta; no SCPH-90001 o EE parou 0,1 s depois do pedido, nesta espera (docs/itens_correcao_1.0.90.md). */
     do {
-        u32 f = SMFLG;
-        if (f & SIFINIT) {
-            if (!s_sif0_off) {
-                D5_CHCR = 0;
-                D5_QWC = 0;
-                s_sif0_off = 1;
-            }
-        } else if (!(D5_CHCR & CHCR_START)) {
-            D_STAT = 1 << 5; /* aviso atendido, como faz o kernel antes de chamar as rotinas */
-            D5_QWC = 0;
-            D5_CHCR = CHCR_SIF0;
-        }
-        if (f & flag)
+        if (SMFLG & flag)
             return 1;
         scr_tick();
     } while (ticks() - t < ms * TICKS_MS);
@@ -354,7 +343,6 @@ int ps2hub_iop_sync(void)
         if (r->how < IGR_FAILED) {
             drop_packets();
             SMFLG = SIFINIT | CMDINIT | BOOTEND; /* apaga os avisos do IOP antigo */
-            s_sif0_off = 0;
             IOP(STUB_GO) = 1;
             scr_step("ESPERA O IOP NOVO FICAR PRONTO");
             if (!wait_flag(BOOTEND, BOOT_MS))

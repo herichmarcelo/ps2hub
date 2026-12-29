@@ -2,7 +2,7 @@
  * hub.c — Menu Principal do PS2 HUB (Visual NULD com Carrossel de 5 Ícones)
  *
  * Fundo: OLED profundo (BG 0x06070A) com perspective floor 3D (splash_floor)
- * Header: Emblema NULD (splash_mark) + Título + Badges de Sistema + Relógio/IOP
+ * Header: Logo H do HUB (splash_mark) + Título + Badges de Sistema + Relógio/IOP
  * Carrossel: 5 cards principais (Meus Jogos, Arquivos, Utilidades, Loja, Configurações)
  *            com animação contínua (Lerp), card central em destaque HUD (splash_hud),
  *            cards laterais em perspectiva com escala reduzida e suave desvanecimento.
@@ -403,7 +403,7 @@ void hub_draw(void)
         splash_floor(s_time_sec / 3.0f, TEXT, 0x12);
     }
 
-    /* 2. HEADER NULD: Emblema circular com corte acid (splash_mark) + Título + Badges */
+    /* 2. HEADER: logo H do HUB nas cores do tema (splash_mark) + Título + Badges */
     int bx = compact ? (margin + 44) : 140;
     if (compact)
         splash_mark((float)(margin + 16), 42.0f, 16.0f);

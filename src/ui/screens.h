@@ -30,6 +30,7 @@ void settings_init(void);
 void settings_update(float dt);
 void settings_draw(void);
 void settings_video_sync(void); /* o modo de video mudou fora da tela de Configuracoes */
+void settings_remote_sync(void); /* tema ou idioma mudados pelo celular */
 int settings_uses_start(void);  /* 1 = teclado aberto: START confirma o texto, nao volta ao inicio */
 
 void filemanager_init(void);
@@ -54,5 +55,13 @@ void wizard_draw(void);
 void hms_init(void);
 void hms_update(float dt);
 void hms_draw(void);
+
+void hublink_init(void);
+void hublink_update(float dt);
+void hublink_draw(void);
+/* Liga ou desliga o servidor do HUB Link fora da tela, conforme "HUB Link sempre ligado" (launcher.ini). */
+void hublink_background_apply(void);
+/* Chamada a cada quadro pelo app, em qualquer tela: botoes e pedidos do celular quando o servidor esta ligado. */
+void hublink_background_tick(void);
 
 #endif

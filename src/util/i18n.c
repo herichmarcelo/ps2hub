@@ -131,6 +131,15 @@ static const StaticEntry s_static_table[] = {
     {"utils.tab_hdd",       "PS2 HDD Manager",                              "PS2 HDD Manager"},
     {"utils.tab_vmc",       "VMC Manager",                                  "VMC Manager"},
 
+    /* Tela de entrada do boot (ui/intro.c) */
+    {"intro.games",         "Procurando jogos",                             "Looking for games"},
+    {"intro.emus",          "Procurando emuladores",                        "Looking for emulators"},
+    {"intro.later",         "depois",                                       "later"},
+    {"intro.off",           "desligado",                                    "off"},
+    {"intro.none",          "ausente",                                      "absent"}, /* sem acento: a letra SD troca o ã */
+    {"intro.consoles",      "consoles",                                     "consoles"},
+    {"intro.emulators",     "EMULADORES",                                   "EMULATORS"},
+
     {NULL, NULL, NULL}
 };
 

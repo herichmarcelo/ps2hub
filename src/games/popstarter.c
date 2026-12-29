@@ -19,12 +19,40 @@
 #include <string.h>
 #include <strings.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <kernel.h>
 #include <libpad.h>
 #include <sifrpc.h>
 #include <loadfile.h>
 #include <sbv_patches.h>
 #include <elf-loader.h>
+
+/* Copia src para dst em blocos; devolve os bytes gravados, ou -1 */
+static long pops_copy_file(const char *src, const char *dst)
+{
+    static unsigned char buf[16384] __attribute__((aligned(64)));
+    int in = open(src, O_RDONLY);
+    if (in < 0)
+        return -1;
+    int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    long total = 0;
+    int r;
+    while (out >= 0 && (r = read(in, buf, sizeof(buf))) > 0) {
+        if (write(out, buf, r) != r) {
+            total = -1;
+            break;
+        }
+        total += r;
+    }
+    close(in);
+    if (out < 0)
+        return -1;
+    close(out);
+    if (total < 0)
+        remove(dst); /* copia pela metade: o POPStarter leria lixo */
+    return total;
+}
 
 static int check_file_exists(const char *path)
 {
@@ -439,6 +467,14 @@ int popstarter_launch(const GameItem *game)
             log_info("POPStarter: lancamento cancelado pelo usuario na tela de depuracao.");
             return 0;
         }
+    }
+
+    /* 6b. No modo USB o POPStarter so procura o POPS_IOX.PAK em mass:/POPS/ (documentacao do POPStarter, "usb mode").
+     * Ate a 1.0.90 o HUB conferia o arquivo em SYS-LOAD/pops e nao o punha la: tela preta no PCSX2 e no console. */
+    if (strncmp(fake_argv0, "mass", 4) == 0 && !check_file_exists("mass:/POPS/POPS_IOX.PAK")) {
+        mkdir("mass:/POPS", 0777);
+        long copied = pops_copy_file(v.pops_iox_path, "mass:/POPS/POPS_IOX.PAK");
+        log_info("POPStarter: POPS_IOX.PAK copiado de %s para mass:/POPS/ (%ld bytes)", v.pops_iox_path, copied);
     }
 
     /* 7. Mensagem, tarefas de fundo paradas e programa de volta ao HUB no memory card (retorno do POPS com

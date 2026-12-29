@@ -310,6 +310,14 @@ void settings_video_sync(void)
     sync_video_group_options(gfx_get_video_mode());
 }
 
+/* Tema ou idioma mudados pelo celular (HUB Link): a lista da aba mostra o valor novo */
+void settings_remote_sync(void)
+{
+    LauncherConfig *cfg = ini_get();
+    if (cfg) s_tab0_items[0].val_idx = i18n_find_available_index((LangId)cfg->lang);
+    s_tab0_items[1].val_idx = theme_get_current_index();
+}
+
 /* Itens da Aba 1: Rede & SMB (SMB2/SMB3) */
 static ConfigItem s_tab1_items[] = {
     /* 0 */
@@ -403,6 +411,27 @@ static ConfigItem s_tab1_items[] = {
         "Senha da conta de rede para acesso ao compartilhamento. Pressione [X] para digitar.",
         0, 1,
         { "(Sem senha)" }
+    },
+    /* 13: HUB Link (abre a tela do celular) */
+    {
+        "HUB Link (celular)",
+        "Gerencie jogos e capas pelo app HUB Link no celular, na mesma rede. Pressione [X] para abrir.",
+        0, 1,
+        { "Abrir" }
+    },
+    /* 14: HUB Link tambem nos menus (controle remoto pelo celular) */
+    {
+        "HUB Link sempre ligado",
+        "Ligado: o celular pareado mexe nos menus e abre jogos. O codigo de pareamento fica na tela HUB Link.",
+        0, 2,
+        { "Desligado (so na tela HUB Link)", "Ligado (tambem nos menus)" }
+    },
+    /* 15: Conquistas (RetroAchievements) pelo celular */
+    {
+        "Conquistas (RetroAchievements)",
+        "Ligado: o HUB pergunta ao app HUB Link do celular se o jogo tem conquistas e abre o jogo com o agente.",
+        0, 2,
+        { "Desligadas", "Ligadas (pelo celular)" }
     }
 };
 #define TAB1_TOTAL ((int)(sizeof(s_tab1_items) / sizeof(s_tab1_items[0])))
@@ -869,6 +898,8 @@ static int get_active_item_count(void)
         if (s_tab1_items[10].val_idx == 1) {
             count += 2; /* 11: Usuário SMB, 12: Senha SMB */
         }
+        count += 1; /* 13: HUB Link */
+        count += 2; /* 14: HUB Link sempre ligado, 15: Conquistas */
         return count;
     }
     case 2: {
@@ -891,7 +922,7 @@ static ConfigItem *get_active_item(int row)
     switch (s_active_tab) {
     case 0: return (row < TAB0_COUNT) ? &s_tab0_items[s_tab0_order[row]] : NULL;
     case 1: {
-        ConfigItem *list[16];
+        ConfigItem *list[20];
         int n = 0;
         list[n++] = &s_tab1_items[0]; /* Protocolo */
         list[n++] = &s_tab1_items[1]; /* Porta */
@@ -913,6 +944,9 @@ static ConfigItem *get_active_item(int row)
             list[n++] = &s_tab1_items[11]; /* Usuário SMB */
             list[n++] = &s_tab1_items[12]; /* Senha SMB */
         }
+        list[n++] = &s_tab1_items[13]; /* HUB Link */
+        list[n++] = &s_tab1_items[14]; /* HUB Link sempre ligado */
+        list[n++] = &s_tab1_items[15]; /* Conquistas */
 
         if (row < n) return list[row];
         return NULL;
@@ -978,6 +1012,8 @@ void settings_init(void)
         s_tab1_items[0].val_idx = cfg->smb_proto % s_tab1_items[0].val_count;
         s_tab1_items[1].val_idx = (cfg->smb_port == 139) ? 1 : 0;
         s_tab1_items[2].val_idx = (cfg->net_mode == 1) ? 1 : 0;
+        s_tab1_items[14].val_idx = cfg->hublink_always ? 1 : 0;
+        s_tab1_items[15].val_idx = cfg->ra_enabled ? 1 : 0;
 
         /* Sincroniza campos de IP estático com o INI */
         snprintf(s_tab1_items[3].options[0], sizeof(s_tab1_items[3].options[0]), "%s", cfg->ip_addr);
@@ -1513,7 +1549,14 @@ void settings_update(float dt)
 
     /* Abertura dos editores específicos via [X] na Aba de Rede */
     if (s_active_tab == 1) {
-        if (cur == &s_tab1_items[3] || cur == &s_tab1_items[4] ||
+        if (cur == &s_tab1_items[13]) {
+            /* HUB Link: tela propria, com o IP e o codigo para o celular */
+            if (pad_pressed(PAD_CROSS)) {
+                sound_play(SFX_CONFIRM, 85);
+                app_goto(SCREEN_HUBLINK);
+                return;
+            }
+        } else if (cur == &s_tab1_items[3] || cur == &s_tab1_items[4] ||
             cur == &s_tab1_items[5] || cur == &s_tab1_items[6]) {
             if (pad_pressed(PAD_CROSS)) {
                 sound_play(SFX_CONFIRM, 85);
@@ -1682,6 +1725,14 @@ void settings_update(float dt)
             cfg->smb_proto        = s_tab1_items[0].val_idx;
             cfg->smb_port         = (s_tab1_items[1].val_idx == 1) ? 139 : 445;
             cfg->net_mode         = s_tab1_items[2].val_idx;
+            cfg->hublink_always   = s_tab1_items[14].val_idx;
+            cfg->ra_enabled       = s_tab1_items[15].val_idx;
+            if (cur == &s_tab1_items[14]) {
+                log_info("Settings: HUB Link sempre ligado = %d", cfg->hublink_always);
+                hublink_background_apply(); /* liga ou desliga o servidor agora */
+            }
+            if (cur == &s_tab1_items[15])
+                log_info("Settings: conquistas = %d", cfg->ra_enabled);
 
             if (cur == &s_tab1_items[7]) {
                 /* Alternou entre Endereço IP e Nome de Host */

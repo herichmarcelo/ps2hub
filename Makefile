@@ -32,6 +32,7 @@ EE_OBJS = \
 	src/net/net_manager.o \
 	src/net/smb_manager.o \
 	src/net/http_client.o \
+	src/net/hublink_server.o \
 	src/gfx/gfx.o \
 	src/gfx/font_data.o \
 	src/gfx/font_data_sd.o \
@@ -39,8 +40,6 @@ EE_OBJS = \
 	src/gfx/ui_data.o \
 	src/gfx/hub_icons_data.o \
 	src/gfx/sly_hub_icons_data.o \
-	src/gfx/snes_cart_data.o \
-	src/gfx/md_cart_data.o \
 	src/gfx/splash.o \
 	src/gfx/logo_data.o \
 	src/gfx/cover.o \
@@ -63,9 +62,11 @@ EE_OBJS = \
 	src/games/scan.o \
 	src/games/covers_mgr.o \
 	src/games/config.o \
+	src/games/favorites.o \
 	src/games/gsm.o \
 	src/games/save_icon.o \
 	src/games/launch.o \
+	src/games/ra_client.o \
 	src/games/igr.o \
 	src/games/ee_core_hub.o \
 	src/games/mx4sio_auto.o \
@@ -95,6 +96,7 @@ EE_OBJS = \
 	ref_SMS3.0/src/SMS_OGG.o \
 	src/ui/ui_text.o \
 	src/ui/hub.o \
+	src/ui/intro.o \
 	src/ui/games.o \
 	src/ui/emulators.o \
 	src/ui/filemanager.o \
@@ -108,9 +110,11 @@ EE_OBJS = \
 	src/ui/pad_art.o \
 	src/ui/usb_pad_wizard.o \
 	src/ui/hms.o \
+	src/ui/hublink.o \
 	src/loader.o \
 	src/loader_elf.o \
 	src/util/log.o \
+	src/util/boottime.o \
 	src/util/watchdog.o \
 	src/util/sysinfo.o \
 	src/util/ini.o \
@@ -207,9 +211,17 @@ src/games/ee_core_hub.c:
 	printf 'unsigned int size_ee_core_hub_elf = 0;\nunsigned char ee_core_hub_elf[1];\n' > $@
 endif
 
+# O pacote nao leva arquivos da Sony: os do POPS e as BIOS do PS1 (o README promete isso).
+# O debug/SYS-LOAD tem esses arquivos para os testes; eles saem do Release/ antes do zip.
+SEM_SONY = -iname POPS.ELF -o -iname POPS.PAK -o -iname POPS_IOX.PAK -o -iname 'IOPRP*.IMG' -o -iname 'scph*.bin' -o -iname 'bios*.bin'
+
 do_release: $(BOOT_BIN) $(EE_BIN) $(if $(wildcard $(EE_CORE_ORIG)),$(EE_CORE_HUB))
 	@mkdir -p Release/$(APP_VERSION)/BOOT Release/$(APP_VERSION)/PADS/GAMES
-	$(EE_STRIP) --strip-all -o Release/$(APP_VERSION)/launcher.elf $(EE_BIN)
+	$(EE_STRIP) --strip-all -o Release/$(APP_VERSION)/launcher_full.elf $(EE_BIN)
+	# Comprimido com o ps2-packer (5,3 MB -> 1,7 MB): menos tempo lendo do MMCE/pendrive. PACK=0 desliga.
+	if [ "$(PACK)" != "0" ]; then ps2-packer Release/$(APP_VERSION)/launcher_full.elf Release/$(APP_VERSION)/launcher.elf; \
+	else cp Release/$(APP_VERSION)/launcher_full.elf Release/$(APP_VERSION)/launcher.elf; fi
+	rm -f Release/$(APP_VERSION)/launcher_full.elf
 	$(EE_STRIP) --strip-all -o Release/$(APP_VERSION)/BOOT/BOOT.ELF $(BOOT_BIN)
 	@mkdir -p Release/$(APP_VERSION)/SYS-CONF
 	@cp -rf SYS-CONF/* Release/$(APP_VERSION)/SYS-CONF/ 2>/dev/null || true
@@ -225,6 +237,8 @@ do_release: $(BOOT_BIN) $(EE_BIN) $(if $(wildcard $(EE_CORE_ORIG)),$(EE_CORE_HUB
 		sed -n '/## \[$(APP_VERSION)\]/,/## \[/p' CHANGELOG.md | sed '$$d' > Release/$(APP_VERSION)/CHANGELOG.md 2>/dev/null || true; \
 		if [ ! -s Release/$(APP_VERSION)/CHANGELOG.md ]; then cp -f CHANGELOG.md Release/$(APP_VERSION)/CHANGELOG.md; fi; \
 	fi
+	@echo "Arquivos da Sony que ficam fora do pacote:"
+	@find Release/$(APP_VERSION) -type f \( $(SEM_SONY) \) -print -delete
 	cd Release/$(APP_VERSION) && sha256sum launcher.elf BOOT/BOOT.ELF > SHA256SUMS.txt
 	cd Release/$(APP_VERSION) && zip -r -q ps2hub-$(APP_VERSION).zip . -x "ps2hub-$(APP_VERSION).zip" "SHA256SUMS.txt"
 	cd Release/$(APP_VERSION) && sha256sum ps2hub-$(APP_VERSION).zip >> SHA256SUMS.txt

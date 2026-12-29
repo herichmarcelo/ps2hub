@@ -21,6 +21,9 @@ int games_scan_smb_only(void);
 /* Realiza a varredura completa em todos os dispositivos disponíveis */
 int games_scan_all(void);
 
+/* Jogos achados ate agora num dispositivo (zera a cada varredura de boot); pode ser lido de outra thread */
+int games_scan_dev_count(GameDevice dev);
+
 /* Retorna o total de jogos encontrados */
 int games_get_count(GamePlatform filter);
 

@@ -22,4 +22,9 @@ void save_icon_tick(void);
  * Retorna 1 se desenhou o icone 3D, 0 se indisponivel (falha silenciosa). */
 int save_icon_draw(const char *game_id, int x, int y, float angle);
 
+/* VMC Manager: icone 3D de uma pasta de save numa VMC (caminho da imagem + nome da pasta).
+ * request entra na fila da thread; draw desenha na caixa 64x64 e devolve 0 enquanto nao carregou. */
+void save_icon_request_vmc_save(const char *vmc_path, const char *dir_name);
+int save_icon_draw_vmc_save(const char *vmc_path, const char *dir_name, int x, int y, float angle);
+
 #endif

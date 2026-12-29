@@ -274,6 +274,69 @@ passa `dt` fixo de 1/60 s), então ela não mede travadas da tela.
 | As letras vêm da Archivo e da IBM Plex Mono, com licença SIL OFL 1.1 | `tools/font_480p.py` | V |
 | A letra de 6 pixels é confortável de ler na TV do usuário | só a TV prova; por isso existe a opção "Letra grande" | E |
 
+## Conquistas (RetroAchievements)
+
+Plano em `openspec/changes/add-retroachievements-via-hublink/`. Fatos F1 a F20 do `design.md` de lá, com as provas.
+
+| Fato | Fonte | St |
+|---|---|---|
+| O cliente faz tudo que fala com o RA (login, decidir o que desbloqueou); o PS2 só diz qual é o jogo e manda a memória | `ref_OPLarg/higorhgon-OPL/docs/RETROACHIEVEMENTS.md`, introdução | V |
+| Protocolo do xeRAbora: UDP 18194; RAP1/RAO1 descoberta, RAQ1/RAA1 jogo, RAG1/RAC1 lista de endereços, RAU1 aviso de desbloqueio, RAH1 sinal de vida | https://github.com/hacan359/xerabora/blob/main/protocol/PROTOCOL.md; `ref_nuld/achievements.h:13-28` | V |
+| Hash do jogo = MD5 do nome do executável do `SYSTEM.CNF` e dos bytes dele; o do NULD bate com o rcheevos (Black, `8ee64a78...`) | `ref_nuld/achievements.h:4-5`; `ref_nuld/docs/phase16-results.md`, "Hash" | V |
+| Hash no console do NULD: 2526 ms para o Black (executável de 3,37 MB); depois fica em cache | `ref_nuld/docs/phase16-results.md`, "Console (2026-10-03)" | V |
+| O agente lê os endereços no VBLANK (`ra.c` no ee_core) e manda ao IOP; o `raagent.irx` manda por UDP. Lista e caixa de correio ficam no armazenamento de módulos (Black: lista em `0xafff0`, caixa em `0xb5000`) | `ref_nuld/third_party/neutrino-igr/ra.c:1-88`; `ref_nuld/docs/phase16b-results.md`, "Sizes" | V |
+| O agente do NULD lê só endereços diretos (sem cadeias de ponteiro); conjunto com mais de 1216 bytes diretos não cabe | `ra.c:8`; `ref_OPLarg/NathanNeurotic-RiptOPL/docs/RETROACHIEVEMENTS.md:177-182` | V |
+| O pacote do HUB tem o `raagent.irx` do NULD v1.2.14 (SHA-256 `bb1244ac...948d`, igual nos dois) e o `neutrino.elf` aceita `-ra=` (texto `ORBIT ra: %s read, %d bytes`) | `Release/1.0.91-teste/SYS-LOAD/neutrino/`, comparado em 2026-12-16 | V |
+| O `ee_core.elf` do HUB parte do `ee_core.elf` do NULD v1.2.14 (SHA-256 `5b15a1bc...26e4`, o mesmo do `Makefile` de `modules/ee_core_igr`) | `sha256sum` dos dois arquivos, 2026-12-16 | V |
+| O ee_core do NULD v1.2.14 tem o código de leitura das conquistas: em `0x8afb0`-`0x8b084` estão a espera de 600 quadros (`sltiu ...,601`), o acesso sem cache (`lui 0x2000`) e o teste do canal SIF1 (`0x1000c400`), como em `ra.c` | `objdump -d` do arquivo do NULD, 2026-12-16 | V |
+| O HUB troca só 3 instruções do ee_core do NULD (`0x85a84`, `0x89e00`, `0x89fa4`); o resto do código, inclusive o das conquistas, fica igual byte a byte | `cmp -l` dos dois arquivos: fora do cabeçalho ELF, só esses 12 bytes mudam até o fim do segmento original | V |
+| O trecho novo do HUB fica em `0x90ec0`-`0x93880`. O segmento do NULD vai até `0x90e88` e a pilha do ee_core começa em `0x94000` (4 KB, `SetupThread` em `0x84238`-`0x84268`). Não há choque com o código nem com a lista e a caixa de correio das conquistas | `readelf -l` e `objdump -d` dos dois arquivos, 2026-12-16 | V |
+| As conquistas funcionam com o ee_core do HUB num jogo rodando | falta o teste (tarefa 3.3 da mudança) | E |
+| Antes de abrir o jogo a rede do menu precisa ser desligada (o netman segue gravando na memória do EE e o jogo não abria) | `ref_nuld/docs/phase16-results.md`, bug 3 | V |
+| No lwIP do ps2sdk não há `SO_RCVTIMEO`; o NULD lê com `MSG_DONTWAIT` (0x08) | `ref_nuld/docs/phase16-results.md`, bug 2 | V |
+| O NULD gera a cada partida um `ra.toml` com `smap.irx`, `ministack.irx ip=<PS2>` e `raagent.irx srv=<cliente> me=<PS2>`, `load_order = 30` | `ref_nuld/launcher.c:1408-1427` | V |
+| O nome do jogo enviado no RAQ1 precisa ser `SLUS_213.76` (sublinhado e ponto), o mesmo que o agente manda | `ref_nuld/docs/phase16b-results.md`, "Found on the way" | V |
+| O xeRAbora tem app Android: o mesmo cliente em C, compilado com NDK, sem PC; precisa ficar fora da economia de bateria | https://github.com/hacan359/xerabora/blob/main/android/README.md; `docs/DEVELOPMENT.md` do xeRAbora | V |
+| xeRAbora 2.0.0 quebrou a compatibilidade; o RiptOPL usa o agente do NULD com o xeRAbora 2.2.0, sem teste em console | https://github.com/hacan359/xerabora/releases; `RiptOPL/docs/RETROACHIEVEMENTS.md:13,161-185` | V |
+| APK do xeRAbora 2.2.0 baixado em `C:\Projects\terceiros\xerabora-v2.2.0\`, SHA-256 `8463f992...1d5c8a`, igual ao `SHA256SUMS` da release | `sha256sum -c`, 2026-12-16 | V |
+| O RA não aprovou o par cliente/agente do xeRAbora: todo desbloqueio conta como softcore | https://github.com/hacan359/xerabora/blob/main/docs/HARDCORE.md | V |
+| Jogo com conjunto vindo de compartilhamento de rede para de carregar em cerca de um minuto | `ref_OPLarg/higorhgon-OPL/docs/RETROACHIEVEMENTS.md`, "Do not expect a game ... network share" (relato do autor do xeRAbora) | V |
+| O xeRAbora 2.2.0 conversa com o agente do NULD v1.2.14 | falta o teste (tarefas 3.3 e 3.4) | E |
+| O Wi-Fi do celular recebe um retrato por quadro sem perder muitos | não medido | E |
+| Resposta real do xeRAbora 2.2.0 ao RAQ1: `RAA1 OK <bytes> <pedaços> <total> <ganhas> <sem suporte> <título>`, `RAA1 WAIT` ou `RAA1 NO <motivo>`; o `PROTOCOL.md` mostra só os dois primeiros números | `xerabora v2.2.0 client/src/console.c:465-491` | V |
+| O cliente pode mandar cada resposta duas vezes (`send_reply_both`), e o RAA1 não diz de qual jogo é; o HUB esvazia a porta antes de cada pedido | `client/src/console.c:494`, `517-519`; erro achado pelo `tools/ra_teste/rodar.sh` | V |
+| `MSG_DONTWAIT` do lwIP do ps2sdk vale 0x08 (no Linux é outro valor) | `ps2sdk common/include/tcpip.h:1650` (imagem ps2hub-builder) | V |
+| `GET /game?id=` da página do xeRAbora só entende o número do jogo no RA (`strtoul`); `GET /state` traz o hash do conjunto carregado e a lista com `mode` (0 = falta) | `client/src/webui.c:1460`, `573-634` | V |
+| A pergunta RAQ1 feita do menu carrega o conjunto daquele jogo no cliente | comentário em `client/src/webui.c:563-566`; não visto rodando | E |
+| Hash do HUB (`ra_hash_iso`) igual ao do rcheevos 1433173 em 3 ISOs geradas | `sh tools/ra_teste/rodar.sh`, 2026-12-16 | V |
+| Cabeçalho da lista (`RAWL`, versão 1, 4096 endereços no máximo) igual no NULD v1.2.14 e no xeRAbora 2.2.0; a cauda de ponteiros mudou de `RANL` para `RAN2` e o HUB a corta | `src/games/ra/ra_watch.h`; `xerabora protocol/ra_watch.h`; `diff` dos dois | V |
+| App HUB Link 0.2.0 com o cliente xeRAbora v2.2.0 (commit 9eace3f) compilado para 3 arquiteturas | `HUB APK/xerabora/VERSAO.txt`; APK de 19.871.026 bytes, SHA-256 `f1c2c733...644c` | V |
+| O app fala com o RA pelos pedidos do rcheevos: POST em `https://retroachievements.org/dorequest.php` com `r=login2` (u, p), `r=gameid` (m), `r=patch` (u, t, g), `r=unlocks` (u, t, g, h), `r=allprogress` (u, t, c); conquista oficial = `Flags` 3; PS2 = console 21; selo em `media.retroachievements.org/Badge/<nome>.png` e `_lock.png` | `HUB APK/xerabora/third_party/rcheevos/src/rapi/rc_api_user.c:28-34,236-238,395-420`, `rc_api_runtime.c:30-31,88-92,119-133,284-298,318-323`, `rc_api_common.c:12,1588-1596`, `include/rc_consoles.h:36`, `include/rc_api_runtime.h:138` | V |
+| O cliente embutido lê o login de `<HOME>/.config/xerabora/credentials`, duas linhas (usuário e token); no app HOME = `filesDir` | `HUB APK/xerabora/client/src/config.c:18-64`, `platform.c:148-162`; `app/src/main/cpp/jni_bridge.c:235`; `EngineService.java:146` | V |
+| `GET /state` do cliente: `login{ok,user}`, `console{connected,status,seconds}`, `game{id,serial,hash,title,rp,achievements[{state,percent,measured,mode}]}`, `unlocks[{ago}]`; serial vazio quando o conjunto carregado não é o do jogo rodando | `HUB APK/xerabora/client/src/webui.c:449-716` | V |
+| O cliente embutido já manda a notificação de cada desbloqueio | `app/src/main/java/io/github/hacan359/xerabora/StatusNotifier.java:311` (`onUnlock`), `EngineService.java:119-123` | V |
+| `SO_REUSEADDR` existe no ps2sdk (`0x0004`); se o lwIP do PS2 foi compilado com `SO_REUSE` não foi visto | `$PS2SDK/common/include/tcpip.h:1592` | S |
+| Religar o servidor do HUB Link logo depois de usar falhava no `bind` (TIME_WAIT) sem `SO_REUSEADDR`; com ele, o pareamento salvo vale depois de religar | `sh tools/hublink_teste/rodar.sh`, 2026-12-16 (65 ok) | V |
+| App HUB Link 0.3.0: cliente do RA e Ao vivo contra servidor e `/state` falsos | `.\gradlew.bat testDebugUnitTest --offline`, 2026-12-16 (`RaClientTest` 7, `RaLiveTest` 6, 0 falha) | V |
+| Guia completo das conquistas | `docs/conquistas.md` | - |
+| Estatísticas por jogo em `estatisticas.txt` (`chave|vezes|segundos|estrelas|ultima_vez`), nos lugares do `favoritos.txt`; até 256 jogos (o mesmo `FAV_MAX`); cheio, sai o jogo aberto há mais tempo e sem nota | `src/games/favorites.c`; `sh tools/hublink_teste/rodar.sh` (estatísticas 17/0), 2026-12-17 | V |
+| O tempo de uma partida só é somado se o jogo voltou ao HUB pelo atalho (recado `IgrReport` válido); desligar ou dar reset perde o tempo, a contagem fica | `src/games/igr.c` (`igr_came_back`), `src/main.c` (`stats_boot`); teste com volta falsa | V |
+| Partida acima de 24 h, ou com o fim antes do início, é descartada | padrão aprovado pelo usuário em 2026-12-17, `STATS_MAX_SESSION_S` | D |
+| Rotas `/api/estatisticas`, `/api/jogo/nota`, `/api/biblioteca`, `/api/config` e `/api/jogar?console=` | `sh tools/hublink_teste/rodar.sh` (92/0), 2026-12-17 | V |
+| Hash do RA de ROM de cartucho: SNES tira 512 bytes de cabeçalho se sobram 512 além de múltiplos de 0x2000; Mega Drive e WonderSwan, MD5 do arquivo | `xerabora/third_party/rcheevos/src/rhash/hash_rom.c:513-523`, `hash.c:538-556`; `RomHashTest` 5/0 | V |
+| App 0.4.0: biblioteca por mídia, lista guardada no celular, estatísticas, configurações | `testDebugUnitTest` 20/0 (`LibraryCacheTest` 2, `RomHashTest` 5, `RaClientTest` 7, `RaLiveTest` 6), 2026-12-17 | V |
+| Núcleo de conquistas próprio (`libhubra.so`) igual ao xeRAbora num conjunto sintético: mesma resposta RAA1, mesma lista em bytes (com 1 nó de ponteiro), mesmos avisos RAU1 e mesmos desbloqueios no servidor | `sh tools/nucleo_teste/rodar.sh` na pasta `HUB APK`, 2026-12-17 (10/10) | V |
+| O RAU1 do xeRAbora sai sem enchimento (11 a 20 bytes): o buffer de 64 bytes é menor que o mínimo de 128 | `xerabora/client/src/console.c:147-159, 579-589`; achado pelo teste acima | V |
+| Desbloqueio feito sem internet fica em `fila.txt` e é enviado no próximo login | `rodar.sh`, caso da fila (5/5), 2026-12-17 | V |
+| O RetroAchievements pode marcar um cliente novo (User-Agent `HUBLink/...`) | sem fonte; conferir no teste do console | S |
+| Teste do UDPFS pelo Wi-Fi aprovado com 30 min jogando sem travar | padrão aprovado pelo usuário em 2026-12-17 | D |
+| Hash de PS1 em `.VCD` igual ao do rcheevos (`rc_hash_psx`: executável do BOOT ou PSX.EXE, tamanho do cabeçalho PS-X EXE + 2048, MD5 do nome + conteúdo) | `tools/ra_teste/rodar.sh`, 3 discos sintéticos VCD x .cue no rcheevos 1433173, 3/3 iguais, 2026-12-17; `third_party/rcheevos/src/rhash/hash_disc.c:866-979` | V |
+| VCD do POPStarter = 1 MiB de cabeçalho + disco cru de 2352 bytes por setor, dados 24 bytes dentro | `src/games/iso9660.c` vcd_read (serial lido nos consoles); OPL do xeRAbora `src/rahash.c` (commit fc47df1, VCD_HEADER, cita o cue2pops); código do cue2pops não lido | S |
+| Capa de ROM de emulador fica em `EMULADORES/<ID>/COVER/<nome da ROM>[_s].c16`, não na COVER da casa; `GET /api/capa?id=` não achava (os "..." no app 0.5.1). Agora `GET /api/capa?console=<ID>&arquivo=<rom>` | `src/games/covers_mgr.c` emu_save_image_as_c16 e emu_cover_name; `tools/hublink_teste` 99/0 (5 casos de capa de ROM), 2026-12-17 | V |
+| O `capa_id` de ROM de emulador é cortado em 24 letras: ROMs de nome longo podem repetir o id | `src/games/emu_manager.c` emu_get_cover_id; o app guarda a capa por id + caminho | V |
+| `/api/biblioteca` manda o caminho real da ROM (subpasta e pastas do Ember) | `tools/hublink_teste` 94/0, 2026-12-17 | V |
+| Jogos no celular (UDPFS) só em ISO, sem ZSO nem conversão | usuário, 2026-12-17: "no celular seria ISO melhor e mais fácil de achar sem conversão" | D |
+
 ## Decisões
 
 | Decisão | Origem | St |
@@ -292,3 +355,4 @@ passa `dt` fixo de 1/60 s), então ela não mede travadas da tela.
 | Com um Memory Card no slot 2 o driver do MX4SIO não entra, para não tomar o cartão | 1.0.87 (`slot2_has_memory_card`) | D |
 | Depois de 15 buscas sem cartão, o driver do MX4SIO passa a procurar a cada 5 s, para o menu perder menos toques de botão | 1.0.87 (`sd_detect_thread`); tempos escolhidos, não medidos | D |
 | A tarefa de capas roda com prioridade 0x4C, abaixo do carregador da tela (0x48) e acima do SaveIcon (0x50) | 1.0.85; depende da linha **E** sobre prioridades iguais; o atraso da tela durante uma conversão ainda não foi medido | D |
+| O cliente de conquistas vai dentro do app HUB Link (código C do xeRAbora, MIT, numa versão fixa); o app do xeRAbora serve só para o teste | usuário, 2026-12-16 | D |

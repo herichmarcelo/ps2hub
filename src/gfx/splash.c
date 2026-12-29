@@ -22,13 +22,6 @@ static char msg[200];
 const char *splash_ver = "1.0";
 static unsigned char stack[0x8000] __attribute__((aligned(16)));
 
-// ---- strokes: a point list, then gfx_stroke ----
-static float px[160], py[160];
-static int np;
-static void P(float x, float y) { if (np < 160) px[np] = x, py[np] = y, np++; }
-static void stroke(float t, unsigned c) { gfx_stroke(px, py, np, t, c); np = 0; }
-static void seg(float x0, float y0, float x1, float y1, float t, unsigned c) { np = 0, P(x0, y0), P(x1, y1), stroke(t, c); }
-
 // ---- vector text: the real logo fonts (logo_data.c) ----
 static const vglyph *vfind(const vfont *f, char ch)
 {
@@ -55,18 +48,99 @@ void splash_vtext(const vfont *f, float x, float base, float cap, float track, c
 	}
 }
 
+// ---- the PS2 HUB mark (2026-12-17, openspec hub-identity-logo-and-boot-intro, design D1) ----
+// Every piece is a convex polygon in fractions of the side S, centre (0, 0), y down, drawn by gfx_vmesh (flat
+// triangles + a soft contour) in 1/8 point shorts. Light parts take the theme text colour, the rest its accent.
+static float lg_cx, lg_cy, lg_s;
+static void lg_poly(const float *fx, const float *fy, int n, unsigned rgb) // n <= 8, convex, fractions of S
+{
+	short v[16];
+	unsigned short tri[18], ctr[1] = {0};
+	for (int i = 0; i < n; i++) {
+		v[2 * i] = (short)(fx[i] * lg_s * 8);
+		v[2 * i + 1] = (short)(-fy[i] * lg_s * 8); // gfx_vmesh: y up
+	}
+	for (int i = 0; i < n - 2; i++) tri[3 * i] = 0, tri[3 * i + 1] = i + 1, tri[3 * i + 2] = i + 2;
+	gfx_vmesh(v, n, tri, n - 2, ctr, 1, lg_cx, lg_cy, 0.125f, rgb);
+}
+static void lg_quad(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3, unsigned rgb)
+{
+	float fx[4] = {x0, x1, x2, x3}, fy[4] = {y0, y1, y2, y3};
+	lg_poly(fx, fy, 4, rgb);
+}
+static void lg_box(float x0, float y0, float x1, float y1, unsigned rgb) { lg_quad(x0, y0, x1, y0, x1, y1, x0, y1, rgb); }
+// a thick band along the polyline (ax, ay)..(n points): outer edge on the points, inner edge pulled t towards the
+// centre along each side's normal (mitred at the joints). Closed: the last point joins the first.
+static void lg_band(const float *ax, const float *ay, int n, float t, int closed, unsigned rgb)
+{
+	float ix[12], iy[12];
+	int ns = closed ? n : n - 1;
+	for (int k = 0; k < n; k++) { // inner point k: the two neighbouring sides moved in by t, intersected
+		int a = (k - 1 + n) % n, b = (k + 1) % n;
+		float nx0, ny0, nx1, ny1;
+		float dx = ax[b] - ax[k], dy = ay[b] - ay[k], l = sqrtf(dx * dx + dy * dy);
+		nx1 = -dy / l, ny1 = dx / l;
+		if (nx1 * ax[k] + ny1 * ay[k] > 0) nx1 = -nx1, ny1 = -ny1; // normal pointing at the centre
+		dx = ax[k] - ax[a], dy = ay[k] - ay[a], l = sqrtf(dx * dx + dy * dy);
+		nx0 = -dy / l, ny0 = dx / l;
+		if (nx0 * ax[k] + ny0 * ay[k] > 0) nx0 = -nx0, ny0 = -ny0;
+		if (!closed && k == 0) nx0 = nx1, ny0 = ny1; // open ends: square
+		if (!closed && k == n - 1) nx1 = nx0, ny1 = ny0;
+		float mx = nx0 + nx1, my = ny0 + ny1, d = mx * nx1 + my * ny1; // mitre: (m . n1) * len = t
+		ix[k] = ax[k] + mx * t / d, iy[k] = ay[k] + my * t / d;
+	}
+	for (int k = 0; k < ns; k++) {
+		int b = (k + 1) % n;
+		lg_quad(ax[k], ay[k], ax[b], ay[b], ix[b], iy[b], ix[k], iy[k], rgb);
+	}
+}
+
+void hub_logo(float cx, float cy, float s, unsigned light, unsigned accent)
+{
+	lg_cx = cx, lg_cy = cy, lg_s = s;
+	float th = 1.0f / s; // 1 point, in fractions of S: the floor for the thin strokes
+	float t_in = fmaxf(0.018f, 1.2f * th), t_sight = fmaxf(0.012f, th), t_corner = fmaxf(0.008f, th);
+	// corner brackets (light): the corner at 0.46, arms 0.09
+	for (int q = 0; q < 4; q++) {
+		float sx = q & 1 ? 1 : -1, sy = q & 2 ? 1 : -1, c = 0.46f, a = 0.09f;
+		lg_box(fminf(sx * c, sx * (c - a)), fminf(sy * c, sy * (c - t_corner)), fmaxf(sx * c, sx * (c - a)),
+		       fmaxf(sy * c, sy * (c - t_corner)), light);
+		lg_box(fminf(sx * c, sx * (c - t_corner)), fminf(sy * c, sy * (c - a)), fmaxf(sx * c, sx * (c - t_corner)),
+		       fmaxf(sy * c, sy * (c - a)), light);
+	}
+	// outer octagon (light), one piece per corner: outer edge on the side at 0.46 from 0.12 to the chamfer at
+	// (0.46, 0.22), the diagonal to (0.22, 0.46), then the next side to 0.12; 0.045 thick, inwards
+	for (int q = 0; q < 4; q++) {
+		float sx = q & 1 ? 1 : -1, sy = q & 2 ? 1 : -1;
+		float ax[4] = {sx * 0.46f, sx * 0.46f, sx * 0.22f, sx * 0.12f};
+		float ay[4] = {sy * 0.12f, sy * 0.22f, sy * 0.46f, sy * 0.46f};
+		lg_band(ax, ay, 4, 0.045f, 0, light);
+	}
+	// inner octagon (accent): outer edge with flat sides at 0.37, chamfers from (0.37, 0.22) to (0.22, 0.37)
+	{
+		float ax[8] = {0.22f, 0.37f, 0.37f, 0.22f, -0.22f, -0.37f, -0.37f, -0.22f};
+		float ay[8] = {-0.37f, -0.22f, 0.22f, 0.37f, 0.37f, 0.22f, -0.22f, -0.37f};
+		lg_band(ax, ay, 8, t_in, 1, accent);
+	}
+	// sights (accent) at the four cardinal points, 0.33 to 0.48 from the centre, across the inner octagon
+	lg_box(-t_sight / 2, -0.48f, t_sight / 2, -0.33f, accent);
+	lg_box(-t_sight / 2, 0.33f, t_sight / 2, 0.48f, accent);
+	lg_box(-0.48f, -t_sight / 2, -0.33f, t_sight / 2, accent);
+	lg_box(0.33f, -t_sight / 2, 0.48f, t_sight / 2, accent);
+	// the stencil H (light): stems 0.11 x 0.44, 0.22 apart; the bar 0.11 tall, split by a "/" cut
+	lg_box(-0.22f, -0.22f, -0.11f, 0.22f, light);
+	lg_box(0.11f, -0.22f, 0.22f, 0.22f, light);
+	lg_quad(-0.11f, -0.055f, 0.02f, -0.055f, -0.06f, 0.055f, -0.11f, 0.055f, light);
+	lg_quad(0.06f, -0.055f, 0.11f, -0.055f, 0.11f, 0.055f, -0.02f, 0.055f, light);
+}
+
 void splash_mark(float cx, float cy, float r)
 {
 	if (theme_is_sly_cooper()) {
 		theme_draw_sly_mask(cx, cy, r * 0.95f, 0x00A2FF, 0xFFFFFF, 1);
 		return;
 	}
-	float t = r * 0.18f;
-	np = 0;
-	for (int i = -1; i <= 49; i++) P(cx + (r - t / 2) * cosf(i * 2 * PI / 48), cy + (r - t / 2) * sinf(i * 2 * PI / 48));
-	stroke(t, FG);
-	float d = r * 0.985f;
-	seg(cx - d, cy + d, cx + d, cy - d, t, ACID);
+	hub_logo(cx, cy, r * 2.2f, FG, ACID); // the old ring was 2r across; the brackets reach a little past it
 }
 
 // ---- the four variants (canvas board "Logo alterno"), centred on (640, 300); dx shifts them for the glitch ----

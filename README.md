@@ -51,7 +51,7 @@
 |---|---|
 | **Jogos de PS2** | Pelo Neutrino ou pelo OPL. Lê ISO e ZSO do pendrive, do MMCE, do MX4SIO, do HD interno (APA/PFS) e da rede (SMB2/3, UDPBD). Modo de vídeo (GSM) geral ou por jogo, e memory card virtual (VMC) por jogo ou compartilhado. |
 | **Jogos de PS1** | POPStarter e Ember (`.VCD`). |
-| **Emuladores** | SNESticle (SNES) e Mega Drive, com capas. |
+| **Emuladores** | SNES, Mega Drive, WonderSwan e PS1 (POPStarter e Ember), com capas em `.c16`. O executável de cada console se escolhe com SELECT, e os núcleos do RetroArch para PS2 funcionam. Veja o [guia dos emuladores](docs/guia_emuladores.md). |
 | **Capas** | Baixa e converte para `.c16` na pasta `COVER/`. Para converter no PC, em lote: [`tools/c16_tool.py`](tools/c16_tool.py). |
 | **Temas** | 12 temas próprios (NULD, Torres, Aurora, Cristal, Liquid, Onda, Orbit, Techstep, Wireframe, Neuro, Fósforo e Papel) e temas da comunidade em `THEMES/`. |
 | **Arquivos** | Gerenciador em dois painéis, no estilo do wLaunchELF, para memory card, USB, MX4SIO, MMCE, `host:` e HD, com editor de texto e `.PSU`. |
@@ -88,7 +88,8 @@ mass:/
 │   ├── neutrino/            # neutrino.elf, modules/ e config/
 │   ├── opl/                 # OPNPS2LD.ELF (opcional)
 │   ├── pops/                # arquivos do POPStarter (não vêm no pacote)
-│   └── snesticle/           # emulador de SNES
+│   ├── snesticle/           # emulador de SNES
+│   └── wonderswan/          # emulador de WonderSwan (núcleo do RetroArch)
 ├── DVD/                     # jogos de PS2 em DVD (ISO/ZSO)
 ├── CD/                      # jogos de PS2 em CD
 ├── COVER/                   # capas .c16 (<ID>.c16 e <ID>_s.c16)
@@ -134,6 +135,7 @@ No Linux e no macOS: `./scripts/build.sh debug` ou `release`. Antes de gerar uma
 **Documentação (`docs/`)**
 - [`CHANGELOG.md`](CHANGELOG.md): o que muda em cada versão.
 - [`docs/sources.md`](docs/sources.md): a fonte de cada fato usado nas correções.
+- [`docs/conquistas.md`](docs/conquistas.md): conquistas (RetroAchievements) pelo app HUB Link no celular, em teste.
 - [`docs/guia_capas_c16.md`](docs/guia_capas_c16.md): formato `.c16` e pasta `COVER/`.
 - [`docs/guia_gsm_icones3d_c16.md`](docs/guia_gsm_icones3d_c16.md): GSM pelo Neutrino e ícones de save 3D.
 - [`docs/manual_criacao_temas_e_icones.md`](docs/manual_criacao_temas_e_icones.md): como criar temas e ícones.

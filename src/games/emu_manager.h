@@ -27,6 +27,7 @@ void emu_scan_console(const char *console_id);
 
 /* Consultas de consoles */
 int emu_get_console_count(void);
+int emu_boot_rom_total(void); /* ROMs contadas na ultima varredura dos consoles (pode ser lido de outra thread) */
 const EmuConsole *emu_get_console(int index);
 const EmuConsole *emu_find_console(const char *id);
 const char *emu_get_console_name(const char *id);
@@ -50,5 +51,9 @@ void emu_get_cover_id(const char *console_id, const char *filename, char *out_id
 typedef void (*EmuRomCallback)(const EmuConsole *c, const char *rom_filename, const char *game_id, const char *clean_title, void *userdata);
 void emu_for_each_rom(EmuRomCallback cb, void *userdata);
 void emu_for_each_rom_console(const char *console_id, EmuRomCallback cb, void *userdata);
+/* Igual, com a pasta da ROM ('/' no fim): pasta + rom_filename = caminho da ROM. PS1/POPS inclui as pastas do Ember. */
+typedef void (*EmuRomDirCallback)(const EmuConsole *c, const char *dir, const char *rom_filename, const char *game_id,
+                                  const char *clean_title, void *userdata);
+void emu_for_each_rom_console_dir(const char *console_id, EmuRomDirCallback cb, void *userdata);
 
 #endif

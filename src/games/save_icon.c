@@ -60,6 +60,7 @@ typedef struct {
     unsigned short *tex;   /* 128x128 CT16 (64-byte aligned) ou NULL */
     I3dVert        *verts; /* nv vertices */
     unsigned        lru_seq;
+    float           col_scale; /* 0 = ainda nao medido; 2 quando as cores dos vertices usam 0x80 como 1.0 */
 } SaveIconRam;
 
 static SaveIconRam s_ram[SAVE_ICON_RAM_SLOTS];
@@ -288,6 +289,7 @@ static void free_ram_slot(SaveIconRam *sl)
     if (sl->verts) { free(sl->verts); sl->verts = NULL; }
     sl->game_id[0] = '\0';
     sl->nv = 0;
+    sl->col_scale = 0.0f;
 }
 
 static SaveIconRam *find_ram_slot(const char *norm_id)
@@ -580,6 +582,36 @@ static unsigned char *read_entire_file(const char *path, int *out_len)
     return buf;
 }
 
+/* Icone 3D de uma pasta de save dentro de uma VMC ja aberta (icon.sys e o .ico que ele aponta) */
+static int load_dir_icon(VmcFsHandle *vfs, const VmcSaveEntry *se, const char *norm_id)
+{
+    int ok = 0;
+    char sys_rel[96];
+    snprintf(sys_rel, sizeof(sys_rel), "%s/icon.sys", se->dir_name);
+    uint32_t sys_sz = 0;
+    unsigned char *sys_d = (unsigned char *)vmc_fs_read_file(vfs, sys_rel, &sys_sz);
+    if (!sys_d) return 0;
+
+    SaveIconRam tmp_ic;
+    char icon_name[68];
+    if (ps2_icon_sys_parse(sys_d, (int)sys_sz, &tmp_ic, icon_name, sizeof(icon_name))) {
+        char ico_rel[160];
+        snprintf(ico_rel, sizeof(ico_rel), "%s/%s", se->dir_name, icon_name);
+        uint32_t ico_sz = 0;
+        unsigned char *ico_d = (unsigned char *)vmc_fs_read_file(vfs, ico_rel, &ico_sz);
+        if (!ico_d && se->icon_file[0]) {
+            snprintf(ico_rel, sizeof(ico_rel), "%s/%s", se->dir_name, se->icon_file);
+            ico_d = (unsigned char *)vmc_fs_read_file(vfs, ico_rel, &ico_sz);
+        }
+        if (ico_d) {
+            ok = load_ps2_icon_into_ram(norm_id, sys_d, (int)sys_sz, ico_d, (int)ico_sz);
+            free(ico_d);
+        }
+    }
+    free(sys_d);
+    return ok;
+}
+
 static int try_load_from_vmc(const char *vmc_path, const char *norm_id, const char *clean_id, int allow_any)
 {
     VmcFsHandle *vfs = vmc_fs_open(vmc_path);
@@ -593,30 +625,7 @@ static int try_load_from_vmc(const char *vmc_path, const char *norm_id, const ch
     for (int pass = 0; pass < (allow_any ? 2 : 1) && !ok; pass++) {
         for (int i = 0; i < n && !ok; i++) {
             if (pass == 0 && !save_dir_matches_id(saves[i].dir_name, clean_id)) continue;
-
-            char sys_rel[96];
-            snprintf(sys_rel, sizeof(sys_rel), "%s/icon.sys", saves[i].dir_name);
-            uint32_t sys_sz = 0;
-            unsigned char *sys_d = (unsigned char *)vmc_fs_read_file(vfs, sys_rel, &sys_sz);
-            if (!sys_d) continue;
-
-            SaveIconRam tmp_ic;
-            char icon_name[68];
-            if (ps2_icon_sys_parse(sys_d, (int)sys_sz, &tmp_ic, icon_name, sizeof(icon_name))) {
-                char ico_rel[160];
-                snprintf(ico_rel, sizeof(ico_rel), "%s/%s", saves[i].dir_name, icon_name);
-                uint32_t ico_sz = 0;
-                unsigned char *ico_d = (unsigned char *)vmc_fs_read_file(vfs, ico_rel, &ico_sz);
-                if (!ico_d && saves[i].icon_file[0]) {
-                    snprintf(ico_rel, sizeof(ico_rel), "%s/%s", saves[i].dir_name, saves[i].icon_file);
-                    ico_d = (unsigned char *)vmc_fs_read_file(vfs, ico_rel, &ico_sz);
-                }
-                if (ico_d) {
-                    ok = load_ps2_icon_into_ram(norm_id, sys_d, (int)sys_sz, ico_d, (int)ico_sz);
-                    free(ico_d);
-                }
-            }
-            free(sys_d);
+            ok = load_dir_icon(vfs, &saves[i], norm_id);
         }
     }
 
@@ -714,6 +723,37 @@ static void mark_miss_cached(const char *norm_id)
     s_miss_head = (s_miss_head + 1) % 32;
 }
 
+/* ─── Icone de um save escolhido no VMC Manager ──────────────────────────────
+ * A chave da RAM e "V" + hash do caminho da VMC + nome da pasta: nao se mistura com os IDs de jogo
+ * e o mesmo save em cartoes diferentes tem icones separados. */
+#define SAVE_ICON_VQ_CAP 4
+typedef struct { char key[32]; char vmc[256]; char dir[36]; } VmcIconJob;
+static VmcIconJob   s_vq[SAVE_ICON_VQ_CAP];
+static volatile int s_vq_head = 0, s_vq_tail = 0;
+
+static void vmc_save_key(const char *vmc_path, const char *dir_name, char *out, int n)
+{
+    unsigned h = 5381;
+    for (const unsigned char *p = (const unsigned char *)vmc_path; *p; p++) h = h * 33u + *p;
+    snprintf(out, n, "V%08X%.22s", h, dir_name);
+}
+
+static int load_vmc_save_icon(const VmcIconJob *j)
+{
+    VmcFsHandle *vfs = vmc_fs_open(j->vmc);
+    if (!vfs) return 0;
+    VmcSaveEntry *saves = (VmcSaveEntry *)malloc(sizeof(VmcSaveEntry) * 64);
+    int ok = 0;
+    if (saves) {
+        int n = vmc_fs_list_saves(vfs, saves, 64);
+        for (int i = 0; i < n && !ok; i++)
+            if (strcmp(saves[i].dir_name, j->dir) == 0) ok = load_dir_icon(vfs, &saves[i], j->key);
+        free(saves);
+    }
+    vmc_fs_close(vfs);
+    return ok;
+}
+
 /* ─── Thread de Segundo Plano (Nao Bloqueante) ────────────────────────────── */
 
 static void save_icon_thread(void *arg)
@@ -723,6 +763,17 @@ static void save_icon_thread(void *arg)
         if (s_stop) { /* partida de jogo: aqui nao ha trava presa nem acesso a arquivo */
             s_parked = 1;
             for (;;) SleepThread();
+        }
+        if (!s_paused && s_vq_head != s_vq_tail) {
+            VmcIconJob job = s_vq[s_vq_head];
+            s_vq_head = (s_vq_head + 1) % SAVE_ICON_VQ_CAP;
+            if (find_ram_slot(job.key) || is_miss_cached(job.key)) continue;
+            sio2_lock();
+            int vok = load_vmc_save_icon(&job);
+            sio2_unlock();
+            log_info("VMC Manager: icone 3D de '%s' em %s: %s", job.dir, job.vmc, vok ? "ok" : "nao achou");
+            if (!vok) mark_miss_cached(job.key);
+            continue;
         }
         if (s_paused || s_q_head == s_q_tail) {
             usleep(50000); /* 50ms */
@@ -847,6 +898,8 @@ static int cmp_tri_far_first(const void *a, const void *b)
     return (d < 0.0f) ? -1 : (d > 0.0f) ? 1 : 0;
 }
 
+static int draw_ram_icon(SaveIconRam *ic, int x, int y, float angle);
+
 int save_icon_draw(const char *game_id, int x, int y, float angle)
 {
     if (!game_id || !game_id[0]) return 0;
@@ -855,6 +908,37 @@ int save_icon_draw(const char *game_id, int x, int y, float angle)
 
     SaveIconRam *ic = find_ram_slot(norm_id);
     if (!ic) return 0;
+    return draw_ram_icon(ic, x, y, angle);
+}
+
+void save_icon_request_vmc_save(const char *vmc_path, const char *dir_name)
+{
+    if (!vmc_path || !vmc_path[0] || !dir_name || !dir_name[0] || s_paused) return;
+    char key[32];
+    vmc_save_key(vmc_path, dir_name, key, sizeof(key));
+    if (find_ram_slot(key) || is_miss_cached(key)) return;
+    for (int i = s_vq_head; i != s_vq_tail; i = (i + 1) % SAVE_ICON_VQ_CAP)
+        if (strcmp(s_vq[i].key, key) == 0) return;
+    int next = (s_vq_tail + 1) % SAVE_ICON_VQ_CAP;
+    if (next == s_vq_head) return; /* cheia: pede de novo no proximo quadro (so a thread anda a cabeca) */
+    VmcIconJob *j = &s_vq[s_vq_tail];
+    snprintf(j->key, sizeof(j->key), "%s", key);
+    snprintf(j->vmc, sizeof(j->vmc), "%s", vmc_path);
+    snprintf(j->dir, sizeof(j->dir), "%s", dir_name);
+    s_vq_tail = next;
+}
+
+int save_icon_draw_vmc_save(const char *vmc_path, const char *dir_name, int x, int y, float angle)
+{
+    if (!vmc_path || !dir_name) return 0;
+    char key[32];
+    vmc_save_key(vmc_path, dir_name, key, sizeof(key));
+    SaveIconRam *ic = find_ram_slot(key);
+    return ic ? draw_ram_icon(ic, x, y, angle) : 0;
+}
+
+static int draw_ram_icon(SaveIconRam *ic, int x, int y, float angle)
+{
 
     static gfx_vtx tmp[SAVE_ICON_MAX_VERTS];
     static gfx_vtx out[SAVE_ICON_MAX_VERTS];
@@ -862,6 +946,19 @@ int save_icon_draw(const char *game_id, int x, int y, float angle)
 
     float c = cosf(angle), s = sinf(angle);
     float k = 32.0f / ic->half;
+
+    /* Clareza (2026-12-17, icone escuro no VMC Manager): nos .ico do PS2 a cor do vertice costuma ir ate 0x80,
+     * que e o 1.0 do GS. Dividir por 255 deixava tudo pela metade. Se nenhum vertice passa de 0x80, 0x80 vale 1.0. */
+    if (ic->col_scale <= 0.0f) {
+        int mx = 0;
+        for (int i = 0; i < ic->nv; i++) {
+            const I3dVert *v = &ic->verts[i];
+            if (v->r > mx) mx = v->r;
+            if (v->g > mx) mx = v->g;
+            if (v->b > mx) mx = v->b;
+        }
+        ic->col_scale = (mx > 0 && mx <= 0x80) ? 2.0f : 1.0f;
+    }
 
     for (int i = 0; i < ic->nv; i++) {
         const I3dVert *v = &ic->verts[i];
@@ -885,11 +982,14 @@ int save_icon_draw(const char *game_id, int x, int y, float angle)
                 for (int ch = 0; ch < 3; ch++) lum[ch] += d * ic->light_col[l][ch];
             }
         }
+        /* O lado de costas para as luzes do icon.sys ficava quase preto: um minimo de luz (valor escolhido a olho) */
+        for (int ch = 0; ch < 3; ch++)
+            if (lum[ch] < 0.45f) lum[ch] = 0.45f;
 
         unsigned char rgb[3];
         unsigned char base_c[3] = { v->r, v->g, v->b };
         for (int ch = 0; ch < 3; ch++) {
-            float g = ((float)base_c[ch] / 255.0f) * lum[ch] * 128.0f; /* GS: 0x80 = 1.0 */
+            float g = ((float)base_c[ch] / 255.0f) * ic->col_scale * lum[ch] * 128.0f; /* GS: 0x80 = 1.0 */
             int iv = (int)(g + 0.5f);
             if (iv < 0) iv = 0;
             if (iv > 255) iv = 255;

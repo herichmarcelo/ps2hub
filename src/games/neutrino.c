@@ -3,6 +3,7 @@
 #include "games/igr.h"
 #include "games/launch.h"
 #include "games/save_icon.h"
+#include "games/ra_client.h"
 #include "loader.h"
 #include "util/log.h"
 #include "util/watchdog.h"
@@ -284,6 +285,76 @@ int opl_find_elf(char *out_path, int max_len)
     return -1;
 }
 
+/* OPL de menu (RiptOPL do higorhgon), que abre um jogo por argumentos: "<arquivo> <ID> <CD|DVD> bdm" ou
+ * "... mmce <slot>" (ref_OPLarg/higorhgon-OPL/src/opl.c:5602-5636). O SYS-LOAD/opl/OPNPS2LD.ELF do pacote e o
+ * lancador SMB (sysload-opl-launcher): sem argumentos ele so mostra "Uso: ..." e para
+ * (sysload-opl-launcher/src/sysload/main.c:439-445). Ate a 1.0.90 o HUB abria esse lancador para os jogos do
+ * pendrive: era a tela preta do OPL. */
+static const char *s_opl_gui_names[] = {
+    "SYS-LOAD/opl/RIPTOPL.ELF",
+    "SYS-LOAD/opl/OPNPS2LD.ELF",
+    NULL
+};
+
+static const char *s_opl_gui_roots[] = {
+    "mmce0:/", "mmce1:/", "mass:/", "mass0:/", "mass1:/", "mc0:/", "mc1:/", "host:", "host:debug/", NULL
+};
+
+static int opl_is_smb_launcher(const char *path)
+{
+    return file_contains(path, "OPL SMB Launcher");
+}
+
+int opl_gui_find_elf(char *out_path, int max_len)
+{
+    extern char g_boot_path[256];
+    char cand[320];
+
+    for (int n = 0; s_opl_gui_names[n]; n++) {
+        /* Primeiro a pasta de onde o HUB abriu (no console de teste, o cartao do MMCE) */
+        if (g_boot_path[0]) {
+            char base[256];
+            snprintf(base, sizeof(base), "%s", g_boot_path);
+            char *slash = strrchr(base, '/');
+            if (slash) {
+                slash[1] = '\0';
+            } else {
+                char *colon = strchr(base, ':');
+                if (colon) colon[1] = '\0'; else base[0] = '\0';
+            }
+            if (base[0]) {
+                snprintf(cand, sizeof(cand), "%s%s", base, s_opl_gui_names[n]);
+                if (file_exists(cand) && !opl_is_smb_launcher(cand)) goto achou;
+            }
+        }
+        for (int r = 0; s_opl_gui_roots[r]; r++) {
+            snprintf(cand, sizeof(cand), "%s%s", s_opl_gui_roots[r], s_opl_gui_names[n]);
+            if (file_exists(cand)) {
+                if (opl_is_smb_launcher(cand)) {
+                    log_info("OPL: %s e o lancador SMB, nao o OPL de menu; pulando", cand);
+                    continue;
+                }
+                goto achou;
+            }
+        }
+    }
+    /* Caminhos antigos (APPS, raiz), sem o lancador SMB */
+    for (int i = 0; s_opl_search_paths[i]; i++) {
+        if (file_exists(s_opl_search_paths[i]) && !opl_is_smb_launcher(s_opl_search_paths[i])) {
+            snprintf(cand, sizeof(cand), "%s", s_opl_search_paths[i]);
+            goto achou;
+        }
+    }
+    log_warn("OPL: nenhum OPL de menu encontrado (SYS-LOAD/opl/RIPTOPL.ELF; HUB aberto de '%s')", g_boot_path);
+    return -1;
+
+achou:
+    if (out_path && max_len > 0)
+        snprintf(out_path, max_len, "%s", cand);
+    log_info("OPL de menu localizado em: %s", cand);
+    return 0;
+}
+
 static void convert_to_neutrino_dvd_arg(const char *full_path, GameDevice dev, char *out_arg, int max_len)
 {
     /* Converte mass[N]:/DVD/Game.iso -> usb:DVD/Game.iso ou mx4sio:DVD/Game.iso */
@@ -413,7 +484,7 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     } else if (!mx4sio_is_loaded() && boot_installer_is_installed(1)) { /* com o MX4SIO, mc1: nao responde */
         igr_exit = "mc1:/BOOT/BOOT.ELF";
     } else {
-        igr_note = "Sem BOOT.ELF no memory card: os botoes levam ao menu do PS2";
+        igr_note = "Sem o BOOT.ELF do HUB no memory card: os botoes levam ao menu do PS2";
     }
 
     /* argv[0] = caminho do executável para o SifLoadElf carregar */
@@ -555,6 +626,25 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     argv[argc] = args_storage[argc];
     argc++;
 
+    /* Conquistas: o agente do Neutrino do NULD (raagent.irx) manda a memoria ao cliente no celular. A rede do HUB
+     * ainda esta ligada aqui; ela desliga logo antes do run_loader. */
+    if (game->platform == PLATFORM_PS2 && sys_cfg && sys_cfg->ra_enabled && argc + 2 <= MAX_ARGS) {
+        if (!file_contains(elf_path, "-ra=")) {
+            log_warn("Conquistas: este neutrino.elf nao aceita -ra= (precisa do Neutrino do pacote)");
+        } else {
+            launch_show_note(game->title, "PREPARANDO AS CONQUISTAS...", igr_note);
+            char cfg_arg[16], ra_arg[MAX_ARG_LEN];
+            if (ra_client_prepare_launch(game, elf_path, cfg_arg, sizeof(cfg_arg), ra_arg, sizeof(ra_arg))) {
+                snprintf(args_storage[argc], MAX_ARG_LEN, "%s", cfg_arg);
+                argv[argc] = args_storage[argc];
+                argc++;
+                snprintf(args_storage[argc], MAX_ARG_LEN, "%s", ra_arg);
+                argv[argc] = args_storage[argc];
+                argc++;
+            }
+        }
+    }
+
     /* Calcula tamanho atual antes de decidir adicionar -gsm= */
     for (i = 1; i < argc; i++) {
         total_len += (int)strlen(argv[i]) + 1;
@@ -650,8 +740,8 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     if (!game)
         return -1;
 
-    if (opl_find_elf(elf_path, sizeof(elf_path)) != 0) {
-        log_error("Impossivel iniciar: OPNPS2LD.ELF (OPL) nao encontrado!");
+    if (opl_gui_find_elf(elf_path, sizeof(elf_path)) != 0) {
+        log_error("Impossivel iniciar: OPL de menu (SYS-LOAD/opl/RIPTOPL.ELF) nao encontrado!");
         return -1;
     }
 
@@ -665,6 +755,12 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     if (strncmp(game->path, "mass", 4) == 0 &&
         game->path[4] >= '0' && game->path[4] <= '3' && game->path[5] == ':') {
         snprintf(dev_prefix, sizeof(dev_prefix), "mass%c:", game->path[4]);
+    }
+    else if (strncmp(game->path, "mmce", 4) == 0 &&
+             (game->path[4] == '0' || game->path[4] == '1') && game->path[5] == ':') {
+        /* O OPL le o CFG do jogo em mmce<slot>:/CFG (higorhgon-OPL/src/opl.c, autoLaunchMMCEGame). Ate a 1.0.90 o
+         * CFG de um jogo do cartao do MMCE ia para mass:/CFG. */
+        snprintf(dev_prefix, sizeof(dev_prefix), "mmce%c:", game->path[4]);
     }
     else if (strncmp(game->path, "host:", 5) == 0)  strncpy(dev_prefix, "host:", sizeof(dev_prefix) - 1);
     else if (strncmp(game->path, "hdd0:", 5) == 0)  strncpy(dev_prefix, "hdd0:", sizeof(dev_prefix) - 1);
@@ -798,81 +894,42 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         log_info("OPL: Arquivo CHT existente preservado: %s", cht_path);
     }
 
-    /* 4. Atualiza conf_last.cfg e conf_opl.cfg para auto-execução nativa no OPL */
-    char clean_name[128];
-    strncpy(clean_name, game->filename, sizeof(clean_name) - 1);
-    clean_name[sizeof(clean_name) - 1] = '\0';
-    char *dot = strrchr(clean_name, '.');
-    if (dot) *dot = '\0';
-
-    static const char *last_paths[] = {
-        "%s/conf_last.cfg",
-        "%s/OPL/conf_last.cfg",
-        "mc0:/OPL/conf_last.cfg",
-        NULL
-    };
-    for (int p = 0; last_paths[p]; p++) {
-        char lp[128];
-        snprintf(lp, sizeof(lp), last_paths[p], dev_prefix);
-        FILE *clf = fopen(lp, "w");
-        if (clf) {
-            fprintf(clf, "last_played=%s\n", clean_name);
-            fclose(clf);
-            log_info("OPL: conf_last.cfg atualizado em %s com last_played='%s'", lp, clean_name);
+    /* 4. Argumentos do OPL. Ate a 1.0.90 o HUB gravava conf_last.cfg e conf_opl.cfg para o OPL abrir o "ultimo
+     * jogo", mas com nomes que o RiptOPL nao le: ele le remember_last e autostart_last
+     * (ref_OPLarg/NathanNeurotic-RiptOPL/include/config.h:190-193), do settings_riptopl.cfg (config.h:28), e o
+     * last_played e o ID do jogo (bdmlaunch.cpp:500), nao o nome do arquivo. Agora o jogo vai por argumentos. */
+    char opl_media[4] = "DVD";
+    if (strstr(game->path, ":/CD/") || strstr(game->path, ":/cd/") || strstr(game->path, ":CD/"))
+        snprintf(opl_media, sizeof(opl_media), "CD");
+    char opl_mode[8] = "";
+    char opl_slot[2] = "";
+    if (strncmp(game->path, "mmce", 4) == 0 && (game->path[4] == '0' || game->path[4] == '1')) {
+        snprintf(opl_mode, sizeof(opl_mode), "mmce");
+        opl_slot[0] = game->path[4];
+        opl_slot[1] = '\0';
+    } else if (strncmp(game->path, "mass", 4) == 0) {
+        /* USB e MX4SIO. O OPL usa a primeira unidade mass que responder (ou o HD interno exFAT): com pendrive e
+         * MX4SIO ligados juntos, um jogo da segunda unidade pode nao ser achado e o OPL abre o menu
+         * (RiptOPL src/app/autolaunch.cpp:211-246). */
+        snprintf(opl_mode, sizeof(opl_mode), "bdm");
+    }
+    /* O OPL so acha o jogo direto em <unidade>/DVD/ ou /CD/ (higorhgon-OPL/src/mmcesupport.c:413): confere que o
+     * caminho e "<unidade>:/DVD/<arquivo>" ou "<unidade>:/CD/<arquivo>", sem subpasta */
+    int opl_direct = 0;
+    {
+        const char *p = strchr(game->path, ':');
+        if (p) {
+            p++;
+            if (*p == '/') p++;
+            if ((strncasecmp(p, "DVD/", 4) == 0 && !strchr(p + 4, '/')) ||
+                (strncasecmp(p, "CD/", 3) == 0 && !strchr(p + 3, '/')))
+                opl_direct = 1;
         }
     }
-
-    static const char *opl_cfg_paths[] = {
-        "%s/conf_opl.cfg",
-        "%s/OPL/conf_opl.cfg",
-        "mc0:/OPL/conf_opl.cfg",
-        NULL
-    };
-    for (int p = 0; opl_cfg_paths[p]; p++) {
-        char op[128];
-        snprintf(op, sizeof(op), opl_cfg_paths[p], dev_prefix);
-        FILE *exist_f = fopen(op, "r");
-        char *content = NULL;
-        long sz = 0;
-        if (exist_f) {
-            fseek(exist_f, 0, SEEK_END);
-            sz = ftell(exist_f);
-            fseek(exist_f, 0, SEEK_SET);
-            if (sz > 0 && sz < 64 * 1024) {
-                content = (char *)malloc(sz + 1);
-                if (content) {
-                    fread(content, 1, sz, exist_f);
-                    content[sz] = '\0';
-                }
-            }
-            fclose(exist_f);
-        }
-
-        FILE *out_f = fopen(op, "w");
-        if (out_f) {
-            if (content) {
-                char *line = strtok(content, "\r\n");
-                while (line) {
-                    while (*line == ' ' || *line == '\t') line++;
-                    if (strncasecmp(line, "remember_last_game", 18) != 0 &&
-                        strncasecmp(line, "auto_start_last", 15) != 0 &&
-                        strncasecmp(line, "auto_start", 10) != 0) {
-                        fputs(line, out_f);
-                        fputc('\n', out_f);
-                    }
-                    line = strtok(NULL, "\r\n");
-                }
-                free(content);
-            }
-            fprintf(out_f, "remember_last_game=1\n");
-            fprintf(out_f, "auto_start_last=1\n");
-            fprintf(out_f, "auto_start=0\n");
-            fclose(out_f);
-            log_info("OPL: conf_opl.cfg atualizado em %s (remember_last_game=1, auto_start_last=1)", op);
-        } else {
-            if (content) free(content);
-        }
-    }
+    int opl_use_args = (opl_mode[0] && game->game_id[0] && game->filename[0] && opl_direct);
+    if (!opl_use_args)
+        log_warn("OPL: sem argumentos (modo='%s', ID='%s', caminho='%s'): o OPL vai abrir no menu", opl_mode,
+                 game->game_id, game->path);
 
     /* Desliga a rede, SMB e HD antes do boot */
     smb_manager_shutdown();
@@ -887,33 +944,44 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     pad_shutdown();
     gfx_shutdown();
 
-    /* OPL requer inicialização limpa de IOP (não compatível com run_loader/IOP preservado).
-     * O auto-lançamento ocorre de forma transparente via conf_opl.cfg / conf_last.cfg.
-     */
+    /* OPL requer inicialização limpa de IOP (não compatível com run_loader/IOP preservado). */
     watchdog_stop(); /* o vigia nao age durante a troca de programa */
     log_info("OPL: Executando LoadELFFromFile com %s...", elf_path);
+    /* LoadELFFromFile e LoadExecPS2 poem o caminho como argv[0] sozinhos: vai so argv_clean + 1 */
     /* Sem sceSifExitRpc() aqui: LoadELFFromFile ainda le o arquivo pelo IOP. Ate a 1.0.86 a chamada vinha antes
      * e o console parava em "INICIANDO COM OPL..." (docs/sources.md, "Abertura de jogos e programas"). */
     sbv_patch_disable_prefix_check();
 
-    char *argv_clean[2];
+    char *argv_clean[7];
+    int opl_argc = 1;
     argv_clean[0] = elf_path;
-    argv_clean[1] = NULL;
+    if (opl_use_args) {
+        argv_clean[opl_argc++] = (char *)game->filename;
+        argv_clean[opl_argc++] = (char *)game->game_id;
+        argv_clean[opl_argc++] = opl_media;
+        argv_clean[opl_argc++] = opl_mode;
+        if (opl_slot[0])
+            argv_clean[opl_argc++] = opl_slot;
+    }
+    argv_clean[opl_argc] = NULL;
+    log_info("OPL: argc=%d arquivo='%s' ID='%s' midia=%s modo=%s slot=%s", opl_argc,
+             opl_use_args ? game->filename : "-", opl_use_args ? game->game_id : "-", opl_media, opl_mode,
+             opl_slot[0] ? opl_slot : "-");
 
-    int ret = LoadELFFromFile(elf_path, 1, argv_clean);
+    int ret = LoadELFFromFile(elf_path, opl_argc - 1, argv_clean + 1);
     if (ret <= 0) {
         char alt_path[320];
         if (strncmp(elf_path, "mass:/", 6) == 0) {
             snprintf(alt_path, sizeof(alt_path), "mass0:/%s", elf_path + 6);
             argv_clean[0] = alt_path;
-            ret = LoadELFFromFile(alt_path, 1, argv_clean);
+            ret = LoadELFFromFile(alt_path, opl_argc - 1, argv_clean + 1);
         } else if (strncmp(elf_path, "mass0:/", 7) == 0) {
             snprintf(alt_path, sizeof(alt_path), "mass:/%s", elf_path + 7);
             argv_clean[0] = alt_path;
-            ret = LoadELFFromFile(alt_path, 1, argv_clean);
+            ret = LoadELFFromFile(alt_path, opl_argc - 1, argv_clean + 1);
         }
         if (ret <= 0) {
-            LoadExecPS2(elf_path, 1, argv_clean);
+            LoadExecPS2(elf_path, opl_argc - 1, argv_clean + 1);
         }
     }
     return 0;

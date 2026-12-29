@@ -6,6 +6,7 @@
 #include "util/i18n.h"
 #include "util/ini.h"
 #include "games/igr.h"
+#include "games/favorites.h"
 #include "irx/irx_modules.h"
 
 #include <kernel.h>
@@ -15,6 +16,7 @@
 #include <sbv_patches.h>
 #include <stdio.h>
 #include <string.h>
+#include "util/boottime.h"
 
 char g_boot_path[256] = {0};
 int g_boot_safe = 0; /* SELECT segurado no boot: video basico e MX4SIO sem carga automatica */
@@ -25,10 +27,13 @@ int main(int argc, char *argv[])
         strncpy(g_boot_path, argv[0], sizeof(g_boot_path) - 1);
     }
 
+    boot_mark("inicio"); /* zera o relogio da medida do boot (util/boottime.c) */
+
     /* 1. Inicializa SIF, IOP Heap, RPC, patches da BIOS e fileXio */
     init_ps2_hardware_pre();
 
     log_init();
+    boot_mark("IOP e fileXio");
 
 #ifndef APP_VERSION
 #define APP_VERSION "1.0.0"
@@ -39,6 +44,7 @@ int main(int argc, char *argv[])
 
     /* 2. Carrega os modulos de armazenamento USB (BDM Core, FATFS, USBD, USB Mass) */
     init_ps2_hardware_bdm();
+    boot_mark("USB (BDM e pendrive)");
 
     /* 2b. Console real: log em arquivo no USB (ou na pasta do launcher), para diagnosticar travamentos */
     if (strncmp(g_boot_path, "host", 4) != 0) {
@@ -57,6 +63,7 @@ int main(int argc, char *argv[])
     log_info("BOOT: iniciado de '%s' (MMCE=%d)%s%s", g_boot_path[0] ? g_boot_path : "(vazio)", mmce_is_loaded(),
              argc > 1 && argv[1] ? " por " : "", argc > 1 && argv[1] ? argv[1] : "");
     igr_log_last_return();
+    boot_mark("log em arquivo");
 
     /* 3. Carrega configuracoes do launcher (pode ler de mass:/, mass0:, mc0:, host:) */
     ini_load(NULL);
@@ -64,10 +71,15 @@ int main(int argc, char *argv[])
     i18n_scan_languages();
     i18n_set((LangId)cfg->lang);
 
+    /* Estatisticas: fecha a partida do ultimo jogo (com o tempo, se ele voltou pelo atalho) */
+    stats_boot();
+    boot_mark("launcher.ini, idioma e estatisticas");
+
     /* 4. Inicializa gamepad antes do video para detectar modo seguro (SELECT = 480i) */
     pad_init();
     pad_wait_ready(1000); /* o controle leva varios quadros ate ficar STABLE */
     pad_poll();
+    boot_mark("controle");
     int boot_video_mode = cfg->video_mode;
     /* Com START, L1 ou R1 junto nao e pedido de modo seguro: sao os seis botoes da volta do jogo, que o usuario ainda
      * segura. Sem esta separacao a volta trocava o 720p por 480i e pulava o MX4SIO. */
@@ -112,9 +124,11 @@ int main(int argc, char *argv[])
         SleepThread();
         return 1;
     }
+    boot_mark("video");
 
     /* 6. Inicializa subsistema de som SPU2 (audsrv) e aplicativo */
     sound_init();
+    boot_mark("som");
     sound_play(SFX_SPLASH, 100);
     app_init();
 
@@ -126,6 +140,7 @@ int main(int argc, char *argv[])
         app_draw();
         gfx_end();
         gfx_flip();
+        boot_mark_done(); /* so faz algo no primeiro quadro */
     }
 
     return 0;
