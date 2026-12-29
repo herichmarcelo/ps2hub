@@ -1,216 +1,179 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-hub="nuld">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PS2 HUB — Frontend 720p HD para PlayStation 2</title>
-  <meta name="description" content="PS2 HUB é um frontend homebrew 720p HD em C (ps2sdk) para PlayStation 2 com jogos USB/SMB, temas, VMC, ícones 3D de save, emuladores e utilitários.">
-  <meta name="theme-color" content="#05070C">
+  <title>PS2 HUB: seu PlayStation 2 em um só menu</title>
+  <meta name="description" content="Menu gratuito e de código aberto para PlayStation 2. Abre jogos do pendrive, MMCE, MX4SIO, HD e rede, com capas, temas, emuladores e gerenciador de arquivos.">
+  <meta name="theme-color" content="#04050b">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="PS2 HUB — Frontend 720p HD para PlayStation 2">
-  <meta property="og:description" content="Interface 1280x720 para PlayStation 2 com suporte a Neutrino, OPL SMB (experimental), POPStarter, emuladores, capas .c16 e gerenciador de Memory Card/VMC/HDD.">
+  <meta property="og:url" content="https://herichmarcelo.github.io/ps2hub/">
+  <meta property="og:title" content="PS2 HUB: seu PlayStation 2 em um só menu">
+  <meta property="og:description" content="Jogos, emuladores, arquivos e mídia em um menu gratuito e de código aberto, direto no console.">
+  <meta property="og:image" content="https://herichmarcelo.github.io/ps2hub/img/og.jpg">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="stylesheet" href="assets/css/style.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&amp;family=IBM+Plex+Mono:wght@500&amp;display=swap">
+  <link rel="stylesheet" href="assets/css/home.css">
 </head>
 <body>
-  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
-  <header class="site-header">
-    <div class="container nav-bar">
-      <a class="brand" href="index.html">
-        <img src="favicon.svg" alt="" width="28" height="28">
-        <span>PS2 HUB</span>
-        <span class="brand-badge">v1.0.43</span>
-      </a>
-      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
-      <ul id="nav-links" class="nav-links">
-        <li><a href="index.html" aria-current="page">Início</a></li>
-        <li><a href="manual.html">Manual</a></li>
-        <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
-        <li><a href="build.html">Compilar</a></li>
-        <li><a href="changelog.html">Changelog</a></li>
-        <li><a href="creditos.html">Créditos</a></li>
-      </ul>
+  <a class="skip" href="#conteudo">Pular para o conteúdo</a>
+  <header>
+    <div class="in">
+      <a class="brand" href="index.html"><img src="favicon.svg" alt="" width="36" height="36">PS2 HUB <span class="brand-badge">v1.0.92</span></a>
+      <nav aria-label="Principal">
+        <a class="x" href="#recursos">Recursos</a>
+        <a class="x" href="#instalar">Instalar</a>
+        <a href="manual.html">Manual</a>
+        <a href="https://github.com/herichmarcelo/ps2hub" rel="noopener">GitHub</a>
+      </nav>
     </div>
   </header>
 
-  <main id="conteudo" class="container">
-    <section class="hero">
-      <div class="hero-grid">
-        <div>
-          <p class="hero-kicker"><span class="pulse-dot" aria-hidden="true"></span> PlayStation 2 Homebrew · 1280×720 CT16</p>
-          <h1>Frontend 720p HD para PlayStation 2</h1>
-          <p class="hero-lead">
-            O <strong>PS2 HUB</strong> é um launcher homebrew em C (<code>ps2sdk</code>) com motor gráfico próprio em 1280×720 via PATH3 DMA, derivado e expandido a partir do projeto <strong>NULD</strong> (não é um lançamento oficial do NULD). Reúne jogos de PS2 via Neutrino e OPL (SMB2/3 experimental), PS1 via POPStarter/Ember, emuladores, gerenciador de arquivos Dual-Pane e utilitários nativos de Memory Card, VMC e HDD.
-          </p>
-          <div class="actions">
-            <a class="btn btn-primary" href="https://github.com/herichmarcelo/ps2hub/releases" rel="noopener">Baixar nos Releases (GitHub)</a>
-            <a class="btn btn-secondary" href="manual.html">Manual de Uso</a>
-            <a class="btn btn-secondary" href="smb-opl.html">SMB &amp; OPL</a>
-          </div>
-        </div>
-
-        <div class="showcase" aria-label="Prévia interativa das visualizações do PS2 HUB">
-          <div class="showcase-top">
-            <div class="showcase-tabs" role="tablist" aria-label="Modos de visualização">
-              <button class="tab-btn" type="button" role="tab" aria-selected="true"
-                data-img="img/01_carousel_view.jpg"
-                data-alt="Visualização em Carrossel de capas no PS2 HUB"
-                data-cap="Carrossel Cover Flow horizontal — 01_carousel_view">Carrossel</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false"
-                data-img="img/02_grid_view.jpg"
-                data-alt="Visualização em Grade 7x2 no PS2 HUB"
-                data-cap="Grade de capas (7 colunas × 2 linhas) — 02_grid_view">Grade</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false"
-                data-img="img/03_list_view.jpg"
-                data-alt="Visualização em Lista detalhada no PS2 HUB"
-                data-cap="Lista detalhada com capa lateral — 03_list_view">Lista</button>
-              <button class="tab-btn" type="button" role="tab" aria-selected="false"
-                data-img="img/04_setup_panel.jpg"
-                data-alt="Painel de opções por jogo no PS2 HUB"
-                data-cap="Painel de opções (Triângulo) — 04_setup_panel">Opções</button>
+  <main id="conteudo">
+    <section class="band hero">
+      <div class="in">
+        <div class="top">
+          <h1>Seu PlayStation 2 inteiro em um só menu</h1>
+          <div>
+            <p class="lead">Jogos, emuladores, arquivos e mídia, abertos direto no console com capas e temas. Grátis e de código aberto.</p>
+            <div class="act">
+              <a class="go" href="https://github.com/herichmarcelo/ps2hub/releases/download/v1.0.92/ps2hub-1.0.92.zip">Baixar a 1.0.92</a>
+              <a class="go b" href="https://github.com/herichmarcelo/ps2hub/releases" rel="noopener">Outras versões</a>
             </div>
-          </div>
-          <div class="showcase-frame">
-            <img id="showcase-img" src="img/01_carousel_view.jpg" alt="Visualização em Carrossel de capas no PS2 HUB">
-          </div>
-          <div class="showcase-caption">
-            <span id="showcase-cap">Carrossel Cover Flow horizontal — 01_carousel_view</span>
-            <span>Clique para ampliar</span>
+            <p class="small">Versão de teste. Arquivo .zip de 21 MB.</p>
           </div>
         </div>
-      </div>
-
-      <div class="theme-strip">
-        <span class="theme-strip-label">Testar paleta dos temas reais (<code>src/gfx/theme.c</code>):</span>
-        <div class="theme-pills" role="group" aria-label="Paletas de temas do PS2 HUB">
-          <button class="theme-pill active" type="button" data-accent="#C8FF2E" data-cyan="#7FE7FF">
-            <span class="swatch" style="background:#C8FF2E"></span>NULD
-          </button>
-          <button class="theme-pill" type="button" data-accent="#7CF5D6" data-cyan="#8FD8FF">
-            <span class="swatch" style="background:#7CF5D6"></span>Aurora
-          </button>
-          <button class="theme-pill" type="button" data-accent="#FFD60A" data-cyan="#F4F4F0">
-            <span class="swatch" style="background:#FFD60A"></span>Techstep
-          </button>
-          <button class="theme-pill" type="button" data-accent="#FF6B00" data-cyan="#FFD60A">
-            <span class="swatch" style="background:#FF6B00"></span>Dragon Ball
-          </button>
-          <button class="theme-pill" type="button" data-accent="#7FE7FF" data-cyan="#C4CFEA">
-            <span class="swatch" style="background:#7FE7FF"></span>Orbit
-          </button>
-          <button class="theme-pill" type="button" data-accent="#FFB454" data-cyan="#EFECF6">
-            <span class="swatch" style="background:#FFB454"></span>Cristal
-          </button>
+        <div class="mira"><img id="tela" src="img/tema-nuld.webp" width="1280" height="720" alt="Lista de jogos do PS2 HUB em carrossel, com a capa escolhida no centro"></div>
+        <div class="temas">
+          <div role="group" aria-label="Tema da tela">
+            <button type="button" id="t-nuld" data-t="nuld" aria-pressed="true">NULD</button>
+            <button type="button" id="t-aurora" data-t="aurora" aria-pressed="false">Aurora</button>
+            <button type="button" id="t-orbit" data-t="orbit" aria-pressed="false">Orbit</button>
+          </div>
+          <p class="small">3 dos 13 temas que já vêm no HUB. Telas da 1.0.92 no emulador PCSX2, com jogos fictícios.</p>
         </div>
       </div>
     </section>
 
-    <section class="specs-bar" aria-label="Especificações verificadas">
-      <div class="spec-item">
-        <div class="spec-val">1280×720</div>
-        <div class="spec-lbl">Renderização CT16 direta via GS</div>
-      </div>
-      <div class="spec-item">
-        <div class="spec-val">13 + THEMES/</div>
-        <div class="spec-lbl">Temas nativos + suporte a externos</div>
-      </div>
-      <div class="spec-item">
-        <div class="spec-val">SMB2 / SMB3</div>
-        <div class="spec-lbl">Rede moderna via libsmb2 + Neutrino</div>
-      </div>
-      <div class="spec-item">
-        <div class="spec-val">6 Idiomas</div>
-        <div class="spec-lbl">PT-BR embutido + 5 via .lng</div>
+    <section class="band fluxo">
+      <div class="in">
+        <h2>Leia de onde quiser, abra com o motor certo</h2>
+        <p>O HUB junta os jogos de todas as unidades em uma lista só e abre cada um com o programa que você escolher.</p>
+        <div class="vias">
+          <ul aria-label="De onde lê">
+            <li>Pendrive USB<small>Jogos em ISO e ZSO</small></li>
+            <li>MMCE<small>Cartão no memory card, como o SD2PSX</small></li>
+            <li>MX4SIO<small>Cartão SD na entrada de memory card</small></li>
+            <li>HD interno<small>Partições APA e PFS</small></li>
+            <li>Rede<small>SMB2, SMB3 e UDPBD</small></li>
+          </ul>
+          <svg viewBox="0 0 190 150" aria-hidden="true"><path d="M0 75h36M154 75h30M170 58l17 17-17 17" fill="none" stroke="#04050b" stroke-width="6"/><path d="M76 22h38l31 31v44l-31 31H76L45 97V53z" fill="#04050b"/><path d="M80 48v54M110 48v54M80 75h30" fill="none" stroke="#eceef3" stroke-width="12"/></svg>
+          <ul aria-label="Com o que abre">
+            <li>Neutrino<small>Jogos de PS2</small></li>
+            <li>OPL<small>Jogos de PS2, segunda opção</small></li>
+            <li>POPStarter<small>Jogos de PS1</small></li>
+            <li>Ember<small>Jogos de PS1, segunda opção</small></li>
+            <li>Emuladores<small>SNES, Mega Drive e WonderSwan</small></li>
+          </ul>
+        </div>
       </div>
     </section>
 
-    <div class="callout callout-warn">
-      <div class="callout-title">Aviso Legal e Escopo</div>
-      O PS2 HUB <strong>não</strong> inclui BIOS, ISOs comerciais, <code>neutrino.elf</code>, <code>POPSTARTER.ELF</code> ou <code>POPS_IOX.PAK</code>. O usuário deve fornecer seus próprios arquivos legais.
-    </div>
+    <section class="band" id="recursos">
+      <div class="in">
+      <div class="par">
+        <div>
+          <h2>Carrossel, grade ou lista</h2>
+          <p>Um toque no quadrado troca a vista. Filtre por favoritos, últimos jogados ou jogos em português, e mude a ordem com o L2.</p>
+        </div>
+        <img src="img/grade.webp" width="1280" height="720" loading="lazy" alt="Jogos em grade, com sete capas por linha">
+      </div>
 
-    <h2>Principais Recursos (verificados no código-fonte)</h2>
-    <div class="grid-3">
-      <article class="card">
-        <h3>Jogos PS2 (USB, MX4SIO, HDD, SMB) <span class="badge badge-ok">Estável</span></h3>
-        <p>Leitura de ISOs/ZSOs em USB (<code>mass:</code>), MX4SIO, HDD interno (APA/PFS) e rede SMB2/SMB3 via <code>libsmb2</code>, com inicialização via Neutrino (<code>src/games/neutrino.c</code>).</p>
-      </article>
-      <article class="card">
-        <h3>OPL SMB por Argumento <span class="badge badge-exp">Experimental</span></h3>
-        <p>Integração com <code>OPNPS2LD.ELF</code> (<code>sysload-opl-launcher</code> baseado em RiptOPL) para boot direto via argumento <code>smb</code> com sincronização de <code>conf_network.cfg</code>. Ainda sem teste completo em hardware real.</p>
-      </article>
-      <article class="card">
-        <h3>Capas &amp; Cache <code>.c16</code> <span class="badge badge-ok">Estável</span></h3>
-        <p>Suporte a capas <code>.jpg</code>/<code>.png</code> personalizadas em <code>COVER/</code> e <code>ART/</code>, além de download automático com conversão para <code>.c16</code> (<code>256×368</code> e <code>_s.c16</code>) em <code>src/games/covers_mgr.c</code>.</p>
-      </article>
-      <article class="card">
-        <h3>Temas Nativos e <code>THEMES/</code> <span class="badge badge-ok">Estável</span></h3>
-        <p>13 temas embutidos em <code>src/gfx/theme.c</code> (<code>Torres</code>, <code>NULD</code>, <code>Cristal</code>, <code>Aurora</code>, <code>Liquid</code>, <code>Onda</code>, <code>Orbit</code>, <code>Techstep</code>, <code>Dragon Ball</code>, <code>Wireframe</code>, <code>Neuro</code>, <code>Fosforo</code> e <code>Papel</code>) e temas externos em <code>THEMES/</code>.</p>
-      </article>
-      <article class="card">
-        <h3>VMC &amp; Ícones de Save 3D <span class="badge badge-exp">Experimental</span></h3>
-        <p>Leitura e escrita de Virtual Memory Cards (<code>src/fs/vmc_fs.c</code>) e extração nativa de ícones 3D (<code>icon.sys</code> + modelo 3D) de VMCs e MCs físicos (<code>src/games/save_icon.c</code>).</p>
-      </article>
-      <article class="card">
-        <h3>Emuladores, Filer &amp; Utilidades <span class="badge badge-ok">Estável</span></h3>
-        <p>Suporte a PS1 (POPStarter/Ember), SNES (SNESticle) e Mega Drive, gerenciador Dual-Pane (<code>wLaunchELF Modern</code>), Memory Card Annihilator, HDD Manager, Mapeador USB HID e player multimídia HMS.</p>
-      </article>
-    </div>
+      <div class="par v">
+        <div>
+          <h2>Cada jogo com o seu ajuste</h2>
+          <p>No triângulo você escolhe o motor, o modo de vídeo, o memory card e os modos de compatibilidade. O HUB lembra na próxima vez.</p>
+        </div>
+        <img src="img/opcoes.webp" width="1280" height="720" loading="lazy" alt="Painel de opções de um jogo, com motor, vídeo e compatibilidade">
+      </div>
 
-    <h2>Galeria de Capturas Reais</h2>
-    <p>Imagens reais existentes em <code>previews/</code> no repositório (clique em qualquer captura para ampliar):</p>
-    <div class="gallery">
-      <figure>
-        <img src="img/01_carousel_view.jpg" alt="Visualização em carrossel de capas no PS2 HUB" loading="lazy">
-        <figcaption>Visualização em Carrossel (Cover Flow horizontal) — <code>01_carousel_view</code></figcaption>
-      </figure>
-      <figure>
-        <img src="img/02_grid_view.jpg" alt="Visualização em grade de capas no PS2 HUB" loading="lazy">
-        <figcaption>Visualização em Grade (7 colunas × 2 linhas) — <code>02_grid_view</code></figcaption>
-      </figure>
-      <figure>
-        <img src="img/03_list_view.jpg" alt="Visualização em lista de jogos com capa lateral" loading="lazy">
-        <figcaption>Visualização em Lista com capa em destaque — <code>03_list_view</code></figcaption>
-      </figure>
-      <figure>
-        <img src="img/04_setup_panel.jpg" alt="Painel de configurações do jogo no PS2 HUB" loading="lazy">
-        <figcaption>Painel de opções por jogo (Triângulo) — <code>04_setup_panel</code></figcaption>
-      </figure>
-      <figure>
-        <img src="img/05_loading_screen.jpg" alt="Tela de carregamento do launcher" loading="lazy">
-        <figcaption>Tela de carregamento — <code>05_loading_screen</code></figcaption>
-      </figure>
-      <figure>
-        <img src="img/06_launch_game.jpg" alt="Tela de inicialização de jogo" loading="lazy">
-        <figcaption>Tela de inicialização de jogo — <code>06_launch_game</code></figcaption>
-      </figure>
-      <figure>
-        <img src="img/07_hub_sly_icons_only.jpg" alt="Menu principal com tema Sly Cooper e ícones HD dedicados" loading="lazy">
-        <figcaption>Hub principal com tema Sly Cooper — <code>07_hub_sly_icons_only</code></figcaption>
-      </figure>
-    </div>
+      <div class="par">
+        <div>
+          <h2>Arquivos em dois painéis</h2>
+          <p>Copie, mova, renomeie e apague entre memory card, pendrive, MX4SIO, MMCE e HD, sem sair do menu. Tem até editor de texto.</p>
+        </div>
+        <img src="img/arquivos.webp" width="1280" height="720" loading="lazy" alt="Gerenciador de arquivos com dois painéis lado a lado">
+      </div>
 
-    <div class="capture-placeholder" style="margin-top: 1rem;">
-      <strong>Capturas adicionais pendentes:</strong> ainda faltam capturas reais tiradas no PCSX2 das telas <em>Utilidades</em>, <em>wLaunchELF Modern</em>, <em>HMS Media Player</em> e do tema <em>Dragon Ball Z</em> em execução. Para capturar no PCSX2, use <code>F8</code> (Screenshot) em resolução nativa 720p e salve em <code>previews/</code>.
-    </div>
+      <div class="par v">
+        <div>
+          <h2>Ferramentas que já vêm junto</h2>
+          <p>Cuide do memory card, do HD interno e dos cartões virtuais, e configure controles USB na mesma tela.</p>
+        </div>
+        <img src="img/utilidades.webp" width="1280" height="720" loading="lazy" alt="Tela de utilidades com gerenciadores de memory card, HD e cartão virtual">
+      </div>
+      </div>
+    </section>
+
+    <section class="band mais">
+      <div class="in">
+        <h2>E tem mais</h2>
+        <dl>
+          <div><dt>Capas automáticas</dt><dd>Baixa a capa de cada jogo, converte e guarda na pasta <code>COVER</code>. Também dá para usar as suas.</dd></div>
+          <div><dt>Memory card virtual</dt><dd>Um por jogo ou um para todos, criado na primeira vez que o jogo abre.</dd></div>
+          <div><dt>Emuladores</dt><dd>SNES, Mega Drive, WonderSwan e PS1, cada um com a sua lista e as suas capas.</dd></div>
+          <div><dt>Música e vídeo</dt><dd>Toca MP3, OGG, WAV e listas M3U, e vídeo MPEG-1 e MPEG-2.</dd></div>
+          <div><dt>Controles USB</dt><dd>Um mapeador guarda o perfil de cada controle na pasta <code>PADS</code>.</dd></div>
+          <div><dt>Celular como controle</dt><dd>O app HUB Link, em teste, mostra a biblioteca, abre jogos e acompanha conquistas do RetroAchievements.</dd></div>
+          <div><dt>Favoritos e estatísticas</dt><dd>Marque os preferidos, veja os últimos jogados e quanto tempo passou em cada um.</dd></div>
+          <div><dt>Código aberto</dt><dd>Escrito em C com o ps2sdk, sob a licença GPL-3.0. O motor gráfico é próprio.</dd></div>
+        </dl>
+      </div>
+    </section>
+
+    <section class="band" id="instalar">
+      <div class="in inst">
+        <div>
+          <h2>Pronto em quatro passos</h2>
+          <ol>
+            <li>Baixe o <a href="https://github.com/herichmarcelo/ps2hub/releases/download/v1.0.92/ps2hub-1.0.92.zip">ps2hub-1.0.92.zip</a>.</li>
+            <li>Extraia tudo na raiz do pendrive ou do cartão do MMCE.</li>
+            <li>Coloque os jogos de PS2 nas pastas <code>DVD</code> e <code>CD</code>.</li>
+            <li>No PS2 desbloqueado, abra o <code>launcher.elf</code> pelo FMCB, PS2BBL ou wLaunchELF.</li>
+          </ol>
+          <p><a href="manual.html">Ver o manual</a></p>
+        </div>
+        <div class="nota">
+          <h3>Antes de baixar</h3>
+          <ul>
+            <li>A 1.0.92 é uma versão de teste. OPL, PS1, SNES pelo MMCE e a volta do jogo para o menu ainda estão sendo conferidos no console.</li>
+            <li>A imagem em 720p depende do cabo ou adaptador. Se o seu só aceita até 480p, use o modo 480p, que mostra o menu inteiro.</li>
+            <li>O pacote não traz jogos, BIOS nem os arquivos da Sony para o PS1. Use só os seus.</li>
+            <li>Achou um problema? <a href="https://github.com/herichmarcelo/ps2hub/issues" rel="noopener">Conte no GitHub</a>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="band fim">
+      <div class="in">
+        <h2>Ligue o PS2 de novo</h2>
+        <div class="act">
+          <a class="go" href="https://github.com/herichmarcelo/ps2hub/releases/download/v1.0.92/ps2hub-1.0.92.zip">Baixar a 1.0.92</a>
+          <a class="go b" href="changelog.html">O que mudou</a>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-cap">
-    <div class="lightbox-box">
-      <div class="lightbox-bar">
-        <span id="lightbox-cap"></span>
-        <button id="lightbox-close" class="lightbox-close" type="button">Fechar (Esc)</button>
-      </div>
-      <img id="lightbox-img" src="" alt="">
-    </div>
-  </div>
-
-  <footer class="site-footer">
-    <div class="container footer-inner">
-      <span>PS2 HUB — Documentação verificada no código-fonte (<code>main</code>)</span>
-      <span><a href="creditos.html">Créditos e Licenças</a> · <a href="https://github.com/herichmarcelo/ps2hub" rel="noopener">GitHub</a></span>
+  <footer>
+    <div class="in">
+      <p>Projeto de fãs, sem ligação com a Sony. PlayStation é marca da Sony Interactive Entertainment.</p>
+      <div><a href="creditos.html">Créditos e licenças</a><a href="build.html">Compilar</a><a href="smb-opl.html">Rede e OPL</a></div>
     </div>
   </footer>
-  <script src="assets/js/main.js" defer></script>
+  <script src="assets/js/home.js"></script>
 </body>
 </html>
