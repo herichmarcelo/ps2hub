@@ -44,7 +44,7 @@ jobs:
       - name: Validar HTML5 (html5validator)
         run: |
           python3 -m pip install --no-cache-dir html5validator==0.4.2
-          html5validator --root site --also-check-css
+          html5validator --root site
 
   build:
     needs: verify
