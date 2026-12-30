@@ -1,14 +1,13 @@
 /*
- * hub.c — Menu Principal do PS2 HUB (Visual NULD com Carrossel de 5 Ícones)
+ * hub.c — Tela inicial do PS2 HUB
  *
- * Fundo: OLED profundo (BG 0x06070A) com perspective floor 3D (splash_floor)
- * Header: Logo H do HUB (splash_mark) + Título + Badges de Sistema + Relógio/IOP
- * Carrossel: 5 cards principais (Meus Jogos, Arquivos, Utilidades, Loja, Configurações)
- *            com animação contínua (Lerp), card central em destaque HUD (splash_hud),
- *            cards laterais em perspectiva com escala reduzida e suave desvanecimento.
- * Rodapé: Contador "01 / 05" à esquerda, paginação com pílulas e botões de navegação.
+ * Em cima: o ultimo jogo aberto (capa grande, nome e unidade) e as capas dos jogados ha pouco.
+ * Embaixo: as seis telas em cartoes, todas a vista. Numa fila quando cabe; em 640..800 pontos, em duas filas de 3.
+ * Topo: unidades com jogos e relogio. As alturas do topo e do rodape sao as das outras telas: os temas Techstep e
+ * Dragon Ball desenham faixas proprias ali.
  */
 
+#include "net/update.h"
 #include "ui/hub.h"
 #include "ui/screens.h"
 #include "ui/games.h"
@@ -22,6 +21,9 @@
 #include "sound/sound.h"
 #include "util/log.h"
 #include "util/i18n.h"
+#include "games/favorites.h"
+#include "games/scan.h"
+#include "irx/irx_modules.h"
 
 #include <libpad.h>
 #include <stdio.h>
@@ -29,15 +31,8 @@
 #include <math.h>
 #include <time.h>
 
-/* ─── Configurações de Layout (1280×720) ───────────────────────────────────── */
 #define NUM_ITEMS 6
-
-#define CARD_FOCUS_W   240
-#define CARD_FOCUS_H   340
-#define CARD_SIDE_W    180
-#define CARD_SIDE_H    264
-#define CARD_SPACING   252.0f
-#define CARD_CY        368
+#define RECENT_MAX_SHOW 5 /* o destaque e ate 4 capas pequenas */
 
 typedef struct {
     const char *title;
@@ -65,7 +60,9 @@ static const char *s_hub_keys[NUM_ITEMS][2] = {
 };
 
 static int   s_selected = 0;
-static float s_anim_pos = 0.0f;
+static float s_hx = -1.0f, s_hy = 0.0f; /* fundo do cartao escolhido: desliza ate ele */
+static int   s_zone = 0;                 /* 0 = cartoes, 1 = capas */
+static int   s_pick = 0;                 /* capa escolhida: 0 = ultimo jogo */
 static float s_time_sec = 0.0f;
 
 /* ─── Helpers Gráficos NULD ────────────────────────────────────────────────── */
@@ -76,53 +73,6 @@ static void frame1(int x, int y, int w, int h, unsigned rgb)
     gfx_rect(x,         y + h - 1, w, 1, rgb);
     gfx_rect(x,         y,         1, h, rgb);
     gfx_rect(x + w - 1, y,         1, h, rgb);
-}
-
-static void frame2(int x, int y, int w, int h, unsigned rgb)
-{
-    gfx_rect(x,         y,         w, 2, rgb);
-    gfx_rect(x,         y + h - 2, w, 2, rgb);
-    gfx_rect(x,         y,         2, h, rgb);
-    gfx_rect(x + w - 2, y,         2, h, rgb);
-}
-
-static int tag(int x, const char *t, int icon, unsigned edge, unsigned ink, int filled)
-{
-    int y   = ui_tag_y();
-    int pad = (icon != -1) ? 8 + 18 + 6 : 12;
-    int w   = pad + gfx_text_width(&gfx_font_mono, t) + 12;
-    if (theme_is_curved()) {
-        if (filled) {
-            gfx_rrect(x, y, w, 26, 13, edge, edge);
-            ink = INVERSO;
-        } else {
-            gfx_rrect(x, y, w, 26, 13, PANEL, PANEL);
-            gfx_alpha(0x80);
-            gfx_rrect(x, y, w, 26, 13, edge, edge);
-            gfx_rrect(x + 1, y + 1, w - 2, 24, 12, PANEL, PANEL);
-        }
-    } else {
-        if (filled) {
-            gfx_rect(x, y, w, 26, edge);
-            ink = BG;
-        } else {
-            frame1(x, y, w, 26, edge);
-        }
-    }
-    if (icon >= 0)
-        gfx_icon(icon, x + 8, y + 4, ink);
-    gfx_text(&gfx_font_mono, x + pad, y + 5, t, ink);
-    return x + w + 10;
-}
-
-/* Nome curto do modo de video em uso. Pela altura da tela nao da: o menu inteiro do 480p tem a mesma do 1080i. */
-static const char *res_label(void)
-{
-    static const char *const names[6] = { "720p", "1080i", "480p", "480i", "576i", "576p" };
-    int m = gfx_get_video_mode();
-    if (m >= 0 && m < 6) return names[m];
-    if (m == 6) return (gfx_h() > 448) ? "576i" : "480i"; /* Auto: PAL ou NTSC */
-    return "VGA";
 }
 
 static int hint(int x, int key_icon, const char *key_text, const char *label)
@@ -146,192 +96,310 @@ static int hint(int x, int key_icon, const char *key_text, const char *label)
     return x - 28;
 }
 
-/* ─── Renderização de Card Individual no Carrossel ────────────────────────── */
+/* ─── Jogos do topo ────────────────────────────────────────────────────────── */
 
-static void draw_hub_card(int index, float rel_pos)
+/* Copias: a lista de jogos pode ser refeita (cartao que chega depois, "varrer de novo" pelo celular) */
+static GameItem s_rec[RECENT_MAX_SHOW];
+static int      s_rec_n = 0, s_total = -1;
+static unsigned s_gen = 0;
+static int      s_dev_n[DEV_MMCE + 1];
+
+static void recents_refresh(void)
 {
-    float abs_rel = fabsf(rel_pos);
-    float k = 1.0f - abs_rel;
-    if (k < 0.0f) k = 0.0f;
-    if (k > 1.0f) k = 1.0f;
-
-    int gw = gfx_w();
-    int gh = gfx_h();
-    int compact = (gw < 1000 || gh < 600);
-    float focus_w = compact ? (gw < 800 ? 132.0f : 190.0f) : (float)CARD_FOCUS_W;
-    float focus_h = compact ? (gh < 500 ? 160.0f : 226.0f) : (float)CARD_FOCUS_H;
-    float side_w  = compact ? (focus_w * 0.75f) : (float)CARD_SIDE_W;
-    float side_h  = compact ? (focus_h * 0.78f) : (float)CARD_SIDE_H;
-    float spacing = compact ? (focus_w + 12.0f) : CARD_SPACING;
-    int header_h  = compact ? 84 : 138;
-    int footer_y  = compact ? (gh - 64) : 636;
-    int card_cy   = compact ? (header_h + (footer_y - header_h) / 2 - 14) : CARD_CY;
-
-    /* Centro horizontal relativo ao scroll suave */
-    float cx = (float)gw * 0.5f + rel_pos * spacing;
-    if (cx < -220.0f || cx > (float)gw + 220.0f)
+    int total = games_get_count(PLATFORM_ALL);
+    if (total != s_total)
+        favs_load(); /* a unidade com recentes.txt pode ter chegado agora */
+    if (total == s_total && s_gen == favs_generation())
         return;
+    s_total = total;
+    s_gen = favs_generation();
 
-    float w = side_w + k * (focus_w - side_w);
-    float h = side_h + k * (focus_h - side_h);
-    /* cy fixo no eixo Y — apenas o card central sobe levemente (sem oscilação) */
-    float cy = (float)card_cy - k * (compact ? 4.0f : 6.0f);
+    memset(s_dev_n, 0, sizeof(s_dev_n));
+    for (int i = 0; i < total; i++) {
+        const GameItem *g = games_get_at(PLATFORM_ALL, i);
+        if (g && (unsigned)g->device <= DEV_MMCE) s_dev_n[g->device]++;
+    }
 
-    /* roundf() elimina o jitter de ±1px causado por truncamento de float→int */
-    int rx = (int)roundf(cx - w * 0.5f);
-    int ry = (int)roundf(cy - h * 0.5f);
-    int rw = (int)roundf(w);
-    int rh = (int)roundf(h);
-    /* Alinha a largura a número par para evitar oscilação ímpar↔par */
-    rw = rw & ~1;
-    rh = rh & ~1;
-
-    /* Fator de foco contínuo baseado na posição real (k), não no salto do botão.
-     * Transita suavemente entre 0.65 e 1.0: elimina qualquer quebra ou teleporte. */
-    float focus_t = (k - 0.65f) / 0.35f;
-    if (focus_t < 0.0f) focus_t = 0.0f;
-    if (focus_t > 1.0f) focus_t = 1.0f;
-
-    int has_cards = theme_has_hub_cards();
-
-    if (!has_cards) {
-        /* MODO ÍCONE LIMPO (Sem arte conceitual de capa/caixa de PS2) */
-        int ic_alpha = 0x48 + (int)(k * 0x38);
-        gfx_alpha(ic_alpha);
-
-        /* Ícone proporcional e nítido (experiência HD nativa) */
-        int base_focus = theme_hub_icon_size();
-        if (compact) base_focus = (int)(base_focus * (gw < 800 ? 0.48f : 0.65f));
-        int base_side = (int)(base_focus * 0.72f);
-        float icon_sz = (float)base_side + k * (float)(base_focus - base_side);
-        /* roundf + par: elimina jitter de ícone oscilando 1px por frame */
-        int isz = (int)roundf(icon_sz) & ~1;
-        int ic_x = (int)roundf(cx - isz * 0.5f);
-        int ic_y = (int)roundf(cy - 16.0f - isz * 0.5f);
-        unsigned ic_col = (focus_t > 0.5f) ? ACID : LABEL;
-
-        /* Brilho radial suave atrás do ícone em foco (surge com fade suave) */
-        if (focus_t > 0.05f) {
-            gfx_alpha((int)(0x35 * focus_t));
-            gfx_glow(ic_x - 16, ic_y - 16, isz + 32, isz + 32, ACID, ACID);
-            gfx_alpha(ic_alpha);
-        }
-
-        /* Renderiza o ícone personalizado */
-        gfx_hub_icon(index, ic_x, ic_y, isz, ic_col);
-
-        /* Título do Card centralizado logo abaixo do ícone */
-        const char *card_title = i18n(s_hub_keys[index][0]);
-        int tw = gfx_text_width(&gfx_font_ui, card_title);
-        int tx = (int)roundf(cx - tw * 0.5f);
-        int ty = ic_y + isz + 14;
-        gfx_text(&gfx_font_ui, tx, ty, card_title, (focus_t > 0.5f) ? TEXT : TEXT2);
-
-        /* Indicador inferior em ACID para card ativo */
-        if (focus_t > 0.05f) {
-            int ind_w = (int)(18.0f + focus_t * 18.0f);
-            gfx_alpha((int)(0x80 * focus_t));
-            if (theme_is_curved()) {
-                gfx_rrect((int)(cx - ind_w * 0.5f), ty + 20, ind_w, 3, 2, ACID, ACID);
-            } else {
-                gfx_rect((int)(cx - ind_w * 0.5f), ty + 20, ind_w, 2, ACID);
+    s_rec_n = 0;
+    for (int r = 0; r < favs_recent_count() && s_rec_n < RECENT_MAX_SHOW; r++) {
+        const char *rk = favs_recent_at(r);
+        if (!rk || strncmp(rk, "EMU|", 4) == 0) continue; /* ROMs ficam em Emuladores */
+        for (int i = 0; i < total; i++) {
+            const GameItem *g = games_get_at(PLATFORM_ALL, i);
+            char key[FAV_KEY_LEN];
+            favs_key(NULL, g, key, sizeof(key));
+            if (g && strcmp(key, rk) == 0) {
+                s_rec[s_rec_n++] = *g;
+                break;
             }
         }
+    }
+    if (s_pick >= s_rec_n) s_pick = 0;
+    if (s_rec_n == 0) s_zone = 0;
+}
 
+static int recents_shown(void)
+{
+    int max = gfx_w() < 900 ? 4 : RECENT_MAX_SHOW;
+    return s_rec_n < max ? s_rec_n : max;
+}
+
+static int is_up(char c) { return c >= 'A' && c <= 'Z'; }
+static int is_num(char c) { return c >= '0' && c <= '9'; }
+
+/* "SLUS_206.24.Nome (BR) (site).iso" vira "Nome": o codigo e as marcas ja aparecem em Meus Jogos */
+static void clean_title(const GameItem *g, char *out, int n)
+{
+    const char *t = g->title;
+    if (strlen(t) > 12 && is_up(t[0]) && is_up(t[1]) && is_up(t[2]) && is_up(t[3]) && !is_num(t[4]) && !is_up(t[4]) &&
+        is_num(t[5]) && is_num(t[6]) && is_num(t[7]) && t[8] == '.' && is_num(t[9]) && is_num(t[10]) && !is_num(t[11]))
+        t += 12;
+    while (*t == ' ' || *t == '-') t++;
+    snprintf(out, n, "%s", t);
+    char *p = strstr(out, " (");
+    if (p && p > out) *p = '\0';
+}
+
+static const char *dev_name(GameDevice d)
+{
+    switch (d) {
+    case DEV_USB:    return "USB";
+    case DEV_HDD:    return "HDD";
+    case DEV_MX4SIO: return "MX4SIO";
+    case DEV_SMB:    return i18n("home.network");
+    case DEV_MMCE:   return "MMCE";
+    default:         return "";
+    }
+}
+
+/* Abre pelo mesmo caminho do X em Meus Jogos (opcoes do jogo, motor, avisos de erro), como o "Jogar" do celular */
+static void play_recent(int i)
+{
+    if (i < 0 || i >= s_rec_n) return;
+    char path[GAME_PATH_LEN];
+    snprintf(path, sizeof(path), "%s", s_rec[i].path);
+    log_info("Hub: jogar de novo %s", path);
+    sound_play(SFX_CONFIRM, 85);
+    games_enter_normal();
+    app_goto(SCREEN_GAMES);
+    if (games_select_path(path))
+        games_play_selected();
+    else
+        log_warn("Hub: %s nao esta mais em Meus Jogos", path);
+}
+
+/* ─── Medidas ──────────────────────────────────────────────────────────────── */
+
+typedef struct {
+    int gw, gh, m, compact, cols;
+    int hero_y, hero_h, hero_w;
+    int cards_y, card_w, card_h, gap;
+    int footer_y;
+} HubLayout;
+
+static void layout(HubLayout *l)
+{
+    l->gw = gfx_w();
+    l->gh = gfx_h();
+    l->compact = (l->gw < 1000 || l->gh < 600);
+    l->m = l->compact ? ((l->gw < 800) ? 24 : 40) : 64;
+    l->cols = (l->gw < 900) ? 3 : NUM_ITEMS;
+    l->gap = (l->gw < 900) ? 8 : l->compact ? 10 : 16;
+    l->footer_y = l->compact ? (l->gh - 64) : 636;
+    int top = (l->compact ? 84 : 138) + (theme_is_techstep_layout() ? 20 : l->compact ? 8 : 6); /* Techstep: faixa listrada */
+    int bottom = l->footer_y - ((theme_is_techstep_layout() || theme_is_dragonball()) ? (l->compact ? 32 : 60) : (l->compact ? 12 : 22));
+    int rows = NUM_ITEMS / l->cols;
+    l->card_w = (l->gw - 2 * l->m - (l->cols - 1) * l->gap) / l->cols;
+    l->card_h = rows > 1 ? (l->gh < 470 ? 52 : 60) : l->compact ? 118 : 150;
+    l->cards_y = bottom - rows * l->card_h - (rows - 1) * l->gap;
+    l->hero_y = top;
+    l->hero_h = l->cards_y - top - (l->compact ? 14 : 20);
+    l->hero_w = l->hero_h * 256 / 368;
+}
+
+static void card_pos(const HubLayout *l, int i, int *x, int *y)
+{
+    *x = l->m + (i % l->cols) * (l->card_w + l->gap);
+    *y = l->cards_y + (i / l->cols) * (l->card_h + l->gap);
+}
+
+static void box(int x, int y, int w, int h, int r, unsigned rgb)
+{
+    if (theme_is_curved()) gfx_rrect(x, y, w, h, r, rgb, rgb);
+    else gfx_rect(x, y, w, h, rgb);
+}
+
+/* ─── Cartoes ──────────────────────────────────────────────────────────────── */
+
+static void draw_cards(const HubLayout *l)
+{
+    int icons_color = !theme_has_hub_cards(); /* tema com icones coloridos: o fundo cheio esconderia o desenho */
+    int fill = (s_zone == 0 && !icons_color);
+    int tech = theme_is_techstep_layout(); /* fundo da cor de destaque: o cartao escolhido fica claro com borda escura */
+
+    for (int i = 0; i < NUM_ITEMS; i++) {
+        int x, y;
+        card_pos(l, i, &x, &y);
         gfx_alpha(0x80);
+        box(x, y, l->card_w, l->card_h, 12, EDGE);
+        box(x + 1, y + 1, l->card_w - 2, l->card_h - 2, 11, PANEL);
+    }
+
+    int hx = (int)roundf(s_hx), hy = (int)roundf(s_hy);
+    box(hx - 2, hy - 2, l->card_w + 4, l->card_h + 4, 14, tech ? PANEL : s_zone == 0 ? ACID : LABEL);
+    if (tech && fill)
+        box(hx + 2, hy + 2, l->card_w - 4, l->card_h - 4, 10, TEXT);
+    if (!fill)
+        box(hx + 1, hy + 1, l->card_w - 2, l->card_h - 2, 11, ROW);
+
+    for (int i = 0; i < NUM_ITEMS; i++) {
+        int x, y;
+        card_pos(l, i, &x, &y);
+        int over = fabsf(s_hx - (float)x) < l->card_w * 0.5f && fabsf(s_hy - (float)y) < l->card_h * 0.5f;
+        unsigned ink = over ? (fill ? INVERSO : TEXT) : TEXT2;
+        unsigned icon = over ? (fill ? INVERSO : ACID) : LABEL;
+        const char *t = i18n(s_hub_keys[i][0]);
+        if (l->cols == 3) { /* duas filas: icone ao lado do nome */
+            int isz = l->card_h - 24;
+            gfx_hub_icon(i, x + 10, y + 12, isz, icon);
+            ui_text(&gfx_font_ui, x + isz + 20, ui_mid(&gfx_font_ui, y, l->card_h), l->card_w - isz - 26, t, ink);
+        } else {
+            int isz = l->compact ? 48 : 68;
+            int th = gfx_text_height(&gfx_font_ui);
+            int iy = y + (l->card_h - isz - 12 - th) / 2;
+            gfx_hub_icon(i, x + (l->card_w - isz) / 2, iy, isz, icon);
+            ui_center(&gfx_font_ui, x + 4, iy + isz + 12, l->card_w - 8, t, ink);
+        }
+    }
+}
+
+/* ─── Destaque: ultimo jogo e jogados ha pouco ─────────────────────────────── */
+
+static void cover_box(const GameItem *g, int x, int y, int w, int h, int sel, int big)
+{
+    int dy = 0;
+    if (g->platform == PLATFORM_PS1 || g->platform == PLATFORM_APPS) { /* capa quadrada */
+        dy = big ? 0 : (h - w) / 2;
+        h = w;
+    }
+    if (sel) {
+        int fx = x, fy = y + dy, fw = w, fh = h;
+        gfx_fit_image(&fx, &fy, &fw, &fh); /* em 480i a capa sai mais estreita que a caixa */
+        gfx_alpha(0x80);
+        box(fx - 4, fy - 4, fw + 8, fh + 8, 8, ACID);
+    }
+    games_draw_cover(g, x, y + dy, w, h, big);
+    gfx_alpha(0x80);
+}
+
+static void draw_hero(const HubLayout *l)
+{
+    int tech = theme_is_techstep_layout(); /* fundo claro no meio da tela */
+    unsigned ink = tech ? PANEL : TEXT, ink2 = tech ? PANEL : TEXT2;
+    int th = gfx_text_height(&gfx_font_ui), tt = gfx_text_height(&gfx_font_title);
+
+    if (s_rec_n == 0) {
+        int y = l->hero_y + (l->hero_h - tt - 2 * th - 14) / 2;
+        int w = l->gw - 2 * l->m;
+        ui_head(l->m, y, w, i18n("home.welcome"), ink);
+        ui_text_wrap(&gfx_font_ui, l->m, y + tt + 14, w, th + 4, 2,
+                     i18n(s_total > 0 ? "home.welcome_games" : "home.welcome_none"), ink2);
         return;
     }
 
-    /* Alpha gradual: cards laterais discretos, card central iluminado */
-    int card_alpha = 0x54 + (int)(k * 0x2C);
-    gfx_alpha(card_alpha);
-
-    /* Fundo do card em painel elevado */
-    if (theme_is_curved()) {
-        gfx_rrect(rx, ry, rw, rh, 14, PANEL, PANEL);
-    } else {
-        gfx_rect(rx, ry, rw, rh, PANEL);
-    }
-
-    /* Trama diagonal interna suave NULD */
-    gfx_scissor(rx, ry, rx + rw - 1, ry + rh - 1);
-    unsigned stripe_col = (focus_t > 0.5f) ? ACID : TEXT;
-    int stripe_a = 0x06 + (int)(focus_t * 0x06);
-    for (int d = -rh; d < rw; d += 16) {
-        gfx_line((float)(rx + d), (float)(ry + rh), (float)(rx + d + rh), (float)ry, stripe_col, stripe_a, stripe_a);
-    }
-    gfx_scissor(0, 0, gw - 1, gh - 1);
-    gfx_alpha(card_alpha);
-
-    /* Barra de Topo do Card — altura arredondada para evitar jitter de borda */
-    int top_bar_h = (int)roundf(28.0f + k * 4.0f);
-
-    if (theme_is_curved()) {
-        /* Base curva lateral */
-        gfx_rrect(rx, ry, rw, rh, 14, EDGE, EDGE);
-        gfx_rrect(rx + 1, ry + 1, rw - 2, rh - 2, 13, PANEL, PANEL);
-        gfx_rect(rx, ry + top_bar_h - 1, rw, 1, EDGE);
-        /* "PS2 HUB" removido do topo do card (tema NULD) */
-
-        /* Destaque Aurora em foco com fade suave */
-        if (focus_t > 0.02f) {
-            gfx_alpha((int)(0x35 * focus_t));
-            theme_halo(rx, ry, rw, rh, ACID, (int)(3.0f + focus_t * 3.0f));
-            gfx_alpha((int)(0x80 * focus_t));
-            gfx_rrect(rx, ry, rw, rh, 14, ACID, ACID);
-            gfx_rrect(rx + 1, ry + 1, rw - 2, rh - 2, 13, PANEL, PANEL);
-            gfx_rrect(rx + 1, ry + 1, rw - 2, top_bar_h, 13, 0x060B1A, 0x060B1A);
-            gfx_rect(rx, ry + top_bar_h - 1, rw, 1, ACID);
-            /* "PLAYSTATION 2" removido da barra de foco (tema NULD) */
-            gfx_alpha(card_alpha);
+    /* Capas pequenas, encostadas na direita */
+    int n = recents_shown();
+    int sh = l->hero_h * 55 / 100, sw = sh * 256 / 368, sgap = l->compact ? 10 : 14;
+    int strip_x = l->gw - l->m;
+    if (n > 1) {
+        /* O nome e o botao tem largura garantida: em 576p a capa grande e larga e as pequenas encolhem */
+        int minw = 46 + gfx_text_width(&gfx_font_ui, i18n("home.again")) + 18;
+        if (minw < l->gw * 29 / 100) minw = l->gw * 29 / 100;
+        int room = l->gw - 2 * l->m - l->hero_w - (l->compact ? 18 + 16 : 32 + 32) - minw;
+        int maxw = (room - (n - 2) * sgap) / (n - 1);
+        if (sw > maxw && maxw >= 40) {
+            sw = maxw;
+            sh = sw * 368 / 256;
         }
-    } else {
-        /* Estilo Clássico NULD: Estrutura base estável */
-        gfx_rect(rx, ry, rw, top_bar_h, BG);
-        gfx_rect(rx, ry + top_bar_h - 1, rw, 1, EDGE);
-        /* "PS2 HUB" removido do topo do card (tema NULD) */
-        frame1(rx, ry, rw, rh, EDGE);
-
-        /* Destaque NULD em foco: Colchetes HUD e borda dupla com fade suave */
-        if (focus_t > 0.02f) {
-            gfx_alpha((int)(0x80 * focus_t));
-            gfx_rect(rx, ry + top_bar_h - 1, rw, 2, ACID);
-            /* "PLAYSTATION 2" removido da barra de foco (tema NULD) */
-            frame2(rx, ry, rw, rh, ACID);
-            splash_hud(rx - 8, ry - 8, rw + 16, rh + 16, (int)(16.0f + focus_t * 8.0f));
-            gfx_alpha(card_alpha);
-        }
+        strip_x -= (n - 1) * sw + (n - 2) * sgap;
+        const char *lab = i18n("home.recent");
+        int lw = gfx_text_width(&gfx_font_ui, lab);
+        int lx = (lw > l->gw - l->m - strip_x) ? l->gw - l->m - lw : strip_x;
+        gfx_text(&gfx_font_ui, lx, l->hero_y, lab, ink2);
+        for (int i = 1; i < n; i++)
+            cover_box(&s_rec[i], strip_x + (i - 1) * (sw + sgap), l->hero_y + th + 12, sw, sh, s_zone == 1 && s_pick == i, 0);
+        if (lx < strip_x) strip_x = lx;
     }
 
-    /* Ícone vetorial/rasterizado no miolo da caixa */
-    float icon_sz = compact ? (36.0f + k * 14.0f)
-                            : (theme_is_sly_cooper() ? (58.0f + k * 22.0f) : (52.0f + k * 18.0f));
-    int isz = (int)roundf(icon_sz) & ~1;
-    int ic_x = rx + (rw - isz) / 2;
-    int ic_y = ry + top_bar_h + (compact ? 8 : 14) + (rh - top_bar_h - (compact ? 48 : 66) - isz) / 2;
-    unsigned ic_col = (focus_t > 0.5f) ? ACID : LABEL;
+    /* Destaque: o jogo escolhido entre as capas, ou o ultimo aberto */
+    const GameItem *g = &s_rec[s_zone == 1 ? s_pick : 0];
+    cover_box(g, l->m, l->hero_y, l->hero_w, l->hero_h, s_zone == 1 && s_pick == 0, 1);
 
-    gfx_hub_icon(index, ic_x, ic_y, isz, ic_col);
+    int x = l->m + l->hero_w + (l->compact ? 18 : 32);
+    int w = strip_x - x - (l->compact ? 16 : 32);
+    char name[GAME_TITLE_LEN], meta[64];
+    clean_title(g, name, sizeof(name));
+    const char *dev = dev_name(g->device);
+    const char *plat = g->platform == PLATFORM_PS1 ? "PS1" : g->platform == PLATFORM_APPS ? "App" : "PS2";
+    snprintf(meta, sizeof(meta), dev[0] ? "%s - %s" : "%s", plat, dev);
 
-    /* Título do Card */
-    const char *card_title = i18n(s_hub_keys[index][0]);
-    int tw = gfx_text_width(&gfx_font_ui, card_title);
-    int tx = rx + (rw - tw) / 2;
-    int ty = ry + rh - 38;
-    gfx_text(&gfx_font_ui, tx, ty, card_title, (focus_t > 0.5f) ? TEXT : TEXT2);
+    int btn_h = l->compact ? 32 : 44;
+    int y = l->hero_y + (l->compact ? 2 : 14);
+    ui_text(&gfx_font_ui, x, y, w, i18n((s_zone == 1 && s_pick > 0) ? "home.recent" : "home.last"), ink2);
+    y += th + (l->compact ? 4 : 10);
+    y += tt * ui_text_wrap(&gfx_font_title, x, y, w, tt, 2, name, ink);
+    y += l->compact ? 4 : 10;
+    if (y + th <= l->hero_y + l->hero_h - btn_h - 4)
+        ui_text(&gfx_font_ui, x, y, w, meta, ink2);
 
-    /* Indicador inferior em ACID para card ativo (expande e surge suavemente) */
-    if (focus_t > 0.05f) {
-        int ind_w = (int)(18.0f + focus_t * 22.0f);
-        gfx_alpha((int)(0x80 * focus_t));
-        if (theme_is_curved()) {
-            gfx_rrect(rx + (rw - ind_w) / 2, ry + rh - 15, ind_w, 3, 2, ACID, ACID);
-        } else {
-            gfx_rect(rx + (rw - ind_w) / 2, ry + rh - 15, ind_w, 2, ACID);
-        }
-    }
-
+    /* Botao: quadrado joga de novo de qualquer cartao; nas capas quem abre e o X */
+    const char *lab = i18n(s_zone == 1 ? "hint.launch" : "home.again");
+    int by = l->hero_y + l->hero_h - btn_h;
+    int bw = 46 + gfx_text_width(&gfx_font_ui, lab) + 18;
+    if (bw > w) bw = w;
     gfx_alpha(0x80);
+    box(x, by, bw, btn_h, btn_h / 2, s_zone == 1 ? ACID : EDGE);
+    box(x + 2, by + 2, bw - 4, btn_h - 4, btn_h / 2 - 2, PANEL);
+    theme_draw_ps_hint_icon(s_zone == 1 ? UI_CROSS_14 : UI_SQUARE_14, (float)(x + 24), (float)(by + btn_h / 2), LABEL, ACID);
+    ui_text(&gfx_font_ui, x + 46, ui_mid(&gfx_font_ui, by, btn_h), bw - 56, lab, TEXT);
+}
+
+/* ─── Topo ─────────────────────────────────────────────────────────────────── */
+
+static void draw_header(const HubLayout *l)
+{
+    int hh = l->compact ? 84 : 138;
+    int tt = gfx_text_height(&gfx_font_title);
+    int tx = l->compact ? l->m + 44 : 140;
+    splash_mark(l->compact ? (float)(l->m + 16) : 92.0f, (float)hh * 0.5f, l->compact ? 16.0f : 24.0f);
+    gfx_text(&gfx_font_title, tx, (hh - tt) / 2, "PS2 HUB", TEXT);
+    int limit = tx + gfx_text_width(&gfx_font_title, "PS2 HUB") + 20;
+
+    char clk[24];
+    time_t now = time(NULL);
+    struct tm *tm = (now != (time_t)-1) ? localtime(&now) : NULL;
+    if (tm && tm->tm_year >= 100)
+        snprintf(clk, sizeof(clk), "%02d:%02d", tm->tm_hour, tm->tm_min);
+    else
+        snprintf(clk, sizeof(clk), "v%s", APP_VERSION);
+    int y = ui_mid(&gfx_font_ui, 0, hh);
+    int x = l->gw - l->m - gfx_text_width(&gfx_font_ui, clk);
+    gfx_text(&gfx_font_ui, x, y, clk, TEXT);
+
+    /* Unidades: ponto aceso = tem jogos. MX4SIO e MMCE so aparecem com o driver carregado ou com jogos */
+    static const GameDevice order[5] = { DEV_MMCE, DEV_MX4SIO, DEV_SMB, DEV_HDD, DEV_USB };
+    for (int i = 0; i < 5; i++) {
+        GameDevice d = order[i];
+        int cnt = s_dev_n[d];
+        if (!cnt && !(d == DEV_USB || (d == DEV_MX4SIO && mx4sio_is_loaded()) || (d == DEV_MMCE && mmce_is_loaded())))
+            continue;
+        const char *nm = dev_name(d);
+        int nx = x - (l->compact ? 20 : 30) - gfx_text_width(&gfx_font_ui, nm);
+        if (nx - 16 < limit) break;
+        x = nx - 16;
+        gfx_text(&gfx_font_ui, nx, y, nm, cnt ? TEXT2 : LABEL);
+        gfx_rrect(x, hh / 2 - 4, 8, 8, 4, cnt ? ACID : DIM, cnt ? ACID : DIM);
+    }
 }
 
 /* ─── API pública ─────────────────────────────────────────────────────────── */
@@ -339,172 +407,141 @@ static void draw_hub_card(int index, float rel_pos)
 void hub_init(void)
 {
     s_selected = 0;
-    s_anim_pos = 0.0f;
+    s_zone = 0;
+    s_pick = 0;
+    s_hx = -1.0f;
     s_time_sec = 0.0f;
-    log_info("Hub: inicializado com 6 icones em Carrossel NULD");
+    log_info("Hub: tela inicial pronta (%d cartoes)", NUM_ITEMS);
+}
+
+static void step_card(int to, int ok)
+{
+    if (ok) s_selected = to;
+    sound_play(ok ? SFX_MOVE : SFX_EDGE, ok ? 70 : 80);
 }
 
 void hub_update(float dt)
 {
     (void)dt;
+    HubLayout l;
     s_time_sec += 0.025f;
+    recents_refresh();
+    layout(&l);
 
-    /* Navegação horizontal com D-Pad e L1/R1 */
-    if (pad_pressed(PAD_RIGHT) || pad_pressed(PAD_R1)) {
-        if (s_selected < NUM_ITEMS - 1) {
-            s_selected++;
+    static int told = 0;
+    if (update_should_tell()) {
+        if (!told) sound_play(SFX_PANEL, 80);
+        told = 1;
+        if (pad_pressed(PAD_SELECT)) {
+            sound_play(SFX_CONFIRM, 85);
+            app_goto(SCREEN_UPDATE);
+            return;
+        }
+    }
+
+    int right = pad_pressed(PAD_RIGHT) || pad_pressed(PAD_R1), left = pad_pressed(PAD_LEFT) || pad_pressed(PAD_L1);
+    if (s_zone == 1) {
+        int n = recents_shown();
+        if (s_pick >= n) s_pick = 0;
+        if (right || left) {
+            int to = s_pick + (right ? 1 : -1), ok = to >= 0 && to < n;
+            if (ok) s_pick = to;
+            sound_play(ok ? SFX_MOVE : SFX_EDGE, ok ? 70 : 80);
+        }
+        if (pad_pressed(PAD_DOWN) || pad_pressed(PAD_CIRCLE)) {
+            s_zone = 0;
             sound_play(SFX_MOVE, 70);
-        } else {
-            sound_play(SFX_EDGE, 80);
+        } else if (pad_pressed(PAD_CROSS) || pad_pressed(PAD_SQUARE)) {
+            play_recent(s_pick);
+            return;
         }
-    }
-    if (pad_pressed(PAD_LEFT) || pad_pressed(PAD_L1)) {
-        if (s_selected > 0) {
-            s_selected--;
-            sound_play(SFX_MOVE, 70);
-        } else {
-            sound_play(SFX_EDGE, 80);
+    } else {
+        if (right) step_card(s_selected + 1, s_selected < NUM_ITEMS - 1);
+        else if (left) step_card(s_selected - 1, s_selected > 0);
+        else if (pad_pressed(PAD_DOWN) && l.cols < NUM_ITEMS) step_card(s_selected + l.cols, s_selected + l.cols < NUM_ITEMS);
+        else if (pad_pressed(PAD_UP)) {
+            if (s_selected >= l.cols) step_card(s_selected - l.cols, 1);
+            else if (s_rec_n > 0) {
+                s_zone = 1;
+                s_pick = 0;
+                sound_play(SFX_MOVE, 70);
+            } else sound_play(SFX_EDGE, 80);
+        }
+        if (pad_pressed(PAD_SQUARE) && s_rec_n > 0) {
+            play_recent(0);
+            return;
+        }
+        if (pad_pressed(PAD_CROSS)) {
+            sound_play(SFX_CONFIRM, 85);
+            log_info("Hub: navegando para tela %d", (int)s_items[s_selected].screen);
+            if (s_items[s_selected].screen == SCREEN_GAMES)
+                games_enter_normal();
+            app_goto(s_items[s_selected].screen);
         }
     }
 
-    /* Interpolação suave — snap agressivo evita micro-oscilação residual */
-    s_anim_pos += ((float)s_selected - s_anim_pos) * 0.18f;
-    if (fabsf((float)s_selected - s_anim_pos) < 0.003f) {
-        s_anim_pos = (float)s_selected;
-    }
-
-    /* [X] Entrar na subtela selecionada */
-    if (pad_pressed(PAD_CROSS)) {
-        sound_play(SFX_CONFIRM, 85);
-        log_info("Hub: navegando para tela %d", (int)s_items[s_selected].screen);
-        if (s_items[s_selected].screen == SCREEN_GAMES) {
-            games_enter_normal();
-        }
-        app_goto(s_items[s_selected].screen);
+    int tx, ty;
+    card_pos(&l, s_selected, &tx, &ty);
+    if (s_hx < 0.0f || fabsf(s_hx - (float)tx) + fabsf(s_hy - (float)ty) < 0.6f) {
+        s_hx = (float)tx;
+        s_hy = (float)ty;
+    } else {
+        s_hx += ((float)tx - s_hx) * 0.3f;
+        s_hy += ((float)ty - s_hy) * 0.3f;
     }
 }
 
 void hub_draw(void)
 {
-    int gw = gfx_w();
-    int gh = gfx_h();
-    int compact = (gw < 1000 || gh < 600);
-    int margin = compact ? ((gw < 800) ? 24 : 40) : 64;
-    int header_h = compact ? 84 : 138;
-    int footer_y = compact ? (gh - 64) : 636;
-    int footer_text_y = compact ? (gh - 34) : 658; /* como em Meus Jogos, na linha das dicas */
-    float focus_h = compact ? (gh < 500 ? 160.0f : 226.0f) : (float)CARD_FOCUS_H;
-    int card_cy = compact ? (header_h + (footer_y - header_h) / 2 - 14) : CARD_CY;
+    static int mode = -1;
+    HubLayout l;
+    layout(&l);
+    int now_mode = l.gw * 10000 + l.gh;
+    if (now_mode != mode || s_hx < 0.0f) { /* a tela mudou de tamanho: o destaque ja comeca no lugar certo */
+        int tx, ty;
+        card_pos(&l, s_selected, &tx, &ty);
+        s_hx = (float)tx;
+        s_hy = (float)ty;
+        mode = now_mode;
+    }
 
-    /* 1. FUNDO NULD: OLED profundo (BG) com perspective floor 3D animado */
     if (theme_is_dragonball() || theme_is_techstep_layout() || theme_has_bg_image() || theme_has_animated_bg()) {
         theme_draw_bg();
+        if (!theme_is_techstep_layout()) { /* escurece o meio para as letras aparecerem sobre a figura */
+            int y0 = l.compact ? 84 : 138;
+            gfx_alpha(theme_has_bg_image() ? 0x58 : 0x40);
+            gfx_rect(0, y0, l.gw, l.footer_y - y0, BG);
+            gfx_alpha(0x80);
+        }
     } else {
         splash_floor(s_time_sec / 3.0f, TEXT, 0x12);
     }
-
-    /* 2. HEADER: logo H do HUB nas cores do tema (splash_mark) + Título + Badges */
-    int bx = compact ? (margin + 44) : 140;
-    if (compact)
-        splash_mark((float)(margin + 16), 42.0f, 16.0f);
-    else
-        splash_mark(92.0f, 73.0f, 24.0f);
-    gfx_text(&gfx_font_title, bx, compact ? ui_title_y() : 34, "PS2 HUB", TEXT);
-    bx = tag(bx, "SISTEMA", -1, EDGE, TEXT2, 0);
-    bx = tag(bx, "NULD & wLE", -1, EDGE, ACID, 0);
-    tag(bx, res_label(), UI_CHIP_18, EDGE, TEXT, 0);
-
-    /* Status do sistema à direita (relógio RTC real com fallback seguro) */
-    char status_str[48];
-    time_t now_t = time(NULL);
-    struct tm *tm_now = (now_t != (time_t)-1) ? localtime(&now_t) : NULL;
-    if (tm_now && tm_now->tm_year >= 100) {
-        snprintf(status_str, sizeof(status_str), "%02d:%02d:%02d   IOP: 36.8MHz",
-                 tm_now->tm_hour, tm_now->tm_min, tm_now->tm_sec);
-    } else {
-        snprintf(status_str, sizeof(status_str), "v%s   IOP: 36.8MHz", APP_VERSION);
-    }
-    int sw = gfx_text_width(&gfx_font_mono, status_str);
-    gfx_text(&gfx_font_mono, gw - margin - sw, compact ? 22 : 34, status_str, TEXT2);
-
-    /* Linha divisora horizontal padrão NULD */
-    if (!theme_is_techstep_layout()) {
-        gfx_rect(margin, header_h, gw - margin * 2, 1, EDGE);
-    }
-
-    /* 3. CARROSSEL NULD: Ordenação por profundidade dinâmica (Depth Sorting)
-     * Cards mais distantes do centro são desenhados primeiro.
-     * O card mais central fica sempre por cima de todos sem clipping ou inversão brusca. */
-    int order[NUM_ITEMS];
-    for (int i = 0; i < NUM_ITEMS; i++) order[i] = i;
-
-    for (int i = 0; i < NUM_ITEMS - 1; i++) {
-        for (int j = i + 1; j < NUM_ITEMS; j++) {
-            float dist_i = fabsf((float)order[i] - s_anim_pos);
-            float dist_j = fabsf((float)order[j] - s_anim_pos);
-            if (dist_i < dist_j) {
-                int tmp = order[i];
-                order[i] = order[j];
-                order[j] = tmp;
-            }
-        }
-    }
-
-    for (int i = 0; i < NUM_ITEMS; i++) {
-        int idx = order[i];
-        float rel = (float)idx - s_anim_pos;
-        draw_hub_card(idx, rel);
-    }
-
-    /* 4. PAGINAÇÃO NULD (Pílula em ACID para o item ativo, retângulos discretos para os demais) */
-    float dots_y = (float)card_cy + (focus_h / 2.0f) + (compact ? 14.0f : 24.0f);
-    float dots_total_w = (NUM_ITEMS - 1) * (18.0f + 8.0f) + 38.0f;
-    float dot_x = ((float)gw - dots_total_w) / 2.0f;
-
-    for (int i = 0; i < NUM_ITEMS; i++) {
-        if (i == s_selected) {
-            if (theme_is_curved()) {
-                gfx_rrect((int)dot_x, (int)dots_y, 38, 6, 3, ACID, ACID);
-            } else {
-                gfx_rect((int)dot_x, (int)dots_y, 38, 5, ACID);
-            }
-            dot_x += 38.0f + 8.0f;
-        } else {
-            if (theme_is_curved()) {
-                gfx_rrect((int)dot_x, (int)dots_y, 18, 6, 3, ROW, ROW);
-                gfx_alpha(0x80);
-                gfx_rrect((int)dot_x, (int)dots_y, 18, 6, 3, EDGE, EDGE);
-                gfx_rrect((int)dot_x + 1, (int)dots_y + 1, 16, 4, 2, PANEL, PANEL);
-            } else {
-                gfx_rect((int)dot_x, (int)dots_y, 18, 5, ROW);
-                frame1((int)dot_x, (int)dots_y, 18, 5, EDGE);
-            }
-            dot_x += 18.0f + 8.0f;
-        }
-    }
-
-    /* 5. SUBTÍTULO DINÂMICO CENTRALIZADO DO ITEM SELECIONADO */
-    const char *sub = i18n(s_hub_keys[s_selected][1]);
-    int sub_w = gfx_text_width(&gfx_font_ui, sub);
-    gfx_text(&gfx_font_ui, (gw - sub_w) / 2, (int)dots_y + (compact ? 12 : 18), sub,
-             theme_is_techstep_layout() ? PANEL : TEXT);
-
-    /* 6. DOCK BAR AURORA (Caso o tema possua barra inferior translúcida) */
     if (theme_has_footer_bar()) {
         gfx_alpha(0x70);
-        gfx_rect(0, footer_y, gw, gh - footer_y, PANEL);
+        gfx_rect(0, l.footer_y, l.gw, l.gh - l.footer_y, PANEL);
         gfx_alpha(0x80);
-        gfx_line(0, footer_y, gw, footer_y, EDGE, 0.4f, 0.4f);
+        gfx_line(0, l.footer_y, l.gw, l.footer_y, EDGE, 0.4f, 0.4f);
     }
 
-    /* 7. RODAPÉ DE NAVEGAÇÃO NULD / wLaunchELF Modern */
-    /* Contador de posição à esquerda (01 / 06) */
-    char counter_str[32];
-    snprintf(counter_str, sizeof(counter_str), "%02d / %02d", s_selected + 1, NUM_ITEMS);
-    gfx_text(&gfx_font_mono, margin, footer_text_y, counter_str, LABEL);
+    draw_header(&l);
+    draw_hero(&l);
+    draw_cards(&l);
 
-    /* Dicas de botões à direita com círculos PlayStation */
-    int rx = gw - margin;
-    rx = hint(rx, -1, "L1/R1", i18n("hint.navigate"));
-    hint(rx, UI_CROSS_14, NULL, i18n("hint.open"));
+    int rx = l.gw - l.m;
+    if (s_zone == 1) {
+        rx = hint(rx, UI_CIRCLE_14, NULL, i18n("hint.back"));
+        rx = hint(rx, UI_CROSS_14, NULL, i18n("hint.launch"));
+    } else {
+        if (s_rec_n > 0) rx = hint(rx, UI_SQUARE_14, NULL, i18n("home.again"));
+        rx = hint(rx, UI_CROSS_14, NULL, i18n("hint.open"));
+    }
+    if (update_should_tell()) {
+        char up[80];
+        snprintf(up, sizeof(up), i18n("home.update"), update_manifest()->version);
+        ui_text(&gfx_font_ui, l.m, (l.compact ? l.gh - 36 : 652) + 3, rx - l.m, up, ACID);
+    } else if (s_total > 0) {
+        char cnt[64];
+        snprintf(cnt, sizeof(cnt), i18n(s_total == 1 ? "home.count_one" : "home.count"), s_total);
+        ui_text(&gfx_font_ui, l.m, (l.compact ? l.gh - 36 : 652) + 3, rx - l.m, cnt, TEXT2);
+    }
 }

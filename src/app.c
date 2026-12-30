@@ -10,6 +10,7 @@
 #include "gfx/theme.h"
 #include "gfx/ui_data.h"
 #include "input/pad.h"
+#include "net/update.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
 #include "net/hublink_server.h"
@@ -36,11 +37,11 @@ static SmbState s_smb_last_state = SMB_STATE_OFF;
 static const char *const s_step_update[] = {
     "update Hub", "update Jogos", "update Emuladores", "update Apps", "update Loja", "update Downloads",
     "update Configuracoes", "update Gerenciador de Arquivos", "update Utilidades", "update Editor de Texto",
-    "update Assistente", "update Midia", "update HUB Link"};
+    "update Assistente", "update Midia", "update HUB Link", "update Servidor FTP", "update Atualizacao"};
 static const char *const s_step_draw[] = {
     "draw Hub", "draw Jogos", "draw Emuladores", "draw Apps", "draw Loja", "draw Downloads",
     "draw Configuracoes", "draw Gerenciador de Arquivos", "draw Utilidades", "draw Editor de Texto",
-    "draw Assistente", "draw Midia", "draw HUB Link"};
+    "draw Assistente", "draw Midia", "draw HUB Link", "draw Servidor FTP", "draw Atualizacao"};
 #define STEP_N ((int)(sizeof(s_step_update) / sizeof(s_step_update[0])))
 
 void app_init(void) {
@@ -117,7 +118,10 @@ void app_goto(ScreenId id) {
     g_games_diag = 0;
     log_info("Jogos: modo diagnostico desligado");
   }
+  int from_ftp = (s_app.screen == SCREEN_FTP && id != SCREEN_FTP);
   s_app.screen = id;
+  if (from_ftp)
+    ftp_screen_leave(); /* fecha as portas e le os jogos de novo se algo mudou */
 
   if (id == SCREEN_STORE) {
     net_manager_ensure_started();
@@ -183,6 +187,10 @@ void app_goto(ScreenId id) {
     hms_init();
   } else if (id == SCREEN_HUBLINK) {
     hublink_init();
+  } else if (id == SCREEN_FTP) {
+    ftp_screen_init();
+  } else if (id == SCREEN_UPDATE) {
+    update_screen_init();
   }
 }
 
@@ -385,7 +393,7 @@ void app_tick(float dt) {
   s_smb_last_state = cur_smb;
 
   /* 4. Transição de estado de Rede para CONNECTED: dispara SMB e download se configurado */
-  static int s_net_last_connected = 0;
+  static int s_net_last_connected = 0, s_covers_wait = 0;
   int cur_net = net_manager_is_connected();
   if (!s_net_last_connected && cur_net) {
     LauncherConfig *c = ini_get();
@@ -395,21 +403,36 @@ void app_tick(float dt) {
         smb_manager_connect();
       }
     }
-    if (c && c->cover_download) {
-      covers_emu_session_clear(NULL);
-      covers_network_ready();
+    if (c && c->update_auto) {
+      update_check_start(); /* o aviso aparece na tela inicial, se houver versao nova */
+    }
+    s_covers_wait = 1;
+  }
+  if (s_covers_wait) { /* as capas esperam essa pergunta curta: uma conexao segura por vez */
+    UpdStatus us;
+    update_status(&us);
+    if (us.state != UPD_CHECKING) {
+      s_covers_wait = 0;
+      LauncherConfig *c = ini_get();
+      if (c && c->cover_download) {
+        covers_emu_session_clear(NULL);
+        covers_network_ready();
+      }
     }
   }
   s_net_last_connected = cur_net;
 
   /* HUB Link fora da tela dele: varrer de novo e "Jogar" pedidos pelo celular rodam aqui, na thread principal */
-  hublink_background_tick();
+  if (!update_busy()) /* com arquivos do HUB sendo trocados, o celular nao abre jogo */
+    hublink_background_tick();
 
   /* START em qualquer tela secundária retorna ao Hub inicial. Com um teclado ou aviso aberto, START e dele: ate a
    * 1.0.87 a dica dizia "START OK" ou "START Salvar" e o HUB voltava ao inicio com o texto por confirmar. */
   int start_taken = (s_app.screen == SCREEN_SETTINGS && settings_uses_start()) ||
                     (s_app.screen == SCREEN_UTILITIES && utilities_uses_start()) ||
-                    (s_app.screen == SCREEN_GAMES && games_uses_start());
+                    (s_app.screen == SCREEN_GAMES && games_uses_start()) ||
+                    (s_app.screen == SCREEN_FTP && ftp_screen_uses_start()) ||
+                    (s_app.screen == SCREEN_UPDATE && update_screen_uses_start());
   if (pad_pressed(PAD_START) && !start_taken && s_app.screen != SCREEN_HOME &&
       s_app.screen != SCREEN_TEXT_EDITOR &&
       s_app.screen != SCREEN_FILEMANAGER &&
@@ -458,6 +481,12 @@ void app_tick(float dt) {
   case SCREEN_HUBLINK:
     hublink_update(dt);
     break;
+  case SCREEN_FTP:
+    ftp_screen_update(dt);
+    break;
+  case SCREEN_UPDATE:
+    update_screen_update(dt);
+    break;
   default:
     hub_update(dt);
     break;
@@ -503,6 +532,12 @@ void app_draw(void) {
     break;
   case SCREEN_HUBLINK:
     hublink_draw();
+    break;
+  case SCREEN_FTP:
+    ftp_screen_draw();
+    break;
+  case SCREEN_UPDATE:
+    update_screen_draw();
     break;
   default:
     hub_draw();

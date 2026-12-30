@@ -2,6 +2,18 @@
 
 O **HMS (Hub Media System)** é o reprodutor multimídia nativo do **PS2 HUB / SYS-LOAD**, projetado para reproduzir áudio e vídeo diretamente no Emotion Engine (EE) e Graphics Synthesizer (GS) do PlayStation 2 a partir de armazenamento local (`mass:/`, `mc0:/`, `mc1:/`, `pfs0:/`) e rede (`smb:/`).
 
+> **Mudou na 2.0 (2026-12-30).** O que vale agora está nesta lista; o resto do texto descreve a 1.0.41.
+>
+> - **Leitura:** `src/media/hms_file.c` substitui o `HmsFile` do `hms_engine.c`. Uma tarefa própria lê adiantado (8 blocos de
+>   32 KB). No MMCE lê de 2 em 2 KB, com buffer alinhado e a trava do SIO2.
+> - **Dispositivos:** USB, MX4 (só com o driver carregado), MMCE, MC0, MC1 (some com o MX4SIO), HDD e REDE.
+> - **Som dos vídeos:** `src/media/hms_pcm.c`, fila de 256 KB, para AVI e MPG (MP2/MP3).
+> - **AVI:** o SMS precisa das opções de compilação do bloco `SMS_VIDEO_OBJS` do Makefile. Sem elas o HUB cai ou a imagem
+>   sai corrompida.
+> - **OGG:** o decodificador é o `SMS_OGG.c`, com a transformada de `src/media/hms_mdct.c`. A do SMS (`DSP_IMDCT`) devolvia
+>   zeros. A `libvorbis` do ps2sdk foi testada no PCSX2 e recusou o cabeçalho dos arquivos de teste.
+> - **Rede:** o acesso ao SMB tem trava. Se a rede cai, o player reconecta sozinho.
+
 ---
 
 ## 1. Arquitetura e Arquivos
@@ -115,5 +127,5 @@ A tela do HMS é dividida em duas colunas principais no layout NULD (`1280×720`
 
 - **Seek em vídeo:** `hms_engine_seek_delta()` ignora requisições quando `s_st.is_video == 1` ([hms_engine.c](file:///c:/Projects/PS2_HUB/src/media/hms_engine.c#L1192-L1195)).
 - **Áudio em AVI:** `SMS_CodecGetID()` reconhece `AC3` (`0x2000`), porém `hms_avi_step_video()` decodifica apenas áudio `PCM16LE` (`0x01`) e `MP3`/`MP2` (`0x55`/`0x50` via `libmad`).
-- **Áudio em MPEG:** o pipeline `HMS_FMT_MPEG_VIDEO` (`libmpeg`) decodifica apenas o stream de vídeo; faixas de áudio em arquivos `.mpg`/`.vob` não são reproduzidas.
+- **Áudio em MPEG:** desde a 2.0, só MP2/MP3. Faixa AC3 de `.vob` fica sem som.
 - **Legendas:** `SMS_DXSB_Decode()` em `hms_avi.c` é um stub (`return 0`), sem renderização de legendas embutidas/externas nesta versão.

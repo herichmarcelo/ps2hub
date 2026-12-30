@@ -1047,6 +1047,7 @@ int emu_launch_game(const char *console_id, const GameItem *game)
     /* 5. Encerra subsistemas antes do boot */
     smb_manager_shutdown();
     net_manager_shutdown();
+    launch_wait_hdd("PS2 HUB");
     sound_shutdown();
     pad_shutdown();
     gfx_shutdown();

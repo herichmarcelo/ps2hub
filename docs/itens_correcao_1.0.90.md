@@ -727,3 +727,56 @@ Resposta do usuário (2026-12-29): desligando e ligando o PS2, os jogos do MX4SI
      1000/1000; ligado do zero, 1000/1000 nos dois, sem `CMD12`.
    - **Suspeita forte, sem prova:** que o cartão do usuário fica nesse estado. Só o console prova.
    - Não cobre: cartão interrompido no meio de uma gravação (VMC no MX4SIO).
+
+## RiptOPL não abre os jogos (2026-12-29)
+
+Testes no PCSX2 com `HostFs = true`, o RIPTOPL.ELF do pacote e um jogo real (Battle Stadium D.O.N., `MALL_026.04`).
+
+| Teste | Antes | Depois |
+|---|---|---|
+| `runner_ps2=1` (OPL nas Configurações), jogo sem motor próprio | abre pelo Neutrino | abre pelo RiptOPL, jogo na tela |
+| Um pendrive, motor OPL | tela preta, última linha `file 'host0:' can't open` | jogo na tela |
+| Dois pendrives, jogo em só um deles, motor OPL | tela preta, a mesma linha | jogo na tela |
+
+Causas:
+- `runner_ps2` só era lido e gravado pelo `ini.c` e pelo `settings.c`. Novo `game_config_apply_ps2_default`.
+- `host0:` no `ee_core/src/iopmgr.c` e no `imgdrv.c` do fork: o PCSX2 atende o `host:` no lugar do driver. É o mesmo caso
+  do commit `b5f824a` do `sysload-opl-launcher`. **Vale só para o emulador**: não explica uma falha no console.
+- `autoLaunchBDMGame` ficava com a primeira unidade que respondesse. O OPL numera as unidades por conta própria: num teste, a
+  `mass1` do HUB era a `mass0` do OPL. Agora procura o arquivo do jogo em cada unidade, com até 4 novas voltas para um
+  cartão lento. Lido no código; o caso da unidade errada não foi visto falhando sozinho, por causa do `host0:`.
+- A suspeita antiga da tela preta (MX4SIO no PCSX2) era de outro ponto, corrigido em 2026-12-16.
+
+Compilar o fork: o Makefile não percebe mudança no `ee_core` nem no `imgdrv`. Usar
+`make -W ee_core -W modules/iopcore/imgdrv RIPTOPL.ELF` e conferir que o `opl.elf` tem `img0:` e não tem `host0:`.
+Mudança em `.h` do HUB: `make clean_objs` antes, porque o Makefile não refaz os `.o` que usam o `.h`.
+
+SMB no console (log da 1.0.89, 2026-12-12): conectou em SMB2, listou 2 jogos e abriu o Burnout 3 pelo `OPNPS2LD.ELF` do
+MMCE. O log acaba na troca de programa: não se sabe se o jogo abriu. O lançador mostra os passos `[1/8]` a `[8/8]` na TV.
+Não testado de novo hoje: falta um servidor SMB na bancada.
+
+### Com o HUB no MMCE (1.0.94)
+O usuário confirmou que a falha é no PS2. No log da 1.0.89 o HUB dele abre de `mmce0:`. Lido no código do fork: `miniInit`
+no modo `bdm` carrega o `mx4sio_bd` e depois `resolveBootDirToMass` carrega o `mmceman`, porque o RIPTOPL.ELF veio do
+`mmce0:`. O `mx4sio_bd` do OPL é o original, com uma trava do SIO2 diferente da do `mmceman` (`docs/sources.md`, tabela do
+SIO2). Agora esse caso pula as configurações globais do OPL. **Suspeita forte, não prova**: o PCSX2 não emula MMCE nem MX4SIO,
+e não há log de uma partida pelo RiptOPL no console. No PCSX2 só dá para conferir que o jogo abre sem essas configurações.
+
+## Player HMS na 2.0 (2026-12-30)
+
+Relato: "ele não acha meu MMCE, não roda nem vídeo e áudio via SMB". Tudo abaixo foi conferido no PCSX2, com um servidor SMB
+de teste. **Falta o console**: o PCSX2 não emula MMCE nem MX4SIO.
+
+| O que falhava | Causa provada | Como ficou |
+|---|---|---|
+| MMCE não aparece | a tela só tinha USB, MC0, MC1, HDD e REDE | aba MMCE; leitura em blocos de 2 KB com a trava do SIO2 |
+| AVI derruba o HUB | faltavam as opções de compilação do SMS | imagem igual ao quadro do ffmpeg; 15 s de som sem perda |
+| MPG sem som, lento na rede | o som era ignorado; leitura de bloco em bloco | cerca de 330 KB/s, contra 55 antes; som completo |
+| MPG congela no fim | a `libmpeg` esperava mais dados | passa para o próximo |
+| OGG em silêncio | `DSP_IMDCT` recebia sinal e devolvia zeros | pico 25088, contra 25143 no ffmpeg |
+| Rede cai | dois usos do SMB ao mesmo tempo e conexão morta | trava no SMB e reconexão em cerca de 1 s |
+
+- A leitura do MMCE foi exercitada com um pendrive no lugar do cartão (mesmo código, outro caminho). Isso prova a lógica, não o
+  cartão de verdade.
+- **MP3 mudo no console (item 6): continua sem causa conhecida.** O log agora mostra o pico do som (`pico`). Pico maior que
+  zero e TV muda quer dizer que o problema vem depois do decodificador.

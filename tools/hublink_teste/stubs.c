@@ -42,18 +42,26 @@ static sem_t sm[4]; static int nsm;
 int CreateSema(ee_sema_t *s) { sem_init(&sm[nsm], 0, s->init_count); return nsm++; }
 int WaitSema(int id) { return sem_wait(&sm[id]); }
 int SignalSema(int id) { return sem_post(&sm[id]); }
-int fileXioOpen(const char *p, int f, int m) { return open(hmap(p), f, m); }
+/* O cartao MMCE nao renomeia (-134) e nao abre com O_TRUNC um arquivo que ja existe. "falha_copia" no nome: o destino
+ * final nunca abre para gravar, so o .parcial. */
+static int is_mmce(const char *p) { return strncmp(p, "mmce", 4) == 0; }
+int fileXioOpen(const char *p, int f, int m) {
+    if (is_mmce(p) && (f & O_TRUNC) && access(hmap(p), 0) == 0) return -5;
+    if ((f & 3) != O_RDONLY && strstr(p, "falha_copia") && !strstr(p, ".parcial")) return -5;
+    return open(hmap(p), f, m);
+}
 s64 fileXioLseek64(int fd, s64 o, int w) { return lseek(fd, o, w); }
 int fileXioRead(int fd, void *b, int n) { return read(fd, b, n); }
 int fileXioWrite(int fd, const void *b, int n) { return write(fd, b, n); }
 int fileXioClose(int fd) { return close(fd); }
 int fileXioRemove(const char *p) { return unlink(hmap(p)); }
-int fileXioRename(const char *a, const char *b) { char x[600]; snprintf(x, 600, "%s", hmap(a)); return rename(x, hmap(b)); }
+int fileXioRename(const char *a, const char *b) { if (is_mmce(a)) return -134; char x[600]; snprintf(x, 600, "%s", hmap(a)); return rename(x, hmap(b)); }
 int fileXioMkdir(const char *p, int m) { return mkdir(hmap(p), m); }
 int filer_op_rename(const char *a, const char *b) { return fileXioRename(a, b); }
 int filer_op_delete(const char *p) { return fileXioRemove(p); }
-int sio2_path_uses_bus(const char *p) { (void)p; return 0; }
-void sio2_lock(void) {} void sio2_unlock(void) {}
+int sio2_path_uses_bus(const char *p) { return is_mmce(p) || strncmp(p, "mc", 2) == 0; }
+static pthread_mutex_t bus = PTHREAD_MUTEX_INITIALIZER; /* nao recursiva, como no PS2: pegar duas vezes trava o teste */
+void sio2_lock(void) { pthread_mutex_lock(&bus); } void sio2_unlock(void) { pthread_mutex_unlock(&bus); }
 int net_manager_is_connected(void) { return 1; }
 const char *net_manager_get_ip(void) { return "127.0.0.1"; }
 const char *net_manager_get_status_str(void) { return "ok"; }
@@ -79,6 +87,7 @@ void covers_reload_id(const char *id) { printf("[teste] recarrega capa %s\n", id
 int covers_has_cover(const char *key, int sq) { (void)sq; char p[300]; snprintf(p, 300, "/data/mass0/COVER/%s_s.c16", key); return access(p, 0) == 0; }
 static GameConfig cfg;
 void game_config_load(const char *id, GameConfig *c) { *c = cfg; snprintf(c->game_id, sizeof c->game_id, "%s", id); }
+void game_config_apply_ps2_default(GameConfig *c) { (void)c; }
 int game_config_save(const GameConfig *c) { cfg = *c; printf("[teste] juegos.ini <- %s motor=%d video=%d gsm=%s\n", c->game_id, c->runner, c->video_mode, c->gsm_mode); return 1; }
 /* Tela, selecao e controle: o servidor chama isto na tarefa principal (hublink_server_main_tick) */
 static AppState app = { SCREEN_HOME, 0 };
@@ -165,7 +174,7 @@ void settings_remote_sync(void) { printf("[teste] settings_remote_sync\n"); }
 int ini_save(const LauncherConfig *c) { printf("[teste] ini_save tema=%s lang=%d\n", c->theme, c->lang); return 1; }
 
 int main(void) {
-    mkdir("/data", 0777); mkdir("/data/mass0", 0777); mkdir("/data/mass0/DVD", 0777); mkdir("/data/mass0/POPS", 0777); mkdir("/data/mass0/VMC", 0777);
+    mkdir("/data", 0777); mkdir("/data/mmce0", 0777); mkdir("/data/mc0", 0777); mkdir("/data/mass0", 0777); mkdir("/data/mass0/DVD", 0777); mkdir("/data/mass0/POPS", 0777); mkdir("/data/mass0/VMC", 0777);
     FILE *f = fopen("/data/mass0/DVD/Jogo Teste.iso", "wb"); fputs("iso", f); fclose(f);
     f = fopen("/data/mass0/POPS/Jogo PS1.VCD", "wb"); fputs("vcd", f); fclose(f);
     f = fopen("/data/mass0/VMC/SLUS-20946_0.bin", "wb"); fputs("vmc", f); fclose(f);

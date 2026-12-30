@@ -16,7 +16,9 @@ typedef enum {
     SCREEN_TEXT_EDITOR,
     SCREEN_WIZARD,
     SCREEN_MEDIA,
-    SCREEN_HUBLINK /* HUB Link: o celular gerencia jogos e capas pela rede */
+    SCREEN_HUBLINK, /* HUB Link: o celular gerencia jogos e capas pela rede */
+    SCREEN_FTP,     /* Servidor FTP: o computador abre as unidades do PS2 */
+    SCREEN_UPDATE   /* Atualizacao: novidades da versao nova e a escolha de instalar */
 } ScreenId;
 
 typedef struct {

@@ -33,6 +33,10 @@ EE_OBJS = \
 	src/net/smb_manager.o \
 	src/net/http_client.o \
 	src/net/hublink_server.o \
+	src/net/ftp_server.o \
+	src/net/sha256.o \
+	src/net/update.o \
+	src/net/update_sig.o \
 	src/gfx/gfx.o \
 	src/gfx/font_data.o \
 	src/gfx/font_data_sd.o \
@@ -76,6 +80,9 @@ EE_OBJS = \
 	src/games/ember.o \
 	src/games/emu_manager.o \
 	src/media/hms_engine.o \
+	src/media/hms_file.o \
+	src/media/hms_pcm.o \
+	src/media/hms_mdct.o \
 	src/media/hms_avi.o \
 	ref_SMS3.0/src/SMS_ContainerAVI.o \
 	ref_SMS3.0/src/SMS_MPEG4.o \
@@ -111,6 +118,8 @@ EE_OBJS = \
 	src/ui/usb_pad_wizard.o \
 	src/ui/hms.o \
 	src/ui/hublink.o \
+	src/ui/ftp.o \
+	src/ui/update.o \
 	src/loader.o \
 	src/loader_elf.o \
 	src/util/log.o \
@@ -232,7 +241,11 @@ do_release: $(BOOT_BIN) $(EE_BIN) $(if $(wildcard $(EE_CORE_ORIG)),$(EE_CORE_HUB
 	@if [ -d "debug/ART" ]; then cp -rf debug/ART Release/$(APP_VERSION)/; fi
 	@if [ -d "debug/covers" ]; then mkdir -p Release/$(APP_VERSION)/COVER && cp -rf debug/covers/. Release/$(APP_VERSION)/COVER/; fi
 	@if [ -f "debug/LEIAME.txt" ]; then cp -f debug/LEIAME.txt Release/$(APP_VERSION)/; fi
-	@if [ -f "debug/launcher.ini" ]; then cp -f debug/launcher.ini Release/$(APP_VERSION)/; fi
+	@# O pacote e publico: rede e SMB saem com os valores de fabrica do HUB, nao com os de quem compilou
+	@if [ -f "debug/launcher.ini" ]; then \
+		sed -e 's/^net_mode=.*/net_mode=0/' -e 's/^smb_server=.*/smb_server=192.168.1.100/' \
+			-e 's/^smb_user=.*/smb_user=guest/' -e 's/^smb_password=.*/smb_password=/' \
+			debug/launcher.ini > Release/$(APP_VERSION)/launcher.ini; fi
 	@if [ -f "CHANGELOG.md" ]; then \
 		sed -n '/## \[$(APP_VERSION)\]/,/## \[/p' CHANGELOG.md | sed '$$d' > Release/$(APP_VERSION)/CHANGELOG.md 2>/dev/null || true; \
 		if [ ! -s Release/$(APP_VERSION)/CHANGELOG.md ]; then cp -f CHANGELOG.md Release/$(APP_VERSION)/CHANGELOG.md; fi; \
@@ -246,6 +259,17 @@ do_release: $(BOOT_BIN) $(EE_BIN) $(if $(wildcard $(EE_CORE_ORIG)),$(EE_CORE_HUB
 	@echo "Release $(APP_VERSION) gerada com sucesso em Release/$(APP_VERSION)/"
 	@echo "Arquivo ZIP pronto para USB: Release/$(APP_VERSION)/ps2hub-$(APP_VERSION).zip"
 	@echo "=========================================================="
+
+# O decodificador de video (SMS) so funciona com as opcoes do Makefile dele. As rotinas em assembly usam v0/v1 sem
+# avisar o compilador, e sem -G8192 ele poe nesses registradores o endereco das variaveis: todo AVI derrubava o HUB
+# (TLB Miss em SMS_MPEG_SetQScale). As -fno-* existem porque essas rotinas tambem apagam registradores sem avisar: o
+# GCC 15 juntava ou reaproveitava funcoes e a imagem saia corrompida. hms_avi.c define variaveis que essas rotinas leem, entao vai junto.
+SMS_VIDEO_OBJS := $(filter ref_SMS3.0/src/%.o,$(EE_OBJS)) src/media/hms_avi.o
+$(SMS_VIDEO_OBJS): EE_CFLAGS += -O2 -mno-abicalls -G8192 -mgpopt -mno-check-zero-division \
+	-fno-inline -fno-ipa-ra -fno-ipa-sra -fno-ipa-cp -fno-ipa-icf -fno-strict-aliasing -fwrapv -fno-tree-vectorize
+
+# A transformada do SMS em assembly devolve silencio nos OGG: o decodificador usa a do hms_mdct.c
+ref_SMS3.0/src/SMS_OGG.o: EE_CFLAGS += -DDSP_IMDCT=hms_imdct -DDSP_MDCTInit=hms_mdct_init -DDSP_MDCTDestroy=hms_mdct_destroy
 
 ref_SMS3.0/src/%.o: ref_SMS3.0/src/%.c
 	$(EE_CC) $(EE_CFLAGS) $(EE_INCS) -DPS2_HUB_EMBEDDED -include ctype.h -Wno-unused-but-set-variable -Wno-unused-variable -Wno-pointer-sign -c $< -o $@

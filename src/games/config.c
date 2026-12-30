@@ -182,6 +182,7 @@ void game_config_load(const char *game_id, GameConfig *cfg)
             if (strcasecmp(key, "motor") == 0 || strcasecmp(key, "runner") == 0) {
                 if (strcasecmp(val, "opl") == 0 || strcasecmp(val, "ember") == 0 || atoi(val) == 1) cfg->runner = 1;
                 else cfg->runner = 0;
+                cfg->runner_set = 1;
             } else if (strcasecmp(key, "cheats") == 0 || strcasecmp(key, "trapacas") == 0 || strcasecmp(key, "$EnableCheat") == 0) {
                 cfg->cheats_enabled = (atoi(val) > 0 || strcasecmp(val, "si") == 0 || strcasecmp(val, "yes") == 0 || strcasecmp(val, "sim") == 0 || strcasecmp(val, "on") == 0);
             } else if (strcasecmp(key, "video") == 0) {
@@ -227,6 +228,7 @@ void game_config_load(const char *game_id, GameConfig *cfg)
                 nl = strchr(val, '\n'); if (nl) *nl = '\0';
                 if (strcasecmp(line, "motor") == 0 || strcasecmp(line, "runner") == 0) {
                     cfg->runner = (strcasecmp(val, "opl") == 0 || strcasecmp(val, "ember") == 0 || atoi(val) == 1);
+                    cfg->runner_set = 1;
                 } else if (strcasecmp(line, "$EnableCheat") == 0 || strcasecmp(line, "cheats") == 0) {
                     cfg->cheats_enabled = atoi(val);
                 } else if (strcmp(line, "gc") == 0) {
@@ -251,6 +253,16 @@ void game_config_load(const char *game_id, GameConfig *cfg)
     game_config_build_args(cfg, cfg->gsm_mode, sizeof(cfg->gsm_mode), cfg->gc_modes, sizeof(cfg->gc_modes));
     log_info("GameConfig [%s]: motor=%d cheats=%d video=%d compat=%d mc=%d gc='%s' gsm='%s'",
              cfg->game_id, cfg->runner, cfg->cheats_enabled, cfg->video_mode, cfg->video_compat, cfg->mc_mode, cfg->gc_modes, cfg->gsm_mode);
+}
+
+/* Ate a 1.0.92 o motor padrao das Configuracoes era salvo (runner_ps2), mas nada que abre jogo o lia: com "OPL"
+ * escolhido la, todo jogo abria pelo Neutrino. */
+void game_config_apply_ps2_default(GameConfig *cfg)
+{
+    const LauncherConfig *ini = ini_get();
+    if (!cfg || !ini || cfg->runner_set)
+        return;
+    cfg->runner = (ini->runner_ps2 == 1) ? 1 : 0;
 }
 
 int game_config_save(const GameConfig *cfg)

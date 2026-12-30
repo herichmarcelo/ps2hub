@@ -1,4 +1,5 @@
 #include "media/hms_avi.h"
+#include "media/hms_pcm.h"
 #include "util/log.h"
 
 #include "SMS.h"
@@ -18,10 +19,8 @@
 #include "SMS_RingBuffer.h"
 #include "SMS_VideoBuffer.h"
 
-#include <audsrv.h>
 #include <dma.h>
 #include <kernel.h>
-#include <mad.h>
 #include <malloc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,7 +35,7 @@ SMString g_SMString[260];
 char g_pAVIStr[] __attribute__((aligned(1), section(".data"))) = "AVI";
 unsigned char g_SynthBufMem[8192] __attribute__((aligned(64)));
 void *g_pSynthBuffer = g_SynthBufMem;
-unsigned char *g_pSPRTop = (unsigned char *)0x70000000;
+unsigned char *g_pSPRTop = SMS_SPR_FREE;
 
 int64_t SMS_Rescale(int64_t a, int64_t b, int64_t c) {
     return c ? (a * b) / c : 0;
@@ -263,7 +262,7 @@ void SMS_CodecReleaseBuffer(SMS_CodecContext *apCtx, SMS_Frame *apPic) {
 
 /* ─── FileContext Adapter sobre HmsAviIo ──────────────────────────────────── */
 
-#define HMS_FC_BUFSIZE (64 * 1024)
+#define HMS_FC_BUFSIZE (16 * 1024) /* a leitura adiantada fica no hms_file */
 
 static int fc_fill(FileContext *fc) {
     HmsAviIo *io = (HmsAviIo *)fc->m_pData;
@@ -363,24 +362,9 @@ struct HmsAviPlayer {
     int              eof;
     int              paused;
 
-    /* Audio MP3 (libmad) ou PCM */
     int              aud_rate;
     int              aud_ch;
-    int              aud_configured;
-    struct mad_stream mad_s;
-    struct mad_frame  mad_f;
-    struct mad_synth  mad_y;
-    int              mad_inited;
-    unsigned char   *aud_inbuf;
-    size_t           aud_rem;
 };
-
-static inline short avi_mad_s16(mad_fixed_t sample) {
-    sample += (1L << (MAD_F_FRACBITS - 16));
-    if (sample >= MAD_F_ONE) sample = MAD_F_ONE - 1;
-    else if (sample < -MAD_F_ONE) sample = -MAD_F_ONE;
-    return (short)(sample >> (MAD_F_FRACBITS + 1 - 16));
-}
 
 HmsAviPlayer *hms_avi_open(const HmsAviIo *io, char *err_buf, size_t err_len) {
     if (!io) return NULL;
@@ -449,7 +433,9 @@ HmsAviPlayer *hms_avi_open(const HmsAviIo *io, char *err_buf, size_t err_len) {
     if (p->fps < 5.0f || p->fps > 60.0f) p->fps = 24.0f;
     p->total_sec = (int)(p->cont->m_Duration / 1000);
 
-    g_pSPRTop = (unsigned char *)0x70000000;
+    /* O comeco da memoria rapida tem as tabelas fixas do decodificador (SMS.h). Com 0x70000000 aqui, a tabela de
+     * blocos era gravada por cima delas e a imagem saia corrompida nos quadros de movimento. */
+    g_pSPRTop = SMS_SPR_FREE;
     g_IPUCtx.m_PixFmt = GSPixelFormat_PSMCT32;
     g_IPUCtx.m_TexFmt = GSPixelFormat_PSMCT32;
     dma_channel_initialize(DMA_CHANNEL_fromIPU, NULL, 0);
@@ -480,13 +466,6 @@ HmsAviPlayer *hms_avi_open(const HmsAviIo *io, char *err_buf, size_t err_len) {
         SMS_CodecContext *ac = p->cont->m_pStm[p->aud_idx]->m_pCodec;
         p->aud_rate = ac->m_SampleRate > 0 ? ac->m_SampleRate : 44100;
         p->aud_ch = ac->m_Channels > 0 ? ac->m_Channels : 2;
-        if (ac->m_ID == SMS_CodecID_MP3 || ac->m_ID == SMS_CodecID_MP2) {
-            p->aud_inbuf = (unsigned char *)memalign(64, 32768 + MAD_BUFFER_GUARD);
-            mad_stream_init(&p->mad_s);
-            mad_frame_init(&p->mad_f);
-            mad_synth_init(&p->mad_y);
-            p->mad_inited = 1;
-        }
     }
 
     return p;
@@ -501,12 +480,6 @@ void hms_avi_close(HmsAviPlayer *p) {
     SMS_CSCSync();
     SMS_CSCSuspend();
 
-    if (p->mad_inited) {
-        mad_synth_finish(&p->mad_y);
-        mad_frame_finish(&p->mad_f);
-        mad_stream_finish(&p->mad_s);
-    }
-    if (p->aud_inbuf) free(p->aud_inbuf);
     if (p->v_out_rb) SMS_RingBufferDestroy(p->v_out_rb);
     if (p->v_out_mem) free(p->v_out_mem);
     if (p->cont) p->cont->Destroy(p->cont, 1);
@@ -587,54 +560,10 @@ int hms_avi_step_video(HmsAviPlayer *p, float dt, unsigned char **out_rgba, int 
             while (SMS_RingBufferCount(as->m_pPktBuf) > 0) {
                 SMS_AVPacket *apkt = (SMS_AVPacket *)SMS_RingBufferWait(as->m_pPktBuf);
                 int pkt_sz = apkt->m_Size;
-                if (ac->m_ID == SMS_CodecID_PCM16LE && pkt_sz > 0) {
-                    if (!p->aud_configured) {
-                        struct audsrv_fmt_t fmt = { .bits = 16, .freq = p->aud_rate, .channels = p->aud_ch };
-                        if (audsrv_set_format(&fmt) == 0) {
-                            audsrv_set_volume(MAX_VOLUME);
-                            p->aud_configured = 1;
-                        }
-                    }
-                    if (p->aud_configured) {
-                        audsrv_play_audio((const char *)apkt->m_pData, pkt_sz);
-                    }
-                } else if (p->mad_inited && pkt_sz > 0 && p->aud_inbuf) {
-                    int space = 32768 - (int)p->aud_rem;
-                    int copy = pkt_sz < space ? pkt_sz : space;
-                    if (copy > 0) {
-                        memcpy(p->aud_inbuf + p->aud_rem, apkt->m_pData, (size_t)copy);
-                        p->aud_rem += (size_t)copy;
-                    }
-                    mad_stream_buffer(&p->mad_s, p->aud_inbuf, p->aud_rem);
-                    p->mad_s.error = MAD_ERROR_NONE;
-                    while (mad_frame_decode(&p->mad_f, &p->mad_s) == 0) {
-                        mad_synth_frame(&p->mad_y, &p->mad_f);
-                        int rate = (int)p->mad_y.pcm.samplerate;
-                        int ch = (int)p->mad_y.pcm.channels;
-                        int n = (int)p->mad_y.pcm.length;
-                        if (!p->aud_configured) {
-                            struct audsrv_fmt_t fmt = { .bits = 16, .freq = rate, .channels = ch };
-                            if (audsrv_set_format(&fmt) == 0) {
-                                audsrv_set_volume(MAX_VOLUME);
-                                p->aud_configured = 1;
-                            }
-                        }
-                        if (p->aud_configured && n > 0) {
-                            static short s_avi_pcm[1152 * 2];
-                            int oi = 0;
-                            for (int i = 0; i < n; i++) {
-                                s_avi_pcm[oi++] = avi_mad_s16(p->mad_y.pcm.samples[0][i]);
-                                if (ch == 2) s_avi_pcm[oi++] = avi_mad_s16(p->mad_y.pcm.samples[1][i]);
-                            }
-                            audsrv_play_audio((const char *)s_avi_pcm, n * ch * (int)sizeof(short));
-                        }
-                    }
-                    if (p->mad_s.next_frame && p->mad_s.bufend > p->mad_s.next_frame) {
-                        p->aud_rem = (size_t)(p->mad_s.bufend - p->mad_s.next_frame);
-                        memmove(p->aud_inbuf, p->mad_s.next_frame, p->aud_rem);
-                    } else {
-                        p->aud_rem = 0;
-                    }
+                if (pkt_sz > 0 && ac->m_ID == SMS_CodecID_PCM16LE) {
+                    hms_pcm_push((const short *)apkt->m_pData, pkt_sz / (2 * p->aud_ch), p->aud_rate, p->aud_ch);
+                } else if (pkt_sz > 0 && (ac->m_ID == SMS_CodecID_MP3 || ac->m_ID == SMS_CodecID_MP2)) {
+                    hms_pcm_push_mpa((const unsigned char *)apkt->m_pData, pkt_sz);
                 }
                 SMS_RingBufferFree(as->m_pPktBuf, pkt_sz + 64);
             }

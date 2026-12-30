@@ -20,8 +20,6 @@ void          hms_avi_close(HmsAviPlayer *p);
 void          hms_avi_get_info(HmsAviPlayer *p, int *w, int *h, int *mb_w, int *mb_h,
                                int *total_sec, int *sample_rate, int *channels);
 int           hms_avi_step_video(HmsAviPlayer *p, float dt, unsigned char **out_rgba, int *out_elapsed_sec);
-int           hms_avi_pump_audio(HmsAviPlayer *p, short *pcm_tmp, int max_pcm_bytes,
-                                 void (*on_pcm)(const short *pcm, int samples, int ch, void *u), void *u);
 void          hms_avi_set_paused(HmsAviPlayer *p, int paused);
 
 #endif

@@ -111,6 +111,10 @@ typedef struct {
 
     /* HUB Link e conquistas (RetroAchievements pelo celular) */
     int  hublink_always;           /* 1 = servidor do HUB Link ligado tambem nos menus; 0 = so na tela HUB Link (padrao) */
+    int  update_auto;              /* 1 = ao ligar a rede, pergunta ao GitHub se ha versao nova (padrao) */
+    char update_skip[16];          /* versao que o usuario mandou pular */
+    char update_url[160];          /* outro endereco dos arquivos, so para testes; vazio = GitHub */
+    char ftp_password[12];         /* senha do servidor FTP (6 numeros); vazio = a tela cria uma */
     int  ra_enabled;               /* 1 = conquistas ligadas (hash, pergunta ao celular, -ra=); 0 = desligadas (padrao) */
     char ra_server[16];            /* IP do celular com o cliente; vazio = procura por broadcast */
 } LauncherConfig;

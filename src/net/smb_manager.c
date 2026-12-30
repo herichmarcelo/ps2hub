@@ -52,6 +52,78 @@ static struct smb2_context *s_smb2_ctx = NULL;
 static int s_smbman_loaded  = 0;
 static int s_smb1_logged_on = 0;
 
+/* A libsmb2 nao aceita duas tarefas na mesma conexao: cada uma leria a resposta do pedido da outra. Capas, player
+ * e tela principal usam o SMB ao mesmo tempo, entao todo acesso passa por esta trava (a mesma tarefa pode repetir).
+ * s_smb_gen muda quando a conexao e destruida: um arquivo aberto na anterior nao pode mais ser usado. */
+static int s_smb_sema = -1;
+static volatile int s_smb_owner = -1;
+static int s_smb_depth = 0;
+static volatile unsigned s_smb_gen = 1;
+
+/* max_ms < 0: espera ate conseguir. Devolve 0 se o tempo acabou. */
+static int smb_lock(int max_ms)
+{
+    int me = GetThreadId();
+    if (s_smb_owner == me) {
+        s_smb_depth++;
+        return 1;
+    }
+    if (max_ms < 0) {
+        WaitSema(s_smb_sema);
+    } else {
+        for (int ms = 0; PollSema(s_smb_sema) != s_smb_sema; ms += 10) {
+            if (ms >= max_ms) return 0;
+            usleep(10000);
+        }
+    }
+    s_smb_owner = me;
+    s_smb_depth = 1;
+    return 1;
+}
+
+static void smb_unlock(void)
+{
+    if (--s_smb_depth > 0) return;
+    s_smb_owner = -1;
+    SignalSema(s_smb_sema);
+}
+
+/* Com a trava na mao */
+static void smb2_drop(void)
+{
+    s_smb_gen++;
+    if (s_smb2_ctx) {
+        smb2_destroy_context(s_smb2_ctx);
+        s_smb2_ctx = NULL;
+    }
+}
+
+/* Trava e confere: so quem recebe 1 pode usar a conexao, e precisa chamar smb_unlock no fim */
+static int smb_enter(void)
+{
+    if (s_smb_state != SMB_STATE_CONNECTED) return 0;
+    smb_lock(-1);
+    if (s_smb_state == SMB_STATE_CONNECTED) return 1; /* pode ter caido enquanto esperava */
+    smb_unlock();
+    return 0;
+}
+
+/* Com a trava na mao, depois de um erro: "arquivo nao existe" e resposta do servidor; sem resposta nem ao eco, a
+ * conexao caiu. Antes o estado continuava "Conectado" e nada mais abria ate reiniciar o HUB. */
+static void smb2_check_alive(const char *what, const char *path)
+{
+    if (!s_smb2_ctx) return;
+    char err[128];
+    snprintf(err, sizeof(err), "%s", smb2_get_error(s_smb2_ctx));
+    if (strstr(err, "NOT_FOUND") || strstr(err, "NO_SUCH_FILE")) return;
+    int alive = smb2_get_fd(s_smb2_ctx) >= 0 && smb2_echo(s_smb2_ctx) == 0;
+    log_warn("SMB2: %s '%s' falhou: %s%s", what, path ? path : "", err, alive ? "" : "; a conexao caiu");
+    if (!alive) {
+        smb2_drop();
+        s_smb_state = SMB_STATE_SERVER_DOWN;
+    }
+}
+
 static void smb_worker_thread(void *arg)
 {
     (void)arg;
@@ -60,15 +132,14 @@ static void smb_worker_thread(void *arg)
     while (s_smb_running) {
         if (s_disconnect_req) {
             s_disconnect_req = 0;
-            if (s_smb2_ctx) {
-                smb2_destroy_context(s_smb2_ctx);
-                s_smb2_ctx = NULL;
-            }
+            smb_lock(-1);
+            smb2_drop();
             if (s_smb1_logged_on) {
                 fileXioDevctl("smb:", SMB_DEVCTL_LOGOFF, NULL, 0, NULL, 0);
                 s_smb1_logged_on = 0;
             }
             s_smb_state = SMB_STATE_OFF;
+            smb_unlock();
             log_info("SMB: Desconectado com sucesso");
         }
 
@@ -109,10 +180,10 @@ static void smb_worker_thread(void *arg)
 
             if (cfg->smb_proto == 0) {
                 /* ─── Modo Moderno: SMB2 / SMB3 via libsmb2 no EE ───────── */
-                if (s_smb2_ctx) {
-                    smb2_destroy_context(s_smb2_ctx);
-                    s_smb2_ctx = NULL;
-                }
+                /* O estado ja e CONNECTING: ate terminar, ninguem mais pede nada por esta conexao */
+                smb_lock(-1);
+                smb2_drop();
+                smb_unlock();
 
                 s_smb2_ctx = smb2_init_context();
                 if (!s_smb2_ctx) {
@@ -219,6 +290,11 @@ void smb_manager_init(void)
     s_connect_req = 0;
     s_disconnect_req = 0;
 
+    if (s_smb_sema < 0) {
+        ee_sema_t sem = { .init_count = 1, .max_count = 1, .option = 0 };
+        s_smb_sema = CreateSema(&sem);
+    }
+
     if (s_smb_thread_id < 0) {
         ee_thread_t th;
         memset(&th, 0, sizeof(th));
@@ -287,12 +363,8 @@ const char *smb_manager_get_share(void)
     return cfg ? cfg->smb_share : "";
 }
 
-int smb_manager_list_dir(const char *subpath, SmbDirCallback cb, void *user_data)
+static int list_dir(const char *subpath, SmbDirCallback cb, void *user_data)
 {
-    if (s_smb_state != SMB_STATE_CONNECTED) {
-        return -1;
-    }
-
     LauncherConfig *cfg = ini_get();
     if (!cfg) return -1;
 
@@ -314,6 +386,7 @@ int smb_manager_list_dir(const char *subpath, SmbDirCallback cb, void *user_data
         struct smb2dir *dir = smb2_opendir(s_smb2_ctx, clean);
         if (!dir) {
             log_info("SMB2: Pasta '%s' vazia ou inexistente no compartilhamento", clean);
+            smb2_check_alive("pasta", clean);
             return 0;
         }
 
@@ -360,7 +433,15 @@ int smb_manager_list_dir(const char *subpath, SmbDirCallback cb, void *user_data
     }
 }
 
-int smb_manager_download_file(const char *smb_rel_path, const char *dest_local_path, SmbProgressCallback progress_cb)
+int smb_manager_list_dir(const char *subpath, SmbDirCallback cb, void *user_data)
+{
+    if (!smb_enter()) return -1;
+    int r = list_dir(subpath, cb, user_data);
+    smb_unlock();
+    return r;
+}
+
+static int download_file(const char *smb_rel_path, const char *dest_local_path, SmbProgressCallback progress_cb)
 {
     if (!smb_rel_path || !dest_local_path)
         return -1;
@@ -475,6 +556,14 @@ int smb_manager_download_file(const char *smb_rel_path, const char *dest_local_p
     return 0;
 }
 
+int smb_manager_download_file(const char *smb_rel_path, const char *dest_local_path, SmbProgressCallback progress_cb)
+{
+    if (!smb_enter()) return -3;
+    int r = download_file(smb_rel_path, dest_local_path, progress_cb);
+    smb_unlock();
+    return r;
+}
+
 struct smb_reader_ctx {
     struct smb2_context *smb2;
     struct smb2fh *fh;
@@ -536,15 +625,10 @@ static int smb_iso_read_cb(void *ctx, unsigned lba, void *buf, unsigned n)
     return 1;
 }
 
-int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len)
+static int extract_iso_id(const char *subpath, char *out_id, size_t max_len)
 {
     if (!subpath || !out_id || max_len == 0) return 0;
     out_id[0] = '\0';
-
-    if (s_smb_state != SMB_STATE_CONNECTED) {
-        log_warn("SMB: extract_iso_id ignorado: SMB nao esta conectado");
-        return 0;
-    }
 
     LauncherConfig *cfg = ini_get();
     if (!cfg) return 0;
@@ -624,6 +708,18 @@ int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len
     }
 }
 
+int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len)
+{
+    if (out_id && max_len) out_id[0] = '\0';
+    if (!smb_enter()) {
+        log_warn("SMB: extract_iso_id ignorado: SMB nao esta conectado");
+        return 0;
+    }
+    int r = extract_iso_id(subpath, out_id, max_len);
+    smb_unlock();
+    return r;
+}
+
 /* Limite de 5 s da libsmb2 (smb2_set_timeout) mais 1 s do poll interno dela */
 #define SMB_CONNECT_WAIT_MS 6000
 
@@ -646,15 +742,18 @@ void smb_manager_shutdown(void)
         log_info("SMB: tentativa de conexao terminou em %d ms", ms);
     }
 
-    if (s_smb2_ctx) {
-        smb2_destroy_context(s_smb2_ctx);
-        s_smb2_ctx = NULL;
+    if (s_smb_sema < 0) return; /* nunca iniciado */
+    if (!smb_lock(SMB_CONNECT_WAIT_MS)) {
+        log_warn("SMB: outra tarefa ainda le da rede depois de %d ms; a conexao fica como esta", SMB_CONNECT_WAIT_MS);
+        return;
     }
+    smb2_drop();
     if (s_smb1_logged_on) {
         fileXioDevctl("smb:", SMB_DEVCTL_LOGOFF, NULL, 0, NULL, 0);
         s_smb1_logged_on = 0;
     }
     s_smb_state = SMB_STATE_OFF;
+    smb_unlock();
 }
 
 struct SmbStreamFile {
@@ -663,12 +762,20 @@ struct SmbStreamFile {
     FILE          *fp1;
     uint64_t       size;
     uint64_t       pos;
+    unsigned       gen; /* s_smb_gen de quando abriu */
 };
 
-SmbStreamFile *smb_manager_stream_open(const char *smb_path)
+/* Trava para usar um arquivo ja aberto: 0 se a conexao em que ele foi aberto nao existe mais */
+static int stream_enter(SmbStreamFile *f)
 {
-    if (!smb_path || !smb_manager_is_connected()) return NULL;
+    if (!f || f->gen != s_smb_gen || !smb_enter()) return 0;
+    if (f->gen == s_smb_gen) return 1;
+    smb_unlock();
+    return 0;
+}
 
+static SmbStreamFile *stream_open(const char *smb_path)
+{
     const char *rel = smb_path;
     if (strncmp(rel, "smb://", 6) == 0) rel += 6;
     else if (strncmp(rel, "smb:/", 5) == 0) rel += 5;
@@ -685,6 +792,7 @@ SmbStreamFile *smb_manager_stream_open(const char *smb_path)
         }
         f->fh2 = smb2_open(s_smb2_ctx, rel, O_RDONLY);
         if (!f->fh2) {
+            smb2_check_alive("abrir", rel);
             free(f);
             return NULL;
         }
@@ -709,13 +817,22 @@ SmbStreamFile *smb_manager_stream_open(const char *smb_path)
     return f;
 }
 
-int smb_manager_stream_read(SmbStreamFile *f, void *buf, size_t len)
+SmbStreamFile *smb_manager_stream_open(const char *smb_path)
 {
-    if (!f || !buf || len == 0) return 0;
+    if (!smb_path || !smb_enter()) return NULL;
+    SmbStreamFile *f = stream_open(smb_path);
+    if (f) f->gen = s_smb_gen;
+    smb_unlock();
+    return f;
+}
+
+static int stream_read(SmbStreamFile *f, void *buf, size_t len)
+{
     if (f->is_smb2) {
         if (!s_smb2_ctx || !f->fh2) return -1;
         int n = smb2_read(s_smb2_ctx, f->fh2, (uint8_t *)buf, (uint32_t)len);
         if (n > 0) f->pos += (uint64_t)n;
+        if (n < 0) smb2_check_alive("ler", NULL);
         return n;
     }
     size_t rd = fread(buf, 1, len, f->fp1);
@@ -723,9 +840,17 @@ int smb_manager_stream_read(SmbStreamFile *f, void *buf, size_t len)
     return (int)rd;
 }
 
-int64_t smb_manager_stream_seek(SmbStreamFile *f, int64_t offset, int whence)
+int smb_manager_stream_read(SmbStreamFile *f, void *buf, size_t len)
 {
-    if (!f) return -1;
+    if (!f || !buf || len == 0) return 0;
+    if (!stream_enter(f)) return -1;
+    int n = stream_read(f, buf, len);
+    smb_unlock();
+    return n;
+}
+
+static int64_t stream_seek(SmbStreamFile *f, int64_t offset, int whence)
+{
     if (f->is_smb2) {
         if (!s_smb2_ctx || !f->fh2) return -1;
         int64_t adj_off = offset;
@@ -749,6 +874,14 @@ int64_t smb_manager_stream_seek(SmbStreamFile *f, int64_t offset, int whence)
     return (int64_t)f->pos;
 }
 
+int64_t smb_manager_stream_seek(SmbStreamFile *f, int64_t offset, int whence)
+{
+    if (!stream_enter(f)) return -1;
+    int64_t r = stream_seek(f, offset, whence);
+    smb_unlock();
+    return r;
+}
+
 uint64_t smb_manager_stream_size(SmbStreamFile *f)
 {
     return f ? f->size : 0;
@@ -763,9 +896,15 @@ void smb_manager_stream_close(SmbStreamFile *f)
 {
     if (!f) return;
     if (f->is_smb2) {
-        if (s_smb2_ctx && f->fh2) smb2_close(s_smb2_ctx, f->fh2);
-    } else {
-        if (f->fp1) fclose(f->fp1);
+        /* Conexao trocada: smb2_destroy_context ja liberou o fh2 */
+        if (stream_enter(f)) {
+            if (f->fh2) smb2_close(s_smb2_ctx, f->fh2);
+            smb_unlock();
+        }
+    } else if (f->fp1) {
+        smb_lock(-1);
+        fclose(f->fp1);
+        smb_unlock();
     }
     free(f);
 }

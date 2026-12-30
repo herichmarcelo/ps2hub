@@ -26,7 +26,17 @@ static const StaticEntry s_static_table[] = {
     {"home.utilities",      "Utilidades",                                   "Utilities"},
     {"home.store",          "Loja",                                         "Store"},
     {"home.downloads",      "Downloads",                                    "Downloads"},
-    {"home.settings",       "Configuracoes",                                "Settings"},
+    {"home.settings",       "Configurações",                                "Settings"},
+    {"home.last",           "Último jogo",                                  "Last played"},
+    {"home.recent",         "Jogados há pouco",                             "Recently played"},
+    {"home.again",          "Jogar de novo",                                "Play again"},
+    {"home.network",        "Rede",                                         "Network"},
+    {"home.count",          "%d jogos",                                     "%d games"},
+    {"home.update",         "Versão %s disponível: aperte SELECT",          "Version %s available: press SELECT"},
+    {"home.count_one",      "%d jogo",                                      "%d game"},
+    {"home.welcome",        "Bem-vindo ao PS2 HUB",                         "Welcome to PS2 HUB"},
+    {"home.welcome_games",  "Abra um jogo em Meus Jogos. Na próxima vez, ele aparece aqui.", "Open a game in My Games. Next time, it shows up here."},
+    {"home.welcome_none",   "Nenhum jogo encontrado ainda. Coloque os jogos na pasta DVD do pendrive ou do cartão.", "No games found yet. Put your games in the DVD folder of the USB drive or card."},
 
     /* Subtitles */
     {"games.subtitle",      "Iniciar ISOs via OPL / Neutrino",              "Launch ISOs via OPL / Neutrino"},

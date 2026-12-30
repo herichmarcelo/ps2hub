@@ -23,6 +23,7 @@ typedef struct {
     int       playing;
     int       paused;
     int       eof_reached;
+    int       buffering;     /* video a espera do dispositivo ou da rede */
     int       is_video;
     HmsFormat format;
     char      path[512];

@@ -309,6 +309,7 @@ int ember_launch(const GameItem *game)
      * rede do HUB continuaria ativa por baixo do Ember. */
     smb_manager_shutdown();
     net_manager_shutdown();
+    launch_wait_hdd(game->title);
     sound_shutdown();
     /* Fecha a porta do controle, como Neutrino, POPS e emuladores ja faziam antes do run_loader. Sem isso o padman
      * do IOP, que continua ligado, segue gravando o estado do controle na memoria que agora e do Ember. */

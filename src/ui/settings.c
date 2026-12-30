@@ -156,13 +156,27 @@ static ConfigItem s_tab0_items[] = {
         "Deixa as capas na proporcao certa em 480i, 480p e 576. Escolha 4:3 so em TV antiga, de tubo ou quadrada.",
         0, 2,
         { "16:9 (TV larga)", "4:3 (TV quadrada)" }
+    },
+    {
+        "Atualizacao do HUB",
+        "Procura uma versao nova no GitHub, mostra as novidades e voce escolhe se instala. Pressione [X] para abrir.",
+        0, 1,
+        { "Abrir" }
+    },
+    {
+        "Avisar de versao nova",
+        "Ligado: quando a rede conecta, o HUB pergunta ao GitHub e avisa na tela inicial. Nada e instalado sem voce mandar.",
+        1, 2,
+        { "Desligado", "Ligado" }
     }
 };
 #define TAB0_COUNT ((int)(sizeof(s_tab0_items) / sizeof(s_tab0_items[0])))
 #define TAB0_MENU480 9
 #define TAB0_TVWIDE 10
+#define TAB0_UPDATE 11
+#define TAB0_UPDAUTO 12
 /* Ordem na tela: "Menu em 480p" fica logo depois da resolucao */
-static const unsigned char s_tab0_order[] = { 0, 1, 2, 3, TAB0_MENU480, TAB0_TVWIDE, 4, 5, 6, 7, 8 };
+static const unsigned char s_tab0_order[] = { 0, 1, 2, 3, TAB0_MENU480, TAB0_TVWIDE, 4, 5, 6, 7, 8, TAB0_UPDATE, TAB0_UPDAUTO };
 
 /* Estado do teste guiado "Maior Resolucao Possivel" (10s por modo) */
 static const int s_max_res_order[] = { 1, 0, 5, 2, 3, 4 };
@@ -439,6 +453,13 @@ static ConfigItem s_tab1_items[] = {
         "Ligado: o HUB pergunta ao app HUB Link do celular se o jogo tem conquistas e abre o jogo com o agente.",
         0, 2,
         { "Desligadas", "Ligadas (pelo celular)" }
+    },
+    /* 16: Servidor FTP (tela propria) */
+    {
+        "Servidor FTP (computador)",
+        "Copie arquivos do computador para o PS2 pela rede, com FileZilla ou WinSCP. Pressione [X] para abrir.",
+        0, 1,
+        { "Abrir" }
     }
 };
 #define TAB1_TOTAL ((int)(sizeof(s_tab1_items) / sizeof(s_tab1_items[0])))
@@ -951,6 +972,7 @@ static ConfigItem *get_active_item(int row)
             list[n++] = &s_tab1_items[11]; /* Usuário SMB */
             list[n++] = &s_tab1_items[12]; /* Senha SMB */
         }
+        list[n++] = &s_tab1_items[16]; /* Servidor FTP */
         list[n++] = &s_tab1_items[13]; /* HUB Link */
         list[n++] = &s_tab1_items[14]; /* HUB Link sempre ligado */
         list[n++] = &s_tab1_items[15]; /* Conquistas */
@@ -1016,6 +1038,7 @@ void settings_init(void)
         s_tab0_items[7].val_idx = cfg->cover_download ? 1 : 0;
         s_tab0_items[TAB0_MENU480].val_idx = cfg->menu_480p ? 0 : 1;
         s_tab0_items[TAB0_TVWIDE].val_idx = cfg->tv_wide ? 0 : 1;
+        s_tab0_items[TAB0_UPDAUTO].val_idx = cfg->update_auto ? 1 : 0;
 
         s_tab1_items[0].val_idx = cfg->smb_proto % s_tab1_items[0].val_count;
         s_tab1_items[1].val_idx = (cfg->smb_port == 139) ? 1 : 0;
@@ -1547,6 +1570,12 @@ void settings_update(float dt)
             sound_play(SFX_CONFIRM, 85);
             return;
         }
+    } else if (s_active_tab == 0 && cur == &s_tab0_items[TAB0_UPDATE]) {
+        if (pad_pressed(PAD_CROSS)) {
+            sound_play(SFX_CONFIRM, 85);
+            app_goto(SCREEN_UPDATE);
+            return;
+        }
     } else if (s_active_tab == 0 && cur == &s_tab0_items[8]) {
         if (pad_pressed(PAD_CROSS)) {
             sadj_open();
@@ -1557,7 +1586,13 @@ void settings_update(float dt)
 
     /* Abertura dos editores específicos via [X] na Aba de Rede */
     if (s_active_tab == 1) {
-        if (cur == &s_tab1_items[13]) {
+        if (cur == &s_tab1_items[16]) {
+            if (pad_pressed(PAD_CROSS)) {
+                sound_play(SFX_CONFIRM, 85);
+                app_goto(SCREEN_FTP);
+                return;
+            }
+        } else if (cur == &s_tab1_items[13]) {
             /* HUB Link: tela propria, com o IP e o codigo para o celular */
             if (pad_pressed(PAD_CROSS)) {
                 sound_play(SFX_CONFIRM, 85);
@@ -1724,6 +1759,7 @@ void settings_update(float dt)
             cfg->accent_index     = s_tab0_items[1].val_idx;
             cfg->waves_bg         = s_tab0_items[6].val_idx;
             cfg->cover_download   = s_tab0_items[7].val_idx;
+            cfg->update_auto      = s_tab0_items[TAB0_UPDAUTO].val_idx;
             if (cur == &s_tab0_items[TAB0_TVWIDE]) {
                 cfg->tv_wide = s_tab0_items[TAB0_TVWIDE].val_idx == 0;
                 gfx_set_tv_wide(cfg->tv_wide);

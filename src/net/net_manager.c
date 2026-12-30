@@ -236,8 +236,13 @@ static void net_worker_thread(void *arg)
         if (s_use_dhcp) {
             t_ip_info chk;
             if (ps2ip_getconfig("sm0", &chk) >= 0) {
-                if (chk.dhcp_status == DHCP_STATE_BOUND) {
-                    if (s_state != NET_STATE_CONNECTED || s_contingency) {
+                /* O lwIP marca BOUND antes de gravar o endereco (dhcp_bind chama netif_set_addr depois):
+                 * so vale com IP de verdade, e se o roteador trocar o IP os textos sao refeitos. */
+                u8 *ipb = (u8 *)&chk.ipaddr;
+                char cur_ip[16];
+                snprintf(cur_ip, sizeof(cur_ip), "%u.%u.%u.%u", ipb[0], ipb[1], ipb[2], ipb[3]);
+                if (chk.dhcp_status == DHCP_STATE_BOUND && (ipb[0] | ipb[1] | ipb[2] | ipb[3])) {
+                    if (s_state != NET_STATE_CONNECTED || s_contingency || strcmp(cur_ip, s_live_ip) != 0) {
                         s_state = NET_STATE_CONNECTED;
                         s_contingency = 0;
 

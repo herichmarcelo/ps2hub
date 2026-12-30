@@ -848,10 +848,15 @@ static int c16_ok(const u8 *p, unsigned w, unsigned h)
 
 static int write_whole(const char *path, const void *data, int len)
 {
+    int step = strncmp(path, "mmce", 4) == 0 ? MMCE_BLOCK : len, ok = 1;
+    remove(path); /* o MMCE recusa zerar um arquivo que ja existe */
     FILE *f = fopen(path, "wb");
     if (!f) return 0;
     setvbuf(f, NULL, _IONBF, 0);
-    int ok = fwrite(data, len, 1, f) == 1;
+    for (int i = 0; ok && i < len; i += step) {
+        int n = len - i < step ? len - i : step;
+        ok = fwrite((const u8 *)data + i, n, 1, f) == 1;
+    }
     if (fclose(f) != 0) ok = 0;
     if (!ok) remove(path);
     return ok;
@@ -946,6 +951,13 @@ static void route_options(Req *r, Out *o, int write)
     GameConfig c;
     memset(&c, 0, sizeof(c));
     game_config_load(id, &c);
+    for (int i = 0, n = games_get_count(PLATFORM_ALL); i < n; i++) {
+        const GameItem *x = games_get_at(PLATFORM_ALL, i);
+        if (x && x->platform == PLATFORM_PS2 && strcmp(x->game_id, id) == 0) {
+            game_config_apply_ps2_default(&c); /* o celular mostra o mesmo motor que o HUB vai usar */
+            break;
+        }
+    }
     snprintf(c.game_id, sizeof(c.game_id), "%s", id);
     if (write) {
         char body[1024];
@@ -1083,6 +1095,77 @@ static s64 file_size(const char *path)
     return sz;
 }
 
+/* ─── Envio para cartao (MMCE e memory card), que nao tem "renomear" ─────────
+ * Ate CARD_COPY_MAX: recebe em <caminho>.parcial e, completo, copia para o nome final (o antigo so sai nessa hora).
+ * Acima disso a copia passaria dos 90 s que o app espera: grava direto no nome final, e o .parcial e so uma marca
+ * de "incompleto" com o texto DIRECT_MARK. */
+#define CARD_COPY_MAX (8LL * 1024 * 1024)
+static const char DIRECT_MARK[16] = "PS2HUB-DIRETO-1";
+
+static int is_card(const char *p) { return strncmp(p, "mmce", 4) == 0 || is_mc(p); }
+
+static int card_write(int fd, const u8 *p, int n)
+{
+    int w = 0;
+    while (w < n) {
+        int b = n - w > MMCE_BLOCK ? MMCE_BLOCK : n - w;
+        if (fileXioWrite(fd, p + w, b) != b) break;
+        w += b;
+    }
+    return w;
+}
+
+static int has_direct_mark(const char *part)
+{
+    static u8 b[64] __attribute__((aligned(64)));
+    sio2_lock();
+    int fd = fileXioOpen(part, FIO_O_RDONLY, 0);
+    int n = fd >= 0 ? fileXioRead(fd, b, sizeof(DIRECT_MARK)) : 0;
+    if (fd >= 0) fileXioClose(fd);
+    sio2_unlock();
+    return n == (int)sizeof(DIRECT_MARK) && memcmp(b, DIRECT_MARK, sizeof(DIRECT_MARK)) == 0;
+}
+
+static int put_direct_mark(const char *part)
+{
+    static u8 b[64] __attribute__((aligned(64)));
+    memcpy(b, DIRECT_MARK, sizeof(DIRECT_MARK));
+    int fd = fileXioOpen(part, FIO_O_WRONLY | FIO_O_CREAT, 0666);
+    int ok = fd >= 0 && fileXioWrite(fd, b, sizeof(DIRECT_MARK)) == (int)sizeof(DIRECT_MARK);
+    if (fd >= 0 && fileXioClose(fd) < 0) ok = 0;
+    return ok;
+}
+
+/* src por cima de dst, soltando a trava a cada bloco para o controle e as telas andarem. 1 = copiou tudo */
+static int card_copy(const char *src, const char *dst, s64 size)
+{
+    sio2_lock();
+    fileXioRemove(dst);
+    int a = fileXioOpen(src, FIO_O_RDONLY, 0);
+    int b = a >= 0 ? fileXioOpen(dst, FIO_O_WRONLY | FIO_O_CREAT, 0666) : -1;
+    sio2_unlock();
+    s64 pos = 0;
+    while (b >= 0 && pos < size) {
+        int n = size - pos > IO_CHUNK ? IO_CHUNK : (int)(size - pos), k = 0;
+        sio2_lock();
+        while (k < n) {
+            int g = fileXioRead(a, s_io + k, n - k > MMCE_BLOCK ? MMCE_BLOCK : n - k);
+            if (g <= 0) break;
+            k += g;
+        }
+        int ok = k == n && card_write(b, s_io, n) == n;
+        sio2_unlock();
+        if (!ok) break;
+        pos += n;
+    }
+    int ok = b >= 0 && pos == size;
+    sio2_lock();
+    if (a >= 0) fileXioClose(a);
+    if (b >= 0 && fileXioClose(b) < 0) ok = 0;
+    sio2_unlock();
+    return ok && file_size(dst) == size;
+}
+
 /* GET /api/envio?caminho=... -> quanto do envio ja esta no PS2 (.parcial), para retomar */
 static void route_upload_state(Req *r, Out *o)
 {
@@ -1091,6 +1174,14 @@ static void route_upload_state(Req *r, Out *o)
     if (!path_ok(path, 1)) { reply_error(o, 403, "Esta unidade nao aceita envios"); return; }
     snprintf(part, sizeof(part), "%s.parcial", path);
     s64 p = file_size(part), f = file_size(path);
+    if (is_card(path) && p >= 0) {
+        if (has_direct_mark(part)) {
+            p = f;
+            f = -1; /* o que esta no nome final ainda e o envio incompleto */
+        } else if (p > CARD_COPY_MAX) {
+            p = 0; /* sobra da 1.0.95 para tras, que nao conseguia terminar: recomeca */
+        }
+    }
     out_json_head(o, 200);
     out_str(o, "{\"ok\":true,\"parcial\":");
     out_u64(o, p > 0 ? (unsigned long long)p : 0);
@@ -1118,7 +1209,15 @@ static void route_upload(Req *r, Out *o)
 
     snprintf(part, sizeof(part), "%s.parcial", path);
     int bus = sio2_path_uses_bus(path);
-    int to_mmce = strncmp(path, "mmce", 4) == 0;
+    int card = is_card(path);
+    int direct = card && total > CARD_COPY_MAX;
+    const char *out = direct ? path : part;
+
+    if (direct && start > 0 && !has_direct_mark(part)) {
+        out_json_head(o, 409); /* nao ha envio direto comecado: o app volta ao inicio */
+        out_str(o, "{\"ok\":false,\"erro\":\"Envio fora de ordem\",\"parcial\":0}");
+        return;
+    }
 
     if (bus) sio2_lock();
     int fd;
@@ -1127,16 +1226,24 @@ static void route_upload(Req *r, Out *o)
         snprintf(dir, sizeof(dir), "%.*s", (int)(base_name(path) - path - 1), path);
         if (dir[0] && dir[strlen(dir) - 1] != ':') fileXioMkdir(dir, 0777);
         fileXioRemove(part);
-        fd = fileXioOpen(part, FIO_O_WRONLY | FIO_O_CREAT | (to_mmce ? 0 : FIO_O_TRUNC), 0666);
+        if (direct) {
+            fd = put_direct_mark(part) ? 0 : -1; /* a marca vem antes: sem ela, um pedaco passaria por arquivo pronto */
+            if (fd >= 0) fileXioRemove(path);
+        } else {
+            fd = 0;
+        }
+        if (fd >= 0) fd = fileXioOpen(out, FIO_O_WRONLY | FIO_O_CREAT | (card ? 0 : FIO_O_TRUNC), 0666);
     } else {
-        fd = fileXioOpen(part, FIO_O_WRONLY, 0666);
+        fd = fileXioOpen(out, FIO_O_WRONLY, 0666);
     }
     s64 cur = (fd >= 0) ? fileXioLseek64(fd, 0, SEEK_END) : -1;
     if (bus) sio2_unlock();
 
     if (fd < 0) { reply_error(o, 500, "Nao consegui abrir o arquivo no PS2"); return; }
     if (cur != start) {
+        if (bus) sio2_lock();
         fileXioClose(fd);
+        if (bus) sio2_unlock();
         out_json_head(o, 409);
         out_str(o, "{\"ok\":false,\"erro\":\"Envio fora de ordem\",\"parcial\":");
         out_u64(o, cur > 0 ? (unsigned long long)cur : 0);
@@ -1162,17 +1269,7 @@ static void route_upload(Req *r, Out *o)
         }
         if (got <= 0) { err = 1; break; }
         if (bus) sio2_lock();
-        int w = 0;
-        if (to_mmce) {
-            while (w < got) {
-                int b = got - w > MMCE_BLOCK ? MMCE_BLOCK : got - w;
-                int k = fileXioWrite(fd, s_io + w, b);
-                if (k != b) break;
-                w += k;
-            }
-        } else {
-            w = fileXioWrite(fd, s_io, got);
-        }
+        int w = card ? card_write(fd, s_io, got) : fileXioWrite(fd, s_io, got);
         if (bus) sio2_unlock();
         if (w != got) { err = 2; break; }
         left -= got;
@@ -1195,11 +1292,23 @@ static void route_upload(Req *r, Out *o)
 
     int done = (start + len == total);
     if (done) {
-        if (bus) sio2_lock();
-        fileXioRemove(path);
-        int rn = fileXioRename(part, path);
-        if (bus) sio2_unlock();
-        if (rn < 0) { reply_error(o, 500, "Recebi tudo, mas nao consegui dar o nome final"); return; }
+        int rn = 0;
+        if (card) {
+            if (!direct) {
+                set_status("Terminando %.60s", s_st.xfer_name);
+                if (!card_copy(part, path, total) && !card_copy(part, path, total)) rn = -1;
+            }
+            /* Mesmo com erro o .parcial sai: completo, ele faria o app achar que o envio terminou */
+            sio2_lock();
+            if (rn < 0) fileXioRemove(path);
+            fileXioRemove(part);
+            sio2_unlock();
+        } else {
+            fileXioRemove(path);
+            rn = fileXioRename(part, path);
+        }
+        if (rn < 0) { reply_error(o, 500, card ? "Recebi tudo, mas nao consegui gravar no cartao (cheio?)"
+                                                        : "Recebi tudo, mas nao consegui dar o nome final"); return; }
         log_info("HUB Link: arquivo recebido %s (%u KB, ultimo bloco %u KB/s)", path,
                  (unsigned)(total / 1024), s_st.xfer_kbps);
         set_status("Recebido: %.60s", s_st.xfer_name);
@@ -1272,6 +1381,8 @@ static const char *screen_name(ScreenId s)
     case SCREEN_WIZARD: return "assistente";
     case SCREEN_MEDIA: return "midia";
     case SCREEN_HUBLINK: return "hublink";
+    case SCREEN_UPDATE: return "atualizacao";
+    case SCREEN_FTP: return "ftp";
     }
     return "outra";
 }

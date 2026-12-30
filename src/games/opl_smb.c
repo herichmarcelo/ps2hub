@@ -432,6 +432,11 @@ static void sync_opl_network_cfg(const char *opl_elf_path)
         write_opl_network_cfg_file(cfg_path, cfg);
     }
 
+    /* Aberto do cartao do MMCE, o lancador nao tem driver de MMCE depois do reinicio do IOP e so acha a rede em
+     * mc0:/OPL/ (sysload-opl-launcher/src/sysload/main.c, load_net_config). Sem a pasta ele parava no erro -12. */
+    if (strncmp(opl_elf_path, "mmce", 4) == 0)
+        mkdir("mc0:/OPL", 0777);
+
     struct stat st;
     if (stat("mc0:/OPL", &st) == 0 && S_ISDIR(st.st_mode)) {
         write_opl_network_cfg_file("mc0:/OPL/conf_network.cfg", cfg);
@@ -480,11 +485,7 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media)
         smb_manager_shutdown();
         net_manager_shutdown();
     }
-    if (hdd_manager_is_present() && hdd_manager_get_state() != HDD_STATE_IDLE) {
-        if (hdd_manager_wait_idle(20000) == 0) {
-            hdd_manager_shutdown();
-        }
-    }
+    launch_release_hdd(iso);
 
     sound_shutdown();
     pad_shutdown();

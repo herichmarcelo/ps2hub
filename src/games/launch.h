@@ -18,6 +18,11 @@ void launch_show_note(const char *title, const char *msg, const char *note);
  * path: nome do caminho, so para o log. */
 void launch_stop_tasks(const char *path);
 
+/* Espera a procura do HD terminar e desliga o HD. Chamar por ultimo, logo antes de som, controle e video.
+ * Sem isso a tela ficava preta: enquanto o ps2hdd espera um disco que nao existe, o IOP nao carrega programa algum. */
+void launch_release_hdd(const char *title);
+void launch_wait_hdd(const char *title); /* so a espera, sem desligar o HD */
+
 /* Grava no memory card o que falta para a volta ao HUB (boot_installer_prepare_return em mc0:). Se precisar gravar,
  * avisa na tela e depois volta a mostrar title e msg. Chamar depois de launch_stop_tasks.
  * Retorna 1 se mc0:/BOOT/BOOT.ELF pode ser usado. */

@@ -28,6 +28,10 @@ def check(name, cond, extra=""):
     else: fail += 1
 
 
+def no_servidor(cmd):
+    return subprocess.run(["docker", "exec", "hublink_teste", "sh", "-c", cmd], capture_output=True, text=True).stdout
+
+
 # Descoberta (UDP, aqui direto no endereco porque broadcast nao passa pelo Docker)
 u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.settimeout(3)
 u.sendto(b"HUBLINK?", (H, 47990))
@@ -106,6 +110,46 @@ check("ultimo bloco conclui", s == 200 and js["concluido"] is True, str(js))
 s, d = req("GET", "/api/arquivo", q={"caminho": dest}, raw=True); check("arquivo no PS2 igual ao enviado", d == data, f"{len(d)} bytes")
 s, js = req("GET", "/api/arquivos", q={"caminho": "mass0:/DVD"})
 check("sem .parcial sobrando", not any(i["nome"].endswith(".parcial") for i in js["itens"]), str([i["nome"] for i in js["itens"]]))
+
+# Cartao MMCE: sem renomear. envia() faz o que o app faz (UploadWorker.kt): blocos, e depois de um erro pergunta a posicao
+def envia(caminho, dados, bloco, ate=None):
+    pos = req("GET", "/api/envio", q={"caminho": caminho})[1]["parcial"]
+    erros = 0
+    while pos < len(dados):
+        if ate is not None and pos >= ate: return "parado"
+        s, js = req("PUT", "/api/arquivo", dados[pos:pos + bloco], q={"caminho": caminho, "inicio": pos, "total": len(dados)})
+        if s == 200: pos = js["parcial"]; continue
+        if s == 409: pos = js["parcial"]
+        else:
+            pos = req("GET", "/api/envio", q={"caminho": caminho})[1]["parcial"]
+        erros += 1
+        if erros > 5: return "erro"
+    return "concluido"
+def baixa(caminho): return req("GET", "/api/arquivo", q={"caminho": caminho}, raw=True)
+def pasta(caminho): return [i["nome"] for i in req("GET", "/api/arquivos", q={"caminho": caminho})[1].get("itens", [])]
+M4 = 4 << 20
+peq, peq2, grande = data[:700001], data[7:900010], (data + b"z") * 12
+for u in ("mmce0:", "mc0:"):
+    a = u + "/VMC/save.bin"
+    check(u + " arquivo pequeno novo", envia(a, peq, 300000) == "concluido" and baixa(a) == (200, peq), str(pasta(u + "/VMC")))
+    check(u + " pequeno por cima de outro", envia(a, peq2, 300000) == "concluido" and baixa(a) == (200, peq2))
+    envia(a, peq, 300000, ate=300000)
+    check(u + " envio pela metade: o antigo continua inteiro", baixa(a) == (200, peq2))
+    check(u + " retomada termina", envia(a, peq, 300000) == "concluido" and baixa(a) == (200, peq))
+    check(u + " sem .parcial sobrando", pasta(u + "/VMC") == ["save.bin"], str(pasta(u + "/VMC")))
+a = "mmce0:/DVD/Jogo Grande.iso"
+check("mmce0: grande, em blocos de 4 MB", envia(a, grande, M4) == "concluido" and baixa(a) == (200, grande), f"{len(grande)} bytes")
+envia(a, grande[::-1], M4, ate=M4)
+s, js = req("GET", "/api/envio", q={"caminho": a}); check("mmce0: grande parado em 4 MB", js["parcial"] == M4, str(js))
+check("mmce0: grande retomado", envia(a, grande[::-1], M4) == "concluido" and baixa(a) == (200, grande[::-1]))
+check("mmce0: grande sem .parcial sobrando", pasta("mmce0:/DVD") == ["Jogo Grande.iso"], str(pasta("mmce0:/DVD")))
+s, js = req("GET", "/api/envio", q={"caminho": a}); check("mmce0: terminado nao tem parcial", js["parcial"] == 0 and js["existe"], str(js))
+a = "mmce0:/VMC/falha_copia.bin"
+check("mmce0: se a copia falha, o app recebe erro (nao 'concluido')", envia(a, peq, 300000) == "erro" and baixa(a)[0] == 404)
+no_servidor("head -c 5000000 /dev/zero > '/data/mmce0/DVD/Velho.iso.parcial'")
+check("mmce0: sobra .parcial do HUB antigo recomeca do zero", envia("mmce0:/DVD/Velho.iso", grande, M4) == "concluido" and baixa("mmce0:/DVD/Velho.iso") == (200, grande))
+check("mmce0: sobra antiga foi embora", "Velho.iso.parcial" not in pasta("mmce0:/DVD"), str(pasta("mmce0:/DVD")))
+
 s, js = req("PUT", "/api/arquivo", b"x", q={"caminho": "mass0:/POPS/POPS.ELF", "inicio": 0, "total": 1}); check("POPS.ELF recusado", s == 403, js.get("erro", ""))
 s, js = req("PUT", "/api/arquivo", b"x", q={"caminho": "mass0:/DVD/g.iso", "inicio": 0, "total": 5 * 1024**3}); check("5 GB recusado (FAT32)", s == 413, js.get("erro", ""))
 s, js = req("PUT", "/api/arquivo", b"x", q={"caminho": "pfs0:/x.iso", "inicio": 0, "total": 1}); check("HD so leitura -> 403", s == 403)
@@ -146,10 +190,6 @@ tok = tok_saved
 s, js = req("GET", "/api/info"); check("token antigo continua valendo", s == 200)
 
 # Pareamento salvo: o servidor religa (como na volta do jogo) e o celular continua pareado
-def no_servidor(cmd):
-    return subprocess.run(["docker", "exec", "hublink_teste", "sh", "-c", cmd], capture_output=True, text=True).stdout
-
-
 def pedir(arquivo):
     no_servidor("touch /data/" + arquivo)
     for _ in range(50):

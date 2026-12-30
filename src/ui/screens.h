@@ -56,6 +56,18 @@ void hms_init(void);
 void hms_update(float dt);
 void hms_draw(void);
 
+/* Atualizacao pela internet (ui/update.c) */
+void update_screen_init(void);
+int  update_screen_uses_start(void);
+void update_screen_update(float dt);
+void update_screen_draw(void);
+
+/* Servidor FTP (ui/ftp.c) */
+void ftp_screen_init(void);
+void ftp_screen_leave(void);
+int  ftp_screen_uses_start(void);
+void ftp_screen_update(float dt);
+void ftp_screen_draw(void);
 void hublink_init(void);
 void hublink_update(float dt);
 void hublink_draw(void);

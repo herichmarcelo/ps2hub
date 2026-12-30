@@ -585,8 +585,19 @@ static int resolve_host(const char *host, int port, struct sockaddr_in *out_sin)
     return -1;
 }
 
-int http_request(const char *host, int port, int is_https, const char *path, char *buf, int max_buf, int *body_offset, int *body_len)
+/* O GitHub manda os arquivos das releases por um endereco assinado de uns 900 caracteres, com cabecalho de quase 6 KB
+ * (medido em 2026-12-29). Grande demais para a pilha das threads: fica no heap. */
+#define URL_MAX_LEN 2048
+typedef struct {
+    char url[URL_MAX_LEN], path[URL_MAX_LEN], loc[URL_MAX_LEN];
+    char req[URL_MAX_LEN + 384];
+    char hbuf[8192];
+} HttpBig;
+
+static int http_request_cb(const char *host, int port, int is_https, const char *path, char *buf, int max_buf,
+                           int *body_offset, int *body_len, HttpProgressCb cb, void *user)
 {
+    int cancelled = 0;
     if (!host || !host[0] || !path || !path[0] || !buf || max_buf < 64)
         return HTTP_ERR_PROTO;
 
@@ -655,6 +666,10 @@ int http_request(const char *host, int port, int is_https, const char *path, cha
                 int n = wolfSSL_read(ssl, buf + total_read, max_buf - 1 - total_read);
                 if (n <= 0) break;
                 total_read += n;
+                if (cb && cb(total_read, 0, 0, user)) {
+                    cancelled = 1;
+                    break;
+                }
             }
             buf[total_read] = '\0';
 
@@ -696,6 +711,10 @@ int http_request(const char *host, int port, int is_https, const char *path, cha
                 if (n > 0) {
                     total_read += n;
                     ms = 0; /* Reset timeout enquanto dados chegam */
+                    if (cb && cb(total_read, 0, 0, user)) {
+                        cancelled = 1;
+                        break;
+                    }
                 } else if (n == 0) {
                     break; /* Conexão finalizada pelo servidor */
                 } else {
@@ -731,7 +750,12 @@ int http_request(const char *host, int port, int is_https, const char *path, cha
     }
 
     close(s);
-    return st;
+    return cancelled ? HTTP_ERR_CANCELLED : st;
+}
+
+int http_request(const char *host, int port, int is_https, const char *path, char *buf, int max_buf, int *body_offset, int *body_len)
+{
+    return http_request_cb(host, port, is_https, path, buf, max_buf, body_offset, body_len, NULL, NULL);
 }
 
 static int parse_url(const char *url, char *host, int max_host, int *port, int *is_https, char *path, int max_path)
@@ -771,7 +795,7 @@ static int parse_url(const char *url, char *host, int max_host, int *port, int *
     }
 
     if (slash) {
-        snprintf(path, max_path, "%.255s", slash);
+        snprintf(path, max_path, "%s", slash);
     } else {
         snprintf(path, max_path, "/");
     }
@@ -779,30 +803,31 @@ static int parse_url(const char *url, char *host, int max_host, int *port, int *
     return 1;
 }
 
-int http_get_url(const char *url, char *buf, int max_buf, int *body_offset, int *body_len)
+static int get_url_big(HttpBig *w, const char *url, char *buf, int max_buf, int *body_offset, int *body_len,
+                       HttpProgressCb cb, void *user)
 {
-    char cur_url[384];
-    snprintf(cur_url, sizeof(cur_url), "%.383s", url);
+    char *cur_url = w->url, *path = w->path, *loc = w->loc;
+    snprintf(w->url, sizeof(w->url), "%s", url);
 
     /* Segue até 3 redirecionamentos (301, 302, 307, 308) */
     for (int redirects = 0; redirects <= 3; redirects++) {
-        char host[128], path[256];
+        char host[128];
         int port = 80, is_https = 0;
-        if (!parse_url(cur_url, host, sizeof(host), &port, &is_https, path, sizeof(path)))
+        if (!parse_url(cur_url, host, sizeof(host), &port, &is_https, path, sizeof(w->path)))
             return HTTP_ERR_PROTO;
 
-        int status = http_request(host, port, is_https, path, buf, max_buf, body_offset, body_len);
+        int status = http_request_cb(host, port, is_https, path, buf, max_buf, body_offset, body_len, cb, user);
         if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-            char loc[384] = {0};
-            if (extract_http_header(buf, *body_offset, "Location:", loc, sizeof(loc))) {
-                log_info("http_client: seguindo redirecionamento %d para '%s'", status, loc);
+            loc[0] = '\0';
+            if (extract_http_header(buf, *body_offset, "Location:", loc, sizeof(w->loc))) {
+                log_info("http_client: seguindo redirecionamento %d para '%.80s'", status, loc);
                 if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) {
-                    snprintf(cur_url, sizeof(cur_url), "%.383s", loc);
+                    snprintf(cur_url, sizeof(w->url), "%s", loc);
                 } else if (loc[0] == '/') {
-                    snprintf(cur_url, sizeof(cur_url), "%s://%s:%d%s",
+                    snprintf(cur_url, sizeof(w->url), "%s://%s:%d%s",
                              is_https ? "https" : "http", host, port, loc);
                 } else {
-                    snprintf(cur_url, sizeof(cur_url), "%s://%s:%d/%s",
+                    snprintf(cur_url, sizeof(w->url), "%s://%s:%d/%s",
                              is_https ? "https" : "http", host, port, loc);
                 }
                 continue;
@@ -815,18 +840,33 @@ int http_get_url(const char *url, char *buf, int max_buf, int *body_offset, int 
     return HTTP_ERR_PROTO;
 }
 
+int http_get_url_cb(const char *url, char *buf, int max_buf, int *body_offset, int *body_len, HttpProgressCb cb, void *user)
+{
+    if (!url || !url[0]) return HTTP_ERR_PROTO;
+    HttpBig *w = malloc(sizeof(*w));
+    if (!w) return HTTP_ERR_BUF_OVERFLOW;
+    int st = get_url_big(w, url, buf, max_buf, body_offset, body_len, cb, user);
+    free(w);
+    return st;
+}
+
+int http_get_url(const char *url, char *buf, int max_buf, int *body_offset, int *body_len)
+{
+    return http_get_url_cb(url, buf, max_buf, body_offset, body_len, NULL, NULL);
+}
+
 int https_get(const char *host, const char *path, char *buf, int max_buf, int *body_offset, int *body_len)
 {
     return http_request(host, 443, 1, path, buf, max_buf, body_offset, body_len);
 }
 
-int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb, void *user)
+static int download_big(HttpBig *w, const char *url, const char *dest_path, HttpProgressCb cb, void *user)
 {
     if (!url || !url[0] || !dest_path || !dest_path[0])
         return HTTP_ERR_PROTO;
 
-    char cur_url[384];
-    snprintf(cur_url, sizeof(cur_url), "%.383s", url);
+    char *cur_url = w->url, *path = w->path, *loc = w->loc, *req = w->req, *hbuf = w->hbuf;
+    snprintf(w->url, sizeof(w->url), "%s", url);
 
     /* Gravação em arquivo temporário .part */
     char part_path[320];
@@ -834,9 +874,9 @@ int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb
 
     /* Segue até 3 redirecionamentos para download (inclusive http -> https) */
     for (int redirects = 0; redirects <= 3; redirects++) {
-        char host[128], path[256];
+        char host[128];
         int port = 80, is_https = 0;
-        if (!parse_url(cur_url, host, sizeof(host), &port, &is_https, path, sizeof(path)))
+        if (!parse_url(cur_url, host, sizeof(host), &port, &is_https, path, sizeof(w->path)))
             return HTTP_ERR_PROTO;
 
         WOLFSSL_CTX *ctx = NULL;
@@ -872,17 +912,16 @@ int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb
             log_info("http_client: arquivo .part detectado (%ld bytes). Solicitando Range...", resume_offset);
         }
 
-        char req[640];
         int req_len = 0;
         if (port == 80 || port == 443) {
-            req_len = snprintf(req, sizeof(req),
+            req_len = snprintf(req, sizeof(w->req),
                                "GET %s HTTP/1.0\r\n"
                                "Host: %s\r\n"
                                "User-Agent: PS2-Hub/1.0\r\n"
                                "Accept: */*\r\n",
                                path, host);
         } else {
-            req_len = snprintf(req, sizeof(req),
+            req_len = snprintf(req, sizeof(w->req),
                                "GET %s HTTP/1.0\r\n"
                                "Host: %s:%d\r\n"
                                "User-Agent: PS2-Hub/1.0\r\n"
@@ -890,10 +929,10 @@ int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb
                                path, host, port);
         }
 
-        if (resume_offset > 0 && req_len < (int)sizeof(req) - 64) {
-            req_len += snprintf(req + req_len, sizeof(req) - req_len, "Range: bytes=%ld-\r\n", resume_offset);
+        if (resume_offset > 0 && req_len < (int)sizeof(w->req) - 64) {
+            req_len += snprintf(req + req_len, sizeof(w->req) - req_len, "Range: bytes=%ld-\r\n", resume_offset);
         }
-        req_len += snprintf(req + req_len, sizeof(req) - req_len, "Connection: close\r\n\r\n");
+        req_len += snprintf(req + req_len, sizeof(w->req) - req_len, "Connection: close\r\n\r\n");
 
         WOLFSSL *ssl = NULL;
         if (is_https) {
@@ -923,16 +962,15 @@ int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb
         }
 
         /* Leitura dos headers HTTP (timeout 10s) */
-        char hbuf[4096];
         int hpos = 0;
         int status = -1;
         int body_offset = -1;
         int content_len = -1;
 
-        for (int ms = 0; ms < 10000 && hpos < (int)sizeof(hbuf) - 1; ms += 20) {
+        for (int ms = 0; ms < 10000 && hpos < (int)sizeof(w->hbuf) - 1; ms += 20) {
             int n = is_https ?
-                wolfSSL_read(ssl, hbuf + hpos, sizeof(hbuf) - 1 - hpos) :
-                recv(s, hbuf + hpos, sizeof(hbuf) - 1 - hpos, 0x08);
+                wolfSSL_read(ssl, hbuf + hpos, sizeof(w->hbuf) - 1 - hpos) :
+                recv(s, hbuf + hpos, sizeof(w->hbuf) - 1 - hpos, 0x08);
             if (n > 0) {
                 hpos += n;
                 hbuf[hpos] = '\0';
@@ -952,16 +990,16 @@ int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb
 
         /* Redirecionamentos 301, 302, 307, 308 */
         if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
-            char loc[384] = {0};
-            if (extract_http_header(hbuf, (body_offset > 0) ? body_offset : hpos, "Location:", loc, sizeof(loc))) {
-                log_info("http_client: redirecionando download (%d) para '%s'", status, loc);
+            loc[0] = '\0';
+            if (extract_http_header(hbuf, (body_offset > 0) ? body_offset : hpos, "Location:", loc, sizeof(w->loc))) {
+                log_info("http_client: redirecionando download (%d) para '%.80s'", status, loc);
                 if (strncmp(loc, "http://", 7) == 0 || strncmp(loc, "https://", 8) == 0) {
-                    snprintf(cur_url, sizeof(cur_url), "%.383s", loc);
+                    snprintf(cur_url, sizeof(w->url), "%s", loc);
                 } else if (loc[0] == '/') {
-                    snprintf(cur_url, sizeof(cur_url), "%s://%s:%d%s",
+                    snprintf(cur_url, sizeof(w->url), "%s://%s:%d%s",
                              is_https ? "https" : "http", host, port, loc);
                 } else {
-                    snprintf(cur_url, sizeof(cur_url), "%s://%s:%d/%s",
+                    snprintf(cur_url, sizeof(w->url), "%s://%s:%d/%s",
                              is_https ? "https" : "http", host, port, loc);
                 }
                 if (ssl) { wolfSSL_shutdown(ssl); wolfSSL_free(ssl); }
@@ -972,7 +1010,7 @@ int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb
 
         /* Verifica se o status é sucesso (200 OK ou 206 Partial Content) */
         if (status != 200 && status != 206) {
-            log_warn("http_client: resposta HTTP %d para %s", status, cur_url);
+            log_warn("http_client: resposta HTTP %d para %.80s", status, cur_url);
             if (ssl) { wolfSSL_shutdown(ssl); wolfSSL_free(ssl); }
             close(s);
             return (status > 0) ? status : HTTP_ERR_PROTO;
@@ -1120,4 +1158,13 @@ int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb
 
     log_warn("http_client: limite de redirecionamentos de download excedido");
     return HTTP_ERR_PROTO;
+}
+
+int http_download_file(const char *url, const char *dest_path, HttpProgressCb cb, void *user)
+{
+    HttpBig *w = malloc(sizeof(*w));
+    if (!w) return HTTP_ERR_BUF_OVERFLOW;
+    int st = download_big(w, url, dest_path, cb, user);
+    free(w);
+    return st;
 }

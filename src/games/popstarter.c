@@ -487,11 +487,7 @@ int popstarter_launch(const GameItem *game)
     /* 8. Desliga os subsistemas */
     smb_manager_shutdown();
     net_manager_shutdown();
-    if (hdd_manager_is_present() && hdd_manager_get_state() != HDD_STATE_IDLE) {
-        if (hdd_manager_wait_idle(20000) == 0) {
-            hdd_manager_shutdown();
-        }
-    }
+    launch_release_hdd(game->title);
     sound_shutdown();
     pad_shutdown();
     gfx_shutdown();

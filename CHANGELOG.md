@@ -4,6 +4,77 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.0] - 2026-12-30
+
+Inclui tudo das versões de teste 1.0.93, 1.0.94 e 1.0.95. Conferida no PC e no PCSX2; falta o console.
+
+### Adicionado
+- **Atualização pela internet:** ao ligar a rede, o HUB procura versão nova no GitHub e avisa no Início. SELECT mostra as
+  novidades, e você escolhe: atualizar, pular a versão ou deixar para depois. Cada arquivo é conferido antes da troca, e o
+  `launcher.elf` anterior fica guardado como `launcher.elf.old`. Vale com o HUB no pendrive, no MX4SIO ou no MMCE. O aviso
+  pode ser desligado em Configurações > Geral.
+- **Servidor FTP (Configurações > Rede):** copia arquivos entre o PC e o PS2 pela rede, por programas como o FileZilla. A
+  tela mostra o endereço, o usuário e a senha. Ele só fica ligado enquanto a tela está aberta.
+- **Tela inicial nova:** o último jogo fica em destaque com a capa, e □ abre ele de novo. Ao lado aparecem os jogados há
+  pouco, e os seis menus ficam sempre à vista.
+
+### Corrigido
+- **Tela preta ao abrir um jogo logo depois de ligar o console:** com adaptador de rede e sem HD, a procura do HD ainda
+  estava em andamento e o jogo não abria. Agora o HUB espera e mostra o tempo na tela.
+- **Downloads do GitHub:** endereços longos eram cortados e o arquivo não baixava.
+- **Player HMS, cartão MMCE:** o player não tinha a opção MMCE. Agora ela aparece, e o MX4SIO também, quando o driver dele
+  está carregado. Se o cartão não for achado, X procura de novo.
+- **Player HMS, vídeo AVI:** todo AVI derrubava o HUB. Agora toca, com imagem e som, inclusive pela rede.
+- **Player HMS, vídeo MPG:** não tinha som, congelava no fim e pela rede rodava devagar. Agora tem som, mostra a duração e
+  passa para o próximo.
+- **Player HMS, música OGG:** a barra andava, mas saía silêncio.
+- **Player HMS pela rede (SMB):** o arquivo é lido adiantado, abrir pastas não interrompe o que está tocando, e o player
+  reconecta sozinho quando a rede cai.
+- **HUB Link enviando para o cartão MMCE:** o app dizia "Concluído", mas o arquivo não ficava pronto e o antigo, de mesmo
+  nome, era apagado. Arquivo de até 8 MB só troca o antigo depois de chegar inteiro; os maiores são gravados direto.
+- **Rede "conectada" sem endereço:** o HUB só mostra a rede como conectada quando o roteador já deu o endereço.
+- **Letras trocadas em 480i:** À, Ã, Ç, õ, ç e outras saíam no lugar umas das outras.
+- **Motor padrão ignorado:** com "OPL" escolhido, todo jogo de PS2 abria pelo Neutrino.
+- **RiptOPL:** procura o jogo na unidade certa quando há mais de uma, e não carrega o driver do MMCE quando o jogo está
+  no pendrive ou no MX4SIO.
+- **Jogo da rede com o HUB no MMCE:** o HUB cria `mc0:/OPL` para guardar os dados da rede.
+
+## [1.0.95] - 2026-12-29
+
+Versão de teste. Inclui tudo da 1.0.94. Conferida no PCSX2; falta o console.
+
+### Mudado
+- **Tela inicial nova:** o último jogo fica em destaque com a capa, e □ abre ele de novo. Ao lado aparecem os jogados há
+  pouco (para cima e X abre). Os seis menus ficam sempre à vista, com o escolhido todo colorido. No alto ficam as unidades
+  ligadas e o relógio. Quem ainda não jogou nada vê um convite para abrir Meus Jogos.
+
+### Corrigido
+- **Letras trocadas em 480i:** À, Â, Ã, Ç, Ê, Ô, Õ, ã, õ, ç, â, ê, ô, à e outras saíam no lugar umas das outras
+  ("Configuraßòes"), porque a tabela dessa fonte estava em outra ordem.
+
+## [1.0.94] - 2026-12-29
+
+Versão de teste. Inclui tudo da 1.0.93.
+
+### Corrigido
+- **RiptOPL com o HUB no cartão MMCE:** para abrir um jogo do pendrive ou do MX4SIO, ele carregava também o driver do MMCE,
+  só para ler as próprias configurações, e os dois drivers usavam o mesmo barramento ao mesmo tempo. Agora ele não carrega
+  o do MMCE nesse caso e usa as configurações de fábrica do OPL. As do jogo continuam valendo. Falta o console.
+
+## [1.0.93] - 2026-12-29
+
+Versão de teste. O RiptOPL foi conferido no PCSX2 com um jogo real; falta o console.
+
+### Corrigido
+- **Motor padrão ignorado:** com "OPL" escolhido nas Configurações, todo jogo de PS2 abria pelo Neutrino. Agora o motor
+  padrão vale para os jogos que não têm um motor próprio escolhido no Triângulo.
+- **RiptOPL com mais de uma unidade:** ele usava a primeira unidade que respondesse. Com pendrive e MX4SIO juntos, podia
+  procurar o jogo na unidade errada. Agora usa a que tem o arquivo do jogo.
+- **RiptOPL com tela preta no PCSX2:** o núcleo parava em `file 'host0:' can't open`, porque o emulador responde pelo
+  `host:`. O nome interno mudou para `img0:`, como já era no lançador SMB.
+- **Jogo da rede com o HUB no MMCE:** o HUB agora cria `mc0:/OPL` para guardar os dados da rede, que o lançador só
+  consegue ler do memory card nesse caso.
+
 ## [1.0.92] - 2026-12-29
 
 Versão de teste. Junta tudo o que estava no pacote `1.0.91-teste` (lista completa na seção 1.0.91 do `CHANGELOG.md` do

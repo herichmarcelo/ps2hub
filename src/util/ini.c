@@ -135,6 +135,8 @@ void ini_set_defaults(LauncherConfig *cfg)
      * save_icons_url no launcher.ini (o valor antigo era um exemplo "SEU_USUARIO" que sempre falhava). */
     cfg->save_icons_url[0] = 0;
     cfg->hublink_always = 0;
+    cfg->update_auto = 1;
+    cfg->ftp_password[0] = '\0';
     cfg->ra_enabled = 0;
     cfg->ra_server[0] = 0;
 }
@@ -390,6 +392,18 @@ int ini_load(LauncherConfig *cfg)
         else if (strcmp(key, "save_icons_download") == 0) {
             cfg->save_icons_download = atoi(val);
         }
+        else if (strcmp(key, "update_auto") == 0) {
+            cfg->update_auto = atoi(val) ? 1 : 0;
+        }
+        else if (strcmp(key, "update_skip") == 0) {
+            snprintf(cfg->update_skip, sizeof(cfg->update_skip), "%.15s", val);
+        }
+        else if (strcmp(key, "update_url") == 0) {
+            snprintf(cfg->update_url, sizeof(cfg->update_url), "%.159s", val);
+        }
+        else if (strcmp(key, "ftp_password") == 0) {
+            snprintf(cfg->ftp_password, sizeof(cfg->ftp_password), "%.11s", val);
+        }
         else if (strcmp(key, "hublink_always") == 0) {
             cfg->hublink_always = atoi(val) ? 1 : 0;
         }
@@ -550,8 +564,13 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "save_icons_url=%s\n\n", cfg->save_icons_url);
     fprintf(f, "[HubLink]\n");
     fprintf(f, "hublink_always=%d\n", cfg->hublink_always);
+    fprintf(f, "ftp_password=%s\n", cfg->ftp_password);
     fprintf(f, "ra_enabled=%d\n", cfg->ra_enabled);
-    fprintf(f, "ra_server=%s\n", cfg->ra_server);
+    fprintf(f, "ra_server=%s\n\n", cfg->ra_server);
+    fprintf(f, "[Atualizacao]\n");
+    fprintf(f, "update_auto=%d\n", cfg->update_auto);
+    fprintf(f, "update_skip=%s\n", cfg->update_skip);
+    if (cfg->update_url[0]) fprintf(f, "update_url=%s\n", cfg->update_url);
 
     int bad = ferror(f) != 0;
     bad |= fclose(f) != 0;

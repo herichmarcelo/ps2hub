@@ -438,8 +438,11 @@ static void draw_star(float cx, float cy, float r, unsigned rgb)
     gfx_stroke(px, py, 11, 1.2f, 0x101010);
 }
 
+static int s_autoplay = 0; /* games_play_selected: vale so para a visita que a pediu */
+
 void games_enter_normal(void)
 {
+    s_autoplay = 0;
     favs_load();
     s_idx_ok = 0;
     s_games_mode = GAMES_MODE_PS2;
@@ -480,6 +483,7 @@ const GameItem *games_selected(void)
 
 void games_enter_emulator(const char *console_id)
 {
+    s_autoplay = 0;
     favs_load();
     s_idx_ok = 0;
     s_games_mode = GAMES_MODE_EMU;
@@ -536,6 +540,14 @@ static inline int is_snes_mode(void)
     return (s_games_mode == GAMES_MODE_EMU && strcasecmp(s_emu_console_id, "SNES") == 0);
 }
 
+
+void games_play_selected(void)
+{
+    s_options_open = 0;
+    s_ra_open = 0;
+    s_error_modal_open = 0;
+    s_autoplay = 1;
+}
 
 int games_uses_start(void) { return s_error_modal_open; }
 
@@ -923,7 +935,9 @@ void games_update(float dt)
     }
 
     /* X → Lançar item selecionado */
-    if (pad_pressed(PAD_CROSS)) {
+    int autoplay = s_autoplay;
+    s_autoplay = 0;
+    if (autoplay || pad_pressed(PAD_CROSS)) {
         const GameItem *g = current_game_at(s_sel);
         if (g) {
             sound_play(SFX_CONFIRM, 85);
@@ -957,6 +971,7 @@ void games_update(float dt)
                 }
 
                 game_config_load(g->game_id, &s_current_cfg);
+                game_config_apply_ps2_default(&s_current_cfg);
 
                 int is_zso = (strstr(g->filename, ".zso") != NULL || strstr(g->filename, ".ZSO") != NULL);
                 int use_opl = (s_current_cfg.runner == 1 || is_zso);
@@ -1096,6 +1111,7 @@ void games_update(float dt)
             const char *gkey = g->game_id[0] ? g->game_id : g->filename;
             sound_play(SFX_PANEL, 70);
             game_config_load(gkey, &s_current_cfg);
+            if (g->platform == PLATFORM_PS2) game_config_apply_ps2_default(&s_current_cfg);
             gsm_game_load(gkey, &s_current_gsm);
             s_options_open = 1;
             s_opt_row      = 0;
@@ -1402,6 +1418,15 @@ static void draw_cover_card(const GameItem *g, int x, int y, int w, int h, int i
         gfx_alpha(0x80);
         draw_star((float)(x + w) - r - 6.0f, (float)y + r + 6.0f, r, 0xFFD60A);
     }
+}
+
+void games_draw_cover(const GameItem *g, int x, int y, int w, int h, int big)
+{
+    if (big) s_frame_cnt++; /* uma por quadro: draw_cover_pixels conta as copias novas por quadro */
+    int mode = s_games_mode;
+    s_games_mode = GAMES_MODE_PS2; /* depois de Emuladores o modo continua EMU, com outras capas */
+    draw_cover_card(g, x, y, w, h, 0);
+    s_games_mode = mode;
 }
 
 void games_draw(void)

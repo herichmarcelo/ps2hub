@@ -2,6 +2,7 @@
 #include "ui/screens.h"
 #include "ui/ui_text.h"
 #include "media/hms_engine.h"
+#include "media/hms_file.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
 #include "app.h"
@@ -10,6 +11,7 @@
 #include "gfx/theme.h"
 #include "gfx/ui_data.h"
 #include "input/pad.h"
+#include "irx/irx_modules.h"
 #include "sound/sound.h"
 #include "util/log.h"
 
@@ -31,21 +33,16 @@ typedef struct {
     int       is_playlist;
 } HmsBrowserItem;
 
-static const char *s_devices[] = {
-    "mass:/",
-    "mc0:/",
-    "mc1:/",
-    "pfs0:/",
-    "smb:/"
-};
-static const char *s_dev_labels[] = {
-    "USB",
-    "MC0",
-    "MC1",
-    "HDD",
-    "REDE"
-};
-#define HMS_DEV_COUNT 5
+typedef enum { DEV_USB, DEV_MX4, DEV_MMCE, DEV_MC0, DEV_MC1, DEV_HDD, DEV_SMB, DEV_COUNT } HmsDev;
+static const char *s_dev_labels[DEV_COUNT] = { "USB", "MX4", "MMCE", "MC0", "MC1", "HDD", "REDE" };
+
+/* O MX4SIO so aparece com o driver ja carregado (o player nao toma o slot 2); com ele o mc1: nao responde */
+static int dev_visible(int dev)
+{
+    if (dev == DEV_MX4) return mx4sio_is_loaded();
+    if (dev == DEV_MC1) return !mx4sio_is_loaded();
+    return 1;
+}
 #define HMS_ROW_H 38
 
 /* Linhas da lista que cabem no painel: 12 em 720p, 9 em 960x540, 6 em 480i */
@@ -54,8 +51,10 @@ static int visible_rows(void)
     return ui_compact() ? (gfx_h() - 192) / HMS_ROW_H : 12; /* 92 acima, 44 do caminho, 8 + 48 embaixo */
 }
 
-static int  s_dev_idx = 0;
+static int  s_dev = DEV_USB;
 static char s_cur_dir[512] = "mass:/";
+
+static void scan_dir(const char *path);
 
 static HmsBrowserItem s_entries[HMS_MAX_ENTRIES];
 static int s_entry_count = 0;
@@ -158,6 +157,7 @@ static void join_path(char *dst, size_t max_len, const char *dir, const char *na
 }
 
 static int s_smb_wait_refresh = 0;
+static int s_no_access = 0; /* a pasta ou o dispositivo nao abriu */
 
 static void hms_smb_list_cb(const char *name, uint64_t size_bytes, int is_dir, void *user_data) {
     (void)size_bytes;
@@ -177,16 +177,91 @@ static void hms_smb_list_cb(const char *name, uint64_t size_bytes, int is_dir, v
     it->is_playlist = is_pl;
 }
 
+/* Memory Card, MMCE e MX4SIO dividem um barramento: cada acesso segura a trava dele */
+static DIR *bus_opendir(const char *path) {
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    DIR *d = opendir(path);
+    if (bus) sio2_unlock();
+    return d;
+}
+
+static struct dirent *bus_readdir(DIR *d, const char *path) {
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    struct dirent *ent = readdir(d);
+    if (bus) sio2_unlock();
+    return ent;
+}
+
+static void bus_closedir(DIR *d, const char *path) {
+    int bus = sio2_path_uses_bus(path);
+    if (bus) sio2_lock();
+    closedir(d);
+    if (bus) sio2_unlock();
+}
+
+static int dir_exists(const char *path) {
+    DIR *d = bus_opendir(path);
+    if (d) bus_closedir(d, path);
+    return d != NULL;
+}
+
+/* Raiz do dispositivo agora: a unidade do USB e do MX4SIO depende da ordem em que apareceram */
+static void open_device(int dev) {
+    char root[16] = "mass:/";
+    s_dev = dev;
+    switch (dev) {
+        case DEV_USB:
+            if (mx4sio_is_loaded()) {
+                int u = 0;
+                for (int i = 0; i < 4; i++) {
+                    snprintf(root, sizeof(root), "mass%d:/", i);
+                    if (!mx4sio_is_mass_unit(i) && dir_exists(root)) { u = i; break; }
+                    if (mx4sio_is_mass_unit(u)) u = i + 1; /* sem pendrive: nunca mostrar o cartao SD como USB */
+                }
+                snprintf(root, sizeof(root), "mass%d:/", u);
+            }
+            break;
+        case DEV_MX4: {
+            mx4sio_poll();
+            int u = mx4sio_get_unit();
+            snprintf(root, sizeof(root), "mass%d:/", u >= 0 ? u : 9); /* 9: nao existe, lista vazia */
+            break;
+        }
+        case DEV_MMCE:
+            /* mmce0: (slot 1) ou mmce1: (slot 2), que so pode ser aberto sem o MX4SIO la */
+            snprintf(root, sizeof(root), "mmce0:/");
+            if (mmce_ensure_loaded() < 0 && !mmce_is_loaded()) log_info("HMS: driver do MMCE indisponivel");
+            else if (!dir_exists(root) && mmce1_allowed()) snprintf(root, sizeof(root), "mmce1:/");
+            break;
+        case DEV_MC0: snprintf(root, sizeof(root), "mc0:/"); break;
+        case DEV_MC1: snprintf(root, sizeof(root), "mc1:/"); break;
+        case DEV_HDD: snprintf(root, sizeof(root), "pfs0:/"); break;
+        case DEV_SMB: snprintf(root, sizeof(root), "smb:/"); break;
+    }
+    scan_dir(root);
+}
+
+static void step_device(int dir) {
+    int dev = s_dev;
+    do dev = (dev + dir + DEV_COUNT) % DEV_COUNT; while (!dev_visible(dev));
+    open_device(dev);
+}
+
 static void scan_dir(const char *path) {
     snprintf(s_cur_dir, sizeof(s_cur_dir), "%s", path);
     s_entry_count = 0;
     s_sel = 0;
     s_scroll = 0;
     s_smb_wait_refresh = 0;
+    s_no_access = 0;
 
     if (strncmp(s_cur_dir, "smb:", 4) == 0) {
         net_manager_ensure_started();
-        if (smb_manager_get_state() == SMB_STATE_OFF) {
+        /* Depois de uma falha tambem: antes so tentava com o SMB desligado, e um erro ficava ate reiniciar */
+        SmbState sst = smb_manager_get_state();
+        if (sst != SMB_STATE_CONNECTED && sst != SMB_STATE_CONNECTING && sst != SMB_STATE_WAIT_NET) {
             smb_manager_connect();
         }
         if (!smb_manager_is_connected()) {
@@ -202,11 +277,15 @@ static void scan_dir(const char *path) {
         return;
     }
 
-    DIR *d = opendir(s_cur_dir);
-    if (!d) return;
+    DIR *d = bus_opendir(s_cur_dir);
+    if (!d) {
+        log_info("HMS: '%s' sem acesso", s_cur_dir);
+        s_no_access = 1;
+        return;
+    }
 
     struct dirent *ent;
-    while ((ent = readdir(d)) != NULL && s_entry_count < HMS_MAX_ENTRIES) {
+    while (s_entry_count < HMS_MAX_ENTRIES && (ent = bus_readdir(d, s_cur_dir)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
 
         char full[512];
@@ -216,10 +295,10 @@ static void scan_dir(const char *path) {
         if (ent->d_type == DT_DIR) {
             is_dir = 1;
         } else if (ent->d_type == DT_UNKNOWN) {
-            DIR *sub = opendir(full);
+            DIR *sub = bus_opendir(full);
             if (sub) {
                 is_dir = 1;
-                closedir(sub);
+                bus_closedir(sub, full);
             }
         }
 
@@ -235,7 +314,8 @@ static void scan_dir(const char *path) {
         it->fmt = fmt;
         it->is_playlist = is_pl;
     }
-    closedir(d);
+    bus_closedir(d, s_cur_dir);
+    log_info("HMS: '%s' com %d itens", s_cur_dir, s_entry_count);
 
     if (s_entry_count > 1) {
         qsort(s_entries, (size_t)s_entry_count, sizeof(HmsBrowserItem), cmp_entries);
@@ -259,39 +339,17 @@ static void load_m3u_playlist(const char *m3u_path) {
     char *m3u_buf = NULL;
     size_t m3u_len = 0;
 
-    if (strncmp(m3u_path, "smb:", 4) == 0) {
-        SmbStreamFile *sf = smb_manager_stream_open(m3u_path);
-        if (!sf) return;
-        uint64_t sz = smb_manager_stream_size(sf);
-        if (sz > 0 && sz <= 256 * 1024) {
-            m3u_buf = (char *)malloc((size_t)sz + 1);
-            if (m3u_buf) {
-                size_t got = 0;
-                while (got < (size_t)sz) {
-                    int n = smb_manager_stream_read(sf, m3u_buf + got, (size_t)sz - got);
-                    if (n <= 0) break;
-                    got += (size_t)n;
-                }
-                m3u_buf[got] = '\0';
-                m3u_len = got;
-            }
+    HmsFile *f = hms_file_open(m3u_path);
+    if (!f) return;
+    long sz = hms_file_size(f);
+    if (sz <= 256 * 1024) {
+        m3u_buf = (char *)malloc((size_t)sz + 1);
+        if (m3u_buf) {
+            m3u_len = hms_file_read(f, m3u_buf, (size_t)sz);
+            m3u_buf[m3u_len] = '\0';
         }
-        smb_manager_stream_close(sf);
-    } else {
-        FILE *fp = fopen(m3u_path, "r");
-        if (!fp) return;
-        fseek(fp, 0, SEEK_END);
-        long sz = ftell(fp);
-        fseek(fp, 0, SEEK_SET);
-        if (sz > 0 && sz <= 256 * 1024) {
-            m3u_buf = (char *)malloc((size_t)sz + 1);
-            if (m3u_buf) {
-                m3u_len = fread(m3u_buf, 1, (size_t)sz, fp);
-                m3u_buf[m3u_len] = '\0';
-            }
-        }
-        fclose(fp);
     }
+    hms_file_close(f);
 
     if (!m3u_buf || m3u_len == 0) {
         if (m3u_buf) free(m3u_buf);
@@ -393,7 +451,7 @@ void hms_init(void) {
     s_osd_timer = 3.5f;
     s_eof_handled = 0;
     if (s_entry_count == 0) {
-        scan_dir(s_devices[s_dev_idx]);
+        open_device(dev_visible(s_dev) ? s_dev : DEV_USB);
     }
 }
 
@@ -417,6 +475,17 @@ void hms_update(float dt) {
 
     if (s_smb_wait_refresh && strncmp(s_cur_dir, "smb:", 4) == 0 && smb_manager_is_connected()) {
         scan_dir(s_cur_dir);
+    }
+    /* A rede caiu com a pasta aberta: a lista fica e a conexao volta sozinha, para o X seguinte ja tocar */
+    static float s_smb_retry = 0.0f;
+    if (s_dev == DEV_SMB && s_entry_count > 0 && smb_manager_get_state() == SMB_STATE_SERVER_DOWN) {
+        s_smb_retry -= dt;
+        if (s_smb_retry <= 0.0f) {
+            s_smb_retry = 5.0f;
+            smb_manager_connect();
+        }
+    } else {
+        s_smb_retry = 1.0f;
     }
     if (s_osd_timer > 0.0f) {
         s_osd_timer -= dt;
@@ -484,14 +553,12 @@ void hms_update(float dt) {
 
     /* Navegacao de dispositivos com L1 / R1 */
     if (pad_pressed(PAD_L1)) {
-        s_dev_idx = (s_dev_idx - 1 + HMS_DEV_COUNT) % HMS_DEV_COUNT;
-        scan_dir(s_devices[s_dev_idx]);
+        step_device(-1);
         sound_play(SFX_MOVE, 70);
         return;
     }
     if (pad_pressed(PAD_R1)) {
-        s_dev_idx = (s_dev_idx + 1) % HMS_DEV_COUNT;
-        scan_dir(s_devices[s_dev_idx]);
+        step_device(1);
         sound_play(SFX_MOVE, 70);
         return;
     }
@@ -572,6 +639,11 @@ void hms_update(float dt) {
                 s_eof_handled = 0;
                 hms_engine_play(it->full_path);
             }
+        } else if (s_entry_count == 0) {
+            sound_play(SFX_CONFIRM, 75);
+            /* Cartao trocado agora, ou rede que falhou: tenta de novo. Pasta so vazia: le outra vez */
+            if (s_no_access || s_smb_wait_refresh) open_device(s_dev);
+            else scan_dir(s_cur_dir);
         }
     } else if (pad_pressed(PAD_TRIANGLE)) {
         if (go_parent_dir()) {
@@ -628,6 +700,8 @@ void hms_draw(void) {
             }
         }
 
+        if (st.error_msg[0]) ui_center(&gfx_font_ui, margin, gh / 2, gw - margin * 2, st.error_msg, 0xFF6B6B);
+
         if (s_osd_timer > 0.0f || st.paused) {
             gfx_alpha(0x70);
             gfx_rrect(margin, gh - 96, gw - margin * 2, 72, 12, PANEL, BG);
@@ -637,7 +711,7 @@ void hms_draw(void) {
             char t_el[16], t_tot[16], tline[48];
             fmt_time(t_el, sizeof(t_el), st.elapsed_sec);
             fmt_time(t_tot, sizeof(t_tot), st.total_sec);
-            snprintf(tline, sizeof(tline), "%s / %s  %s", t_el, t_tot, st.paused ? "[PAUSADO]" : "[TOCANDO]");
+            snprintf(tline, sizeof(tline), "%s / %s  %s", t_el, t_tot, st.paused ? "[PAUSADO]" : st.buffering ? "[CARREGANDO]" : "[TOCANDO]");
             gfx_text(&gfx_font_mono, margin + 24, gh - 54, tline, ACID);
 
             int bar_x = margin + 276, bar_y = gh - 48, bar_w = gw - margin * 2 - 300;
@@ -666,15 +740,18 @@ void hms_draw(void) {
 
     /* Seletor de dispositivos (L1 / R1) no topo direito */
     int bw_dev = compact ? 44 : 62;
-    int dev_tot_w = 36 + 8 + HMS_DEV_COUNT * (bw_dev + 6) + 36;
+    int dev_n = 0;
+    for (int i = 0; i < DEV_COUNT; i++) dev_n += dev_visible(i);
+    int dev_tot_w = 36 + 8 + dev_n * (bw_dev + 6) + 36;
     int dx = gw - margin - dev_tot_w;
     int dy_dev = compact ? 48 : 36;
     gfx_rrect(dx, dy_dev, 36, 26, 6, PANEL, PANEL);
     gfx_text(&gfx_font_mono, dx + 8, ui_mid(&gfx_font_mono, dy_dev, 26), "L1", ACID);
     dx += 44;
 
-    for (int i = 0; i < HMS_DEV_COUNT; i++) {
-        int act = (i == s_dev_idx);
+    for (int i = 0; i < DEV_COUNT; i++) {
+        if (!dev_visible(i)) continue;
+        int act = (i == s_dev);
         if (act) {
             if (is_curved) theme_halo(dx, dy_dev, bw_dev, 26, ACID, 13);
             gfx_rrect(dx, dy_dev, bw_dev, 26, 13, ACID, ACID);
@@ -713,10 +790,13 @@ void hms_draw(void) {
     if (s_entry_count == 0) {
         int smb_off = strncmp(s_cur_dir, "smb:", 4) == 0 && !smb_manager_is_connected();
         int n = ui_text_wrap(&gfx_font_ui, lx + 24, ly + 72, lw - 48, 24, 4,
-                             smb_off ? smb_manager_get_status_str() : "Nenhum arquivo de midia encontrado.",
+                             smb_off ? smb_manager_get_status_str()
+                             : (s_dev == DEV_MX4 && mx4sio_get_unit() < 0) ? mx4sio_status_text()
+                             : s_no_access ? "Dispositivo nao encontrado."
+                             : "Nenhum arquivo de midia encontrado.",
                              smb_off ? ACID : TEXT2);
         ui_text_wrap(&gfx_font_mono, lx + 24, ly + 78 + 24 * n, lw - 48, 20, 3,
-                     smb_off ? "Aguardando conexao SMB2/SMB3..." : "Formatos: .mp3 .ogg .wav .mpg .mpeg .m3u", LABEL);
+                     smb_off ? "X: tentar de novo" : "Formatos: .mp3 .ogg .wav .avi .mpg .m3u  |  X: procurar de novo", LABEL);
     } else {
         int row_y0 = ly + 44;
         int row_h = HMS_ROW_H;
@@ -768,9 +848,9 @@ void hms_draw(void) {
     gfx_icon(UI_PLAY_18, rx + 14, ry + 9, ACID);
     const char *panel_title = "Pronto para Reproduzir";
     if (rw < 400) { /* 480i: ao lado fica o modo de repeticao */
-        panel_title = !st.active ? "Pronto" : st.paused ? "Pausado" : "Tocando";
+        panel_title = !st.active ? "Pronto" : st.error_msg[0] ? "Parado" : st.paused ? "Pausado" : st.buffering ? "Carregando" : "Tocando";
     } else if (st.active) {
-        if (st.is_video) panel_title = st.paused ? "Player de Video (Pausado)" : "Player de Video";
+        if (st.is_video) panel_title = st.paused ? "Player de Video (Pausado)" : st.buffering ? "Player de Video (Carregando)" : "Player de Video";
         else             panel_title = st.paused ? "Player de Audio (Pausado)" : "Player de Audio";
     }
     ui_text(&gfx_font_ui, rx + 40, ry + 8, rw - 152, panel_title, TEXT);
@@ -818,7 +898,7 @@ void hms_draw(void) {
         ui_text(&gfx_font_ui, tx_meta, ry + (compact ? 48 : 56), mw, st.active ? st.title : "Selecione uma faixa ou video", TEXT);
         ui_text(&gfx_font_ui, tx_meta, ry + (compact ? 74 : 86), mw, st.active ? st.artist : "Navegue pelo painel esquerdo", ACID);
         if (!compact) {
-            ui_text(&gfx_font_mono, tx_meta, ry + 116, mw, st.active ? st.album : "USB (mass:/) / MC / HDD / HOST", TEXT2);
+            ui_text(&gfx_font_mono, tx_meta, ry + 116, mw, st.active ? st.album : "USB  •  MX4SIO  •  MMCE  •  MC  •  HDD  •  Rede", TEXT2);
         }
 
         if (st.active && st.sample_rate > 0) {

@@ -24,6 +24,10 @@ typedef int (*HttpProgressCb)(u32 downloaded, u32 total, u32 bytes_sec, void *us
  * Em caso de status 200, *body_offset indica o início dos dados e *body_len o tamanho. */
 int http_get_url(const char *url, char *buf, int max_buf, int *body_offset, int *body_len);
 
+/* O mesmo, avisando cb a cada pedaco (downloaded inclui o cabecalho; total e bytes_sec vao zerados).
+ * cb != 0 desiste e devolve HTTP_ERR_CANCELLED. */
+int http_get_url_cb(const char *url, char *buf, int max_buf, int *body_offset, int *body_len, HttpProgressCb cb, void *user);
+
 /* Realiza requisição HTTP/HTTPS direta especificando parâmetros */
 int http_request(const char *host, int port, int is_https, const char *path, char *buf, int max_buf, int *body_offset, int *body_len);
 

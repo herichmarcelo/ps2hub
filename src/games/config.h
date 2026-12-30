@@ -7,6 +7,7 @@
 typedef struct {
     char game_id[GAME_ID_LEN];
     int  runner;         /* 0 = Neutrino (default), 1 = OPL */
+    int  runner_set;     /* 1 = o arquivo do jogo diz o motor; 0 = vale o motor padrao */
     int  cheats_enabled; /* 0 = Desativado, 1 = Ativado (somente com OPL) */
     int  video_mode;     /* 0=Predet. (480p), 1=Nativo, 2=480p, 3=1080i */
     int  video_compat;   /* 0=Nao, 1=Sim */
@@ -24,6 +25,9 @@ typedef struct {
 
 /* Carrega as configurações do jogo a partir do arquivo juegos.ini (ou CFG/<ID>.cfg) */
 void game_config_load(const char *game_id, GameConfig *cfg);
+
+/* Jogo de PS2 sem motor escolhido: usa o motor padrao das Configuracoes (runner_ps2). Chamar depois do load. */
+void game_config_apply_ps2_default(GameConfig *cfg);
 
 /* Salva as configurações do jogo em juegos.ini */
 int game_config_save(const GameConfig *cfg);

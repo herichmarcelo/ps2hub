@@ -26,9 +26,9 @@
 </p>
 
 > [!WARNING]
-> **A 1.0.92 é uma versão de teste.** No SCPH-90001, sair do jogo pelos seis botões (L1+L2+R1+R2+START+SELECT) já voltou
-> ao HUB, mas os jogos do MX4SIO não apareceram depois da volta. A 1.0.92 traz a correção, que ainda falta conferir no
-> console. O andamento está no [CHANGELOG](CHANGELOG.md).
+> **A 2.0 foi conferida no emulador PCSX2 e ainda está sendo testada no console.** Falta confirmar no PS2 o player com MMCE
+> e rede, o FTP, a atualização pela internet e o MX4SIO depois da volta do jogo. O andamento está no
+> [CHANGELOG](CHANGELOG.md).
 
 > [!NOTE]
 > O PS2 HUB não traz BIOS, jogos nem os arquivos do POPS da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`). Use só os
@@ -58,7 +58,9 @@
 | **Temas** | 12 temas próprios (NULD, Torres, Aurora, Cristal, Liquid, Onda, Orbit, Techstep, Wireframe, Neuro, Fósforo e Papel) e temas da comunidade em `THEMES/`. |
 | **Arquivos** | Gerenciador em dois painéis, no estilo do wLaunchELF, para memory card, USB, MX4SIO, MMCE, `host:` e HD, com editor de texto e `.PSU`. |
 | **Utilidades** | Memory Card Manager, HDD Manager (APA/PFS), VMC Manager e mapeador de controles USB (perfis em `PADS/`). |
-| **Mídia** | HMS: MP3, OGG, WAV, playlists M3U e vídeo MPEG-1/2 decodificado pelo IPU. |
+| **Mídia** | HMS: MP3, OGG, WAV, playlists M3U e vídeo AVI (DivX/XviD) e MPEG-1/2, por USB, MX4SIO, MMCE, memory card, HD ou rede SMB. |
+| **Atualização** | Com a rede ligada, avisa quando sai versão nova e mostra as novidades. Você escolhe se instala. |
+| **FTP** | Copia arquivos entre o PC e o PS2 pela rede, em Configurações > Rede. |
 | **Loja** | Apps homebrew baixados por HTTPS/HTTP. |
 | **Saves em 3D** | Baixa os ícones `.i3d` e mostra o save girando ao lado da capa. |
 | **Voltar ao HUB** | L1+L2+R1+R2+START+SELECT durante o jogo. **Em teste** no SCPH-90001. |

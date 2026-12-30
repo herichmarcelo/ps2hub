@@ -698,11 +698,7 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     smb_manager_shutdown();
     net_manager_shutdown();
 
-    if (hdd_manager_is_present() && hdd_manager_get_state() != HDD_STATE_IDLE) {
-        if (hdd_manager_wait_idle(20000) == 0) {
-            hdd_manager_shutdown();
-        }
-    }
+    launch_release_hdd(game->title);
 
     /* ATENÇÃO: NÃO reiniciar a IOP!
      * O Neutrino com -qb depende dos drivers de armazenamento USB (usbd, usbmass_bd, bdm, fatfs)
@@ -908,9 +904,8 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         opl_slot[0] = game->path[4];
         opl_slot[1] = '\0';
     } else if (strncmp(game->path, "mass", 4) == 0) {
-        /* USB e MX4SIO. O OPL usa a primeira unidade mass que responder (ou o HD interno exFAT): com pendrive e
-         * MX4SIO ligados juntos, um jogo da segunda unidade pode nao ser achado e o OPL abre o menu
-         * (RiptOPL src/app/autolaunch.cpp:211-246). */
+        /* USB e MX4SIO. O OPL numera as unidades por conta propria; desde a 1.0.93 o RIPTOPL.ELF do pacote procura o
+         * arquivo do jogo em cada mass (higorhgon-OPL/src/opl.c, autoLaunchBDMGame). */
         snprintf(opl_mode, sizeof(opl_mode), "bdm");
     }
     /* O OPL so acha o jogo direto em <unidade>/DVD/ ou /CD/ (higorhgon-OPL/src/mmcesupport.c:413): confere que o
@@ -934,11 +929,7 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     /* Desliga a rede, SMB e HD antes do boot */
     smb_manager_shutdown();
     net_manager_shutdown();
-    if (hdd_manager_is_present() && hdd_manager_get_state() != HDD_STATE_IDLE) {
-        if (hdd_manager_wait_idle(20000) == 0) {
-            hdd_manager_shutdown();
-        }
-    }
+    launch_release_hdd(game->title);
 
     sound_shutdown();
     pad_shutdown();
