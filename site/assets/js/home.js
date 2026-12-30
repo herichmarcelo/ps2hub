@@ -6,7 +6,7 @@
     b.addEventListener("click", function () {
       botoes.forEach(function (o) { o.setAttribute("aria-pressed", String(o === b)); });
       document.documentElement.dataset.hub = b.dataset.t;
-      tela.src = "img/tema-" + b.dataset.t + ".webp";
+      tela.src = "img/inicio-" + b.dataset.t + ".webp";
     });
   });
 })();
