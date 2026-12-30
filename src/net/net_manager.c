@@ -1,4 +1,5 @@
 #include "net_manager.h"
+#include "net/sif0_guard.h"
 #include "irx/irx_modules.h"
 #include "util/log.h"
 #include "util/ini.h"
@@ -203,8 +204,20 @@ static void net_worker_thread(void *arg)
     int link_was_up = 0;
     int dhcp_wait_ticks = 0;
     int last_log_sec = -1;
+    unsigned int guard_seen = 0;
+    int guard_ticks = 0;
 
     while (s_running) {
+        /* No maximo uma linha por minuto: quantas vezes a protecao do canal da rede agiu */
+        if (++guard_ticks >= 120) {
+            guard_ticks = 0;
+            unsigned int now = sif0_guard_count();
+            if (now != guard_seen) {
+                guard_seen = now;
+                log_info("Rede: protecao do SIF0 agiu %u vezes desde o inicio", now);
+            }
+        }
+
         /* Verifica se foi solicitada reconfiguração em tempo de execução */
         if (s_reconfig_needed) {
             s_reconfig_needed = 0;

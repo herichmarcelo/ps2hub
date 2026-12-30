@@ -327,9 +327,11 @@ void app_tick(float dt) {
     s_emerg_held += dt;
     if (s_emerg_held >= 2.0f) {
       s_emerg_held = -1000.0f; /* dispara uma vez ate soltar */
-      log_warn("Video: atalho de emergencia -> 480p (modo anterior %d)", gfx_get_video_mode());
-      gfx_set_video_mode(2);
-      app_video_keep(2); /* pedido pelo usuario: o proximo boot abre em 480p sem perguntar */
+      /* O 480p sai sempre em YPbPr: num console em RGB ele tambem fica sem imagem, entao volta para 480i/576i */
+      int safe = gfx_console_rgb() ? 6 : 2;
+      log_warn("Video: atalho de emergencia -> modo %d (modo anterior %d)", safe, gfx_get_video_mode());
+      gfx_set_video_mode(safe);
+      app_video_keep(safe); /* pedido pelo usuario: o proximo boot abre assim sem perguntar */
       return;
     }
   } else {

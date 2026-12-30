@@ -30,6 +30,7 @@ int gfx_pix_y(int y); // a linha de pixel onde cai o ponto y, com o mesmo arredo
 // Menu em 480p (modo 2): 1 = inteiro, 960x540 pontos desenhados em 720x480 pixels com letra propria (padrao);
 // 0 = letra grande, 720x480 pontos, como ate a 1.0.87. Vale na hora. Nos outros modos nao muda nada.
 void gfx_set_menu480(int full);
+int gfx_console_rgb(void); // 1 = o console esta em RGB (a escolha do usuario, nao a troca feita para os modos HD)
 void gfx_set_tv_wide(int wide); // formato da TV: 1 = 16:9, 0 = 4:3 (so muda imagens nos modos SD)
 // Encolhe a caixa de uma imagem, sem mudar o centro, para ela sair na proporcao certa na TV
 void gfx_fit_image(int *x, int *y, int *w, int *h);

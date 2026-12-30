@@ -30,6 +30,7 @@ EE_OBJS = \
 	sfx/sfx_confirm.o \
 	sfx/sfx_panel.o \
 	src/net/net_manager.o \
+	src/net/sif0_guard.o \
 	src/net/smb_manager.o \
 	src/net/http_client.o \
 	src/net/hublink_server.o \
@@ -151,7 +152,7 @@ else
 endif
 
 EE_INCS    += -Isrc -Isrc/gfx -Isrc/irx -Isrc/net -Isrc/sound -Iref_SMS3.0/include -I$(PS2SDK)/ports/include
-EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lmad -lid3tag -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -lmpeg -laudsrv -lelf-loader2 -ldebug -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read -Xlinker --wrap=_open -Xlinker --wrap=_read -Xlinker --wrap=_write -Xlinker --wrap=_close -Xlinker --wrap=_stat
+EE_LIBS    += -L$(PS2SDK)/ports/lib -ljpeg -lpng -lz -lmad -lid3tag -lsmb2 -lwolfssl -lps2_drivers -lhdd -lfileXio -lnetman -lps2ip -lpacket -ldma -lgraph -ldraw -lpad -lmc -lpatches -L$(PS2SDK)/ee/lib -lmpeg -laudsrv -lelf-loader2 -ldebug -lc -lm -Xlinker --wrap=open -Xlinker --wrap=read -Xlinker --wrap=_open -Xlinker --wrap=_read -Xlinker --wrap=_write -Xlinker --wrap=_close -Xlinker --wrap=_stat -Xlinker --wrap=AddDmacHandler -Xlinker --wrap=isceSifSetDChain
 # Mapa de simbolos (o ELF sai sem simbolos): traduz o f=0x... do retrato do vigia em nome de funcao
 EE_LDFLAGS += -Wl,-Map=launcher.map
 

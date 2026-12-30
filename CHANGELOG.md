@@ -4,7 +4,18 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
-## [Não lançado]
+## [2.0.7] - 2026-12-30
+
+Correções da rede e da volta para 480i.
+
+### Corrigido
+- **Tela preta depois de testar um modo HD com o console em RGB:** ao voltar para 480i o HUB continuava em YPbPr. Agora
+  volta para a saída escolhida no console. O atalho L2+R2+SELECT também passa a voltar para 480i nesse caso: 480p, 720p
+  e 1080i saem em YPbPr e ficam sem imagem com o console e o adaptador em RGB.
+- **Rede ligada e arquivos ao mesmo tempo:** um dado da rede que chegava junto com uma resposta do pendrive, do cartão
+  ou do controle podia atropelar essa resposta. Agora a resposta é lida primeiro. A falha está na biblioteca de rede do
+  PS2SDK, e a correção segue a do NULD 1.6. Conferida com um modelo no PC
+  (`tools/sif0_teste`) e no PCSX2, onde agiu 29 vezes enquanto 12 capas eram baixadas. Falta usar no console.
 
 ## [2.0.6] - 2026-12-30
 

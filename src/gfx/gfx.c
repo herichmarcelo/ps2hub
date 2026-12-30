@@ -475,6 +475,10 @@ static void ensure_sync_for_mode(int hw_mode)
 		osd_set_video_output(1);
 	} else if (GFX_VIDEO_IS_VGA(hw_mode)) {
 		osd_set_video_output(0);
+	} else if (s_osd_changed) {
+		/* 480i/576i usam a saida escolhida no console. Ate a 2.0.6 a volta de um modo HD ficava em YPbPr: quem usa RGB
+		 * continuava sem imagem depois dos 30 s sem resposta. */
+		osd_set_video_output(s_osd_orig.videoOutput);
 	}
 }
 
@@ -581,6 +585,14 @@ void gfx_set_video_mode(int video_mode)
 	upload_active_font_atlas();
 	clear_full_framebuffers();
 	graph_enable_output();
+}
+
+int gfx_console_rgb(void)
+{
+	if (s_osd_changed) return s_osd_orig.videoOutput == 0;
+	ConfigParam c;
+	GetOsdConfigParam(&c);
+	return c.videoOutput == 0;
 }
 
 int gfx_get_video_mode(void)
