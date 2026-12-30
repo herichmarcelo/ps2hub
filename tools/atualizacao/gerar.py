@@ -17,6 +17,7 @@ CABECALHO = os.path.join(RAIZ, "src", "net", "update_key.h")
 ARQUIVOS = [  # regra, nome na release (e no pacote, dentro de Release/<versao>/), destino no PS2
     ("arquivo", "launcher.elf", "launcher.elf"),
     ("se-existir", "RIPTOPL.ELF", "SYS-LOAD/opl/RIPTOPL.ELF"),
+    ("se-existir", "OPNPS2LD.ELF", "SYS-LOAD/opl/OPNPS2LD.ELF"),
     ("se-existir", "neutrino.elf", "SYS-LOAD/neutrino/neutrino.elf"),
 ]
 NOVIDADES_MAX = 6000  # UPD_NOTES_MAX em src/net/update.h

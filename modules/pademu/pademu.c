@@ -306,6 +306,34 @@ static void hookSio2man51_2(sio2_transfer_data_t *sd)
     pademu_hookSio2man(sd, pSio2man51[1]);
 }
 
+/* PS2 HUB: sem um controle USB respondendo, a porta fica com o controle original (antes ela ficava sem nenhum). Na troca
+   de um para o outro o jogo ve a porta vazia por alguns pedidos, como quem tira um controle e poe outro, e configura o
+   novo do zero. Com multitap fica como era. */
+static int emuReady = 0;
+static int emuGap = 0;
+
+static int emuActive(void)
+{
+    int i, ready = 0;
+
+    if (mtap_enabled)
+        return 1;
+    if (!pad_inited)
+        pad_inited = PAD_INIT(pad_enable, pad_options);
+    for (i = 0; i < 2; i++)
+        if (pad[i].enabled && (PAD_GET_STATUS(i) & PAD_STATE_RUNNING))
+            ready = 1;
+    if (ready != emuReady) {
+        emuReady = ready;
+        emuGap = 40;
+    }
+    if (emuGap > 0) {
+        emuGap--;
+        return 1;
+    }
+    return ready;
+}
+
 void pademu_hookSio2man(sio2_transfer_data_t *td, Sio2McProc sio2proc)
 {
     register u32 ctrl, port1, port2;
@@ -317,7 +345,7 @@ void pademu_hookSio2man(sio2_transfer_data_t *td, Sio2McProc sio2proc)
     if ((ctrl & 0xF0) == 0x40) {
         if (td->port_ctrl2[port1] == 0x00030064 && td->in[0] == 0x21 && mtap_enabled) {
             sio2proc = pademu_mtap;
-        } else if (td->in[0] == 0x01) {
+        } else if (td->in[0] == 0x01 && emuActive()) {
             if (port2 == 1) { // 2 sio cmds
                 if (mtap_inited) {
                     if (pad[0].enabled) {
@@ -479,7 +507,7 @@ void pademu_cmd(int port, u8 *in, u8 *out, u8 out_size)
 
     mips_memset(out, 0x00, out_size);
 
-    if (!(PAD_GET_STATUS(port) & PAD_STATE_RUNNING)) {
+    if (emuGap > 0 || !(PAD_GET_STATUS(port) & PAD_STATE_RUNNING)) {
         pad[port].lrum = 2;
         pad[port].rrum = 2;
         return;

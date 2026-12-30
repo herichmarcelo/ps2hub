@@ -309,6 +309,19 @@ int usb_pad_mgr_get_block(const char *game_id, uint8_t *out_block_180)
     return 1;
 }
 
+int usb_pad_mgr_connected(void)
+{
+    pad_raw_report_t r;
+    for (int port = 0; port < 2; port++) {
+        if (!usb_pad_mgr_get_raw(port, &r) || r.type != 4 /* GENERIC */ || !(r.status & 0x08 /* RUNNING */))
+            continue;
+        for (int i = 0; i < s_def_count; i++)
+            if (s_defs[i].vid == r.vid && s_defs[i].pid == r.pid)
+                return 1;
+    }
+    return 0;
+}
+
 int usb_pad_mgr_get_profile_count(void)
 {
     return s_def_count;

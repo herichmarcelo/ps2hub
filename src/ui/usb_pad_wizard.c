@@ -25,6 +25,12 @@
 #define PAD_SETUP_SWING   0x50
 #define PAD_SETUP_HOLD    4
 
+/* Calibracao em janelas: um aperto (o botao que acordou o controle) mexe em uma janela so; o ruido se repete. */
+#define CALIB_WINDOW      45 /* quadros por janela */
+#define CALIB_MIN         2
+#define CALIB_MAX         8
+#define MAP_SHOW_RAW      300 /* quadros sem achar nada ate mostrar os bytes do controle */
+
 typedef enum {
     WIZ_STATE_IDLE = 0,
     WIZ_STATE_WAIT_DEVICE,
@@ -83,6 +89,12 @@ typedef struct {
     uint8_t lo[64];
     uint8_t hi[64];
     uint8_t noise[64];
+    uint8_t noise_bits[64]; /* bits que mudaram sozinhos em repouso */
+    uint8_t moved[64];      /* em quantas janelas o byte mudou */
+    uint8_t last_moved[64]; /* mudou na janela anterior */
+    int calib_windows, calib_frames, calib_seen;
+    int map_frames;
+    pad_raw_report_t raw;   /* ultimo relatorio, para a linha de diagnostico */
     uint8_t used_bits[64];
     uint8_t used_axis[64];
 
@@ -205,6 +217,8 @@ static int wiz_count_bits(unsigned v)
     return n;
 }
 
+static unsigned wiz_noisy_bits(int i);
+
 static int wiz_find_movement(const pad_raw_report_t *p, int axis, int dpad, int trigger,
                              int *out_at, int *out_bit, int *out_low)
 {
@@ -231,7 +245,7 @@ static int wiz_find_movement(const pad_raw_report_t *p, int axis, int dpad, int 
     if (!axis) {
         if (dpad) {
             for (int i = 0; i < p->raw_len; i++) {
-                if (!s_wiz.noise[i] && !s_wiz.used_axis[i] &&
+                if (!(wiz_noisy_bits(i) & 0x0F) && !s_wiz.used_axis[i] &&
                     (s_wiz.rest[i] & 0x0F) >= 8 && (p->data[i] & 0x0F) < 8 &&
                     (s_wiz.rest[i] & 0xF0) == (p->data[i] & 0xF0)) {
                     *out_at = i;
@@ -240,8 +254,8 @@ static int wiz_find_movement(const pad_raw_report_t *p, int axis, int dpad, int 
             }
         }
         for (int i = 0; i < p->raw_len; i++) {
-            unsigned x = s_wiz.rest[i] ^ p->data[i];
-            if (s_wiz.noise[i] || s_wiz.used_axis[i] || !x ||
+            unsigned x = (s_wiz.rest[i] ^ p->data[i]) & ~wiz_noisy_bits(i);
+            if (s_wiz.used_axis[i] || !x ||
                 wiz_count_bits(x) != 1 || (s_wiz.used_bits[i] & x))
                 continue;
             *out_at = i;
@@ -259,6 +273,68 @@ static int wiz_find_movement(const pad_raw_report_t *p, int axis, int dpad, int 
     return 3;
 }
 
+/* Bit que tremeu em repouso. Num eixo parado no meio um passo de 1 tambem muda um bit so, entao ali vale o byte. */
+static unsigned wiz_noisy_bits(int i)
+{
+    if (!s_wiz.noise[i])
+        return 0;
+    if (wiz_count_bits(s_wiz.noise_bits[i]) == 1 && (s_wiz.rest[i] < 0x40 || s_wiz.rest[i] > 0xC0))
+        return s_wiz.noise_bits[i];
+    return 0xFF;
+}
+
+static void wiz_calib_begin(void)
+{
+    memset(s_wiz.moved, 0, sizeof(s_wiz.moved));
+    memset(s_wiz.last_moved, 0, sizeof(s_wiz.last_moved));
+    memset(s_wiz.noise, 0, sizeof(s_wiz.noise));
+    memset(s_wiz.noise_bits, 0, sizeof(s_wiz.noise_bits));
+    s_wiz.calib_windows = s_wiz.calib_frames = s_wiz.calib_seen = 0;
+    s_wiz.state = WIZ_STATE_REST_CALIB;
+}
+
+/* Um quadro da calibracao. 1 = terminou: duas janelas seguidas com os mesmos bytes mexendo (ou nenhum). */
+static int wiz_calib_step(const pad_raw_report_t *p)
+{
+    if (p) {
+        for (int i = 0; i < p->raw_len && i < 64; i++) {
+            uint8_t v = p->data[i];
+            if (!s_wiz.calib_seen) {
+                s_wiz.lo[i] = s_wiz.hi[i] = s_wiz.rest[i] = v;
+                s_wiz.noise_bits[i] = 0;
+            }
+            if (v < s_wiz.lo[i]) s_wiz.lo[i] = v;
+            if (v > s_wiz.hi[i]) s_wiz.hi[i] = v;
+            s_wiz.noise_bits[i] |= v ^ s_wiz.rest[i];
+        }
+        s_wiz.calib_seen = 1;
+    }
+    if (!s_wiz.calib_seen || ++s_wiz.calib_frames < CALIB_WINDOW)
+        return 0;
+
+    int same = 1;
+    for (int i = 0; i < 64; i++) {
+        uint8_t m = s_wiz.hi[i] != s_wiz.lo[i];
+        if (m != s_wiz.last_moved[i])
+            same = 0;
+        s_wiz.last_moved[i] = m;
+        s_wiz.moved[i] += m;
+        s_wiz.noise[i] = s_wiz.hi[i] - s_wiz.lo[i];
+    }
+    s_wiz.calib_windows++;
+    if (s_wiz.calib_windows >= CALIB_MAX || (s_wiz.calib_windows >= CALIB_MIN && same)) {
+        for (int i = 0; i < 64; i++) {
+            if (s_wiz.moved[i] < 2) /* mexeu uma vez so: foi alguem, nao ruido */
+                s_wiz.noise[i] = s_wiz.noise_bits[i] = 0;
+            if (s_wiz.moved[i] && !s_wiz.noise[i] && s_wiz.last_moved[i])
+                s_wiz.rest[i] = s_wiz.raw.data[i]; /* o repouso e o valor em que ele parou */
+        }
+        return 1;
+    }
+    s_wiz.calib_frames = s_wiz.calib_seen = 0; /* a proxima janela parte do valor de agora */
+    return 0;
+}
+
 static int wiz_is_at_rest(const pad_raw_report_t *p)
 {
     for (int i = 0; i < p->raw_len; i++) {
@@ -274,7 +350,7 @@ static int wiz_poll_raw(pad_raw_report_t *out_p)
 {
     for (int port = 0; port < 2; port++) {
         if (usb_pad_mgr_get_raw(port, out_p)) {
-            if (out_p->type == PAD_SETUP_GENERIC && (out_p->status & 0x04 /* RUNNING */))
+            if (out_p->type == PAD_SETUP_GENERIC && (out_p->status & 0x04 /* CONNECTED */) && out_p->raw_len > 0)
                 return 1;
         }
     }
@@ -507,36 +583,22 @@ void usb_pad_wizard_update(float dt)
                 }
 
                 /* Inicia calibracao de repouso */
-                s_wiz.state = WIZ_STATE_REST_CALIB;
-                s_wiz.frames = 0;
+                wiz_calib_begin();
             }
             break;
         }
 
         case WIZ_STATE_REST_CALIB: {
-            s_wiz.frames++;
-            if (wiz_poll_raw(&p) && p.vid == s_wiz.vid && p.pid == s_wiz.pid) {
-                for (int i = 0; i < p.raw_len && i < 64; i++) {
-                    uint8_t v = p.data[i];
-                    if (s_wiz.frames == 1) {
-                        s_wiz.lo[i] = v;
-                        s_wiz.hi[i] = v;
-                    } else {
-                        if (v < s_wiz.lo[i]) s_wiz.lo[i] = v;
-                        if (v > s_wiz.hi[i]) s_wiz.hi[i] = v;
-                    }
-                }
-            }
-            if (s_wiz.frames >= 90) {
-                for (int i = 0; i < 64; i++) {
-                    s_wiz.rest[i] = s_wiz.lo[i];
-                    s_wiz.noise[i] = s_wiz.hi[i] - s_wiz.lo[i];
-                }
+            int ok = wiz_poll_raw(&p) && p.vid == s_wiz.vid && p.pid == s_wiz.pid;
+            if (ok)
+                s_wiz.raw = p;
+            if (wiz_calib_step(ok ? &p : NULL)) {
                 memset(s_wiz.used_bits, 0, sizeof(s_wiz.used_bits));
                 memset(s_wiz.used_axis, 0, sizeof(s_wiz.used_axis));
                 s_wiz.step = 0;
                 s_wiz.hold_frames = 0;
                 s_wiz.cand_kind = 0;
+                s_wiz.map_frames = 0;
                 s_wiz.state = WIZ_STATE_MAPPING;
                 sound_play(SFX_MOVE, 70);
             }
@@ -580,8 +642,10 @@ void usb_pad_wizard_update(float dt)
                 break;
             }
 
+            s_wiz.map_frames++;
             if (wiz_poll_raw(&p) && p.vid == s_wiz.vid && p.pid == s_wiz.pid) {
                 int at = 0, bit = 0, low = 0;
+                s_wiz.raw = p;
                 int k = wiz_find_movement(&p, axis, dpad, trigger, &at, &bit, &low);
 
                 if (k > 0 && k == s_wiz.cand_kind && at == s_wiz.cand_at &&
@@ -613,6 +677,7 @@ void usb_pad_wizard_update(float dt)
                     sound_play(SFX_CONFIRM, 75);
                     wiz_update_field_values();
                     s_wiz.release_frames = 0;
+                    s_wiz.map_frames = 0;
                     s_wiz.state = WIZ_STATE_RELEASE_WAIT;
                 }
             }
@@ -690,9 +755,8 @@ void usb_pad_wizard_update(float dt)
                 memset(s_wiz.done, 0, sizeof(s_wiz.done));
                 s_wiz.hat = -1;
                 s_wiz.step = 0;
-                s_wiz.frames = 0;
                 wiz_update_field_values();
-                s_wiz.state = WIZ_STATE_REST_CALIB;
+                wiz_calib_begin();
                 break;
             }
             break;
@@ -882,15 +946,25 @@ void usb_pad_wizard_draw(void)
         snprintf(line1, sizeof(line1), "Conecte o controle USB em uma das portas frontais do PS2.");
         snprintf(line2, sizeof(line2), "Se ja estiver conectado, pressione qualquer botao nele uma vez.");
     } else if (s_wiz.state == WIZ_STATE_REST_CALIB) {
-        int pct = (s_wiz.frames * 100) / 90;
+        int pct = ((s_wiz.calib_windows * CALIB_WINDOW + s_wiz.calib_frames) * 100) / (CALIB_MIN * CALIB_WINDOW);
+        if (pct > 99) pct = 99;
         snprintf(line1, sizeof(line1), "Dispositivo identificado [%04X:%04X]. Calibrando ruido de centro...", s_wiz.vid, s_wiz.pid);
-        snprintf(line2, sizeof(line2), "Progresso: %d%% - Mantenha o controle imovel em repouso.", pct);
+        snprintf(line2, sizeof(line2), "Progresso: %d%% - Solte tudo e nao mexa no controle.", pct);
     } else if (s_wiz.state == WIZ_STATE_MAPPING) {
         snprintf(line1, sizeof(line1), "Passo %d/%d: %s %s e segure firme...",
                  s_wiz.step + 1, STEP_COUNT,
                  s_steps[s_wiz.step].axis ? "Empurre" : "Pressione",
                  s_steps[s_wiz.step].name);
         snprintf(line2, sizeof(line2), "O controle reconhecera o comando automaticamente. Pressione SELECT no DS2 para pular.");
+        if (s_wiz.map_frames > MAP_SHOW_RAW) { /* nada reconhecido: mostra o que o controle manda, para uma foto */
+            pad_raw_report_t d;
+            memset(&d, 0, sizeof(d));
+            usb_pad_mgr_get_raw(2, &d); /* porta 2: anotacoes do driver, data[] comeca no byte 8 */
+            int n = snprintf(line2, sizeof(line2), "Dados %u/%u, partes %u:%u, erro %u:", s_wiz.raw.raw_seq, s_wiz.raw.raw_len,
+                             d.data[9], d.data[10], d.data[11]);
+            for (int i = 0; i < s_wiz.raw.raw_len && i < 12; i++)
+                n += snprintf(line2 + n, sizeof(line2) - n, " %02X", s_wiz.raw.data[i]);
+        }
     } else if (s_wiz.state == WIZ_STATE_RELEASE_WAIT) {
         snprintf(line1, sizeof(line1), "Comando identificado com sucesso!");
         snprintf(line2, sizeof(line2), "Solte o botao para avancar ao proximo passo...");

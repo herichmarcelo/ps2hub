@@ -15,7 +15,7 @@ Documentação técnica completa da arquitetura, contrato de execução, fluxo d
 Na construção do executável mínimo ([Makefile](file:///c:/Projects/PS2_HUB/sysload-opl-launcher/Makefile) e [main.c](file:///c:/Projects/PS2_HUB/sysload-opl-launcher/src/sysload/main.c)), ficaram de fora todos os subsistemas não essenciais ao boot SMB:
 - Interface gráfica (GUI), renderização `gsKit`/`libfreetype`, temas, idiomas, fontes, capas (`ART`), áudio/SFX.
 - Modos de armazenamento locais/alternativos na pilha principal de jogo: `BDM`, `USB` (mantido apenas como leitor temporário pré-reset caso `conf_network.cfg` esteja em `mass:` após `LoadELFFromFile`), `MMCE`, `HDD` interno, `iLink`, `UDPBD`/`UDPFS`, `HTTP`, `PS1/POPStarter`, `Neutrino`.
-- Recursos extras de runtime no menu: `VMC`, `GSM`, `PADEMU`, `Cheats` (no `ee_core`, `GSM1080P=0` e `PADEMU=0`).
+- Recursos extras de runtime: `VMC`, `GSM` e `Cheats` (no `ee_core`, `GSM1080P=0`). O controle USB (`PADEMU`) entrou na 2.0.6.
 
 ---
 
@@ -42,7 +42,10 @@ Lida da pasta de `argv[0]` (com fallback para `mass0:/` e `mc0:/OPL/conf_network
 Chaves utilizadas em [main.c](file:///c:/Projects/PS2_HUB/sysload-opl-launcher/src/sysload/main.c):
 - `eth_linkmode`, `ps2_ip_use_dhcp`, `ps2_ip_addr`, `ps2_netmask`, `ps2_gateway`, `ps2_dns`
 - `smb_share_use_nbns`, `smb_share_nb_addr`, `smb_ip`, `smb_port`, `smb_share`, `smb_user`, `smb_pass`
-- `eth_prefix`, `smb_version` (padrão `2`), `net_timeout_sec` (padrão `30`)
+- `eth_prefix`, `smb_version` (padrão `2`), `net_timeout` (padrão `30`)
+- `hub_pad0`, `hub_pad1`, `hub_pad2`: perfis do controle USB, 60 bytes em hexadecimal cada. O HUB só os grava com um controle
+  mapeado ligado (`src/sysload/hubpad.h`). Com as três, o lançador carrega também o `usbd` e o `usb_pademu`, e mostra
+  "Controle USB no jogo: ligado". Veja [`suporte_controles_usb_hid.md`](suporte_controles_usb_hid.md).
 
 ---
 

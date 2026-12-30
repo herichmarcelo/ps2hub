@@ -11,4 +11,7 @@ Remapeamentos por jogo:
 
 Compatibilidade:
 - Interface do PS2 Hub: navega pelos menus instantaneamente com controles USB mapeados.
-- Emulacao nos jogos (PADEMU): ativado automaticamente via OPL quando perfis estao presentes.
+- Nos jogos: pelo motor OPL (pendrive e MMCE) e pela rede, com o controle ligado antes de abrir. Nao vale no MX4SIO nem
+  no Neutrino.
+
+20BC_5500.pad: dongle 2,4 GHz "Twin USB Joystick", ja testado no console.

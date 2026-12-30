@@ -1,0 +1,180 @@
+Parte 0: vid_20bc&pid_5500&mi_00 | Twin USB Joystick | pagina 01 uso 05 | entrada 10 saida 5 bytes
+Parte 1: vid_20bc&pid_5500&mi_01 | Twin USB Joystick | pagina 01 uso 05 | entrada 10 saida 5 bytes
+Parte 2: vid_20bc&pid_5500&mi_02&col01 | Twin USB Joystick | pagina 01 uso 80 | entrada 2 saida 0 bytes
+Parte 3: vid_20bc&pid_5500&mi_02&col02 | Twin USB Joystick | pagina 0C uso 01 | entrada 4 saida 0 bytes
+[NADA (solte tudo)]
+  parte 0: 389 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 1: 389 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 389 relatorios novos
+    02 00 00 00
+[A (o de baixo)]
+  parte 0: 85 relatorios novos
+    00 01 00 0f 80 80 80 80 00 00
+  parte 1: 85 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 85 relatorios novos
+    02 00 00 00
+[B (o da direita)]
+  parte 0: 55 relatorios novos
+    00 02 00 0f 80 80 80 80 00 00
+  parte 1: 55 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 55 relatorios novos
+    02 00 00 00
+[X (o da esquerda)]
+  parte 0: 42 relatorios novos
+    00 08 00 0f 80 80 80 80 00 00
+  parte 1: 42 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 42 relatorios novos
+    02 00 00 00
+[Y (o de cima)]
+  parte 0: 50 relatorios novos
+    00 10 00 0f 80 80 80 80 00 00
+  parte 1: 50 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 49 relatorios novos
+    02 00 00 00
+[L1]
+  parte 0: 58 relatorios novos
+    00 40 00 0f 80 80 80 80 00 00
+  parte 1: 58 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 59 relatorios novos
+    02 00 00 00
+[R1]
+  parte 0: 55 relatorios novos
+    00 80 00 0f 80 80 80 80 00 00
+  parte 1: 55 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 54 relatorios novos
+    02 00 00 00
+[L2]
+  parte 0: 50 relatorios novos
+    00 00 01 0f 80 80 80 80 00 00
+  parte 1: 50 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 51 relatorios novos
+    02 00 00 00
+[R2]
+  parte 0: 54 relatorios novos
+    00 00 02 0f 80 80 80 80 00 00
+  parte 1: 54 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 54 relatorios novos
+    02 00 00 00
+[SELECT]
+  parte 0: 47 relatorios novos
+    00 00 04 0f 80 80 80 80 00 00
+  parte 1: 47 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 46 relatorios novos
+    02 00 00 00
+[START]
+  parte 0: 61 relatorios novos
+    00 00 08 0f 80 80 80 80 00 00
+  parte 1: 61 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 62 relatorios novos
+    02 00 00 00
+[L3 (apertar o analogico esquerdo)]
+  parte 0: 67 relatorios novos
+    00 00 20 0f 80 80 80 80 00 00
+  parte 1: 66 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 66 relatorios novos
+    02 00 00 00
+[R3 (apertar o analogico direito)]
+  parte 0: 52 relatorios novos
+    00 00 40 0f 80 80 80 80 00 00
+  parte 1: 53 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 53 relatorios novos
+    02 00 00 00
+[direcional CIMA]
+  parte 0: 58 relatorios novos
+    00 00 00 00 80 80 80 80 00 00
+  parte 1: 58 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 58 relatorios novos
+    02 00 00 00
+[direcional BAIXO]
+  parte 0: 50 relatorios novos
+    00 00 00 04 80 80 80 80 00 00
+  parte 1: 50 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 49 relatorios novos
+    02 00 00 00
+[direcional ESQUERDA]
+  parte 0: 46 relatorios novos
+    00 00 00 06 80 80 80 80 00 00
+  parte 1: 46 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 46 relatorios novos
+    02 00 00 00
+[direcional DIREITA]
+  parte 0: 41 relatorios novos
+    00 00 00 02 80 80 80 80 00 00
+  parte 1: 40 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 41 relatorios novos
+    02 00 00 00
+[analogico ESQUERDO todo para a DIREITA]
+  parte 0: 164 relatorios novos
+    00 00 00 0f ff 80 80 80 00 00
+  parte 1: 165 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 164 relatorios novos
+    02 00 00 00
+[analogico ESQUERDO todo para BAIXO]
+  parte 0: 62 relatorios novos
+    00 00 00 0f 80 ff 80 80 00 00
+  parte 1: 61 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 62 relatorios novos
+    02 00 00 00
+[analogico DIREITO todo para a DIREITA]
+  parte 0: 250 relatorios novos
+    00 00 00 0f 80 80 ff 80 00 00
+  parte 1: 251 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 251 relatorios novos
+    02 00 00 00
+[analogico DIREITO todo para BAIXO]
+  parte 0: 80 relatorios novos
+    00 00 00 0f 80 80 80 ff 00 00
+  parte 1: 80 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 80 relatorios novos
+    02 00 00 00
+[NADA (solte tudo)]
+  parte 0: 60 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 1: 59 relatorios novos
+    00 00 00 0f 80 80 80 80 00 00
+  parte 2: 0 relatorios novos
+  parte 3: 59 relatorios novos
+    02 00 00 00

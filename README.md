@@ -26,7 +26,7 @@
 </p>
 
 > [!WARNING]
-> **A 2.0 foi conferida no emulador PCSX2 e ainda está sendo testada no console.** Falta confirmar no PS2 o player com MMCE
+> **Parte da linha 2.0 ainda está sendo testada no console.** Falta confirmar no PS2 o player com MMCE
 > e rede, o FTP, a atualização pela internet e o MX4SIO depois da volta do jogo. O andamento está no
 > [CHANGELOG](CHANGELOG.md).
 
@@ -54,6 +54,7 @@
 | **Jogos de PS2** | Pelo Neutrino ou pelo OPL. Lê ISO e ZSO do pendrive, do MMCE, do MX4SIO, do HD interno (APA/PFS) e da rede (SMB2/3, UDPBD). Modo de vídeo (GSM) geral ou por jogo, e memory card virtual (VMC) por jogo ou compartilhado. |
 | **Jogos de PS1** | POPStarter e Ember (`.VCD`). |
 | **Emuladores** | SNES, Mega Drive, WonderSwan e PS1 (POPStarter e Ember), com capas em `.c16`. O executável de cada console se escolhe com SELECT, e os núcleos do RetroArch para PS2 funcionam. Veja o [guia dos emuladores](docs/guia_emuladores.md). |
+| **Controles USB** | Controle ou dongle USB no menu e nos jogos, pelo OPL (pendrive e MMCE) e pela rede. Um assistente mapeia os botões. Veja [controles USB](docs/suporte_controles_usb_hid.md). |
 | **Capas** | Baixa e converte para `.c16` na pasta `COVER/`. Para converter no PC, em lote: [`tools/c16_tool.py`](tools/c16_tool.py). |
 | **Temas** | 12 temas próprios (NULD, Torres, Aurora, Cristal, Liquid, Onda, Orbit, Techstep, Wireframe, Neuro, Fósforo e Papel) e temas da comunidade em `THEMES/`. |
 | **Arquivos** | Gerenciador em dois painéis, no estilo do wLaunchELF, para memory card, USB, MX4SIO, MMCE, `host:` e HD, com editor de texto e `.PSU`. |
@@ -90,7 +91,7 @@ mass:/
 │   └── lang_en.lng          # traduções
 ├── SYS-LOAD/
 │   ├── neutrino/            # neutrino.elf, modules/ e config/
-│   ├── opl/                 # OPNPS2LD.ELF (opcional)
+│   ├── opl/                 # RIPTOPL.ELF (unidades) e OPNPS2LD.ELF (rede)
 │   ├── pops/                # arquivos do POPStarter (não vêm no pacote)
 │   ├── snesticle/           # emulador de SNES
 │   └── wonderswan/          # emulador de WonderSwan (núcleo do RetroArch)
@@ -143,7 +144,8 @@ No Linux e no macOS: `./scripts/build.sh debug` ou `release`. Antes de gerar uma
 - [`docs/guia_capas_c16.md`](docs/guia_capas_c16.md): formato `.c16` e pasta `COVER/`.
 - [`docs/guia_gsm_icones3d_c16.md`](docs/guia_gsm_icones3d_c16.md): GSM pelo Neutrino e ícones de save 3D.
 - [`docs/manual_criacao_temas_e_icones.md`](docs/manual_criacao_temas_e_icones.md): como criar temas e ícones.
-- [`docs/suporte_controles_usb_hid.md`](docs/suporte_controles_usb_hid.md): controles USB e o mapeador.
+- [`docs/motores_neutrino_opl.md`](docs/motores_neutrino_opl.md): Neutrino e OPL, quando usar cada um e como funcionam.
+- [`docs/suporte_controles_usb_hid.md`](docs/suporte_controles_usb_hid.md): controles USB, o mapeador e os dados do controle testado.
 - [`docs/hms_player_v1_41.md`](docs/hms_player_v1_41.md): o HMS (Hub Media System).
 - [`docs/OPL_SMB_LAUNCHER.md`](docs/OPL_SMB_LAUNCHER.md): o lançador OPL por SMB2.
 </details>

@@ -4,6 +4,32 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+## [2.0.6] - 2026-12-30
+
+Controle USB, com fio ou por dongle, no menu e dentro dos jogos.
+
+Conferido no PC com controles simulados (`tools/pad_teste`). No console, o usuário confirmou o dongle `20BC:5500` no menu, no Metal Slug pelo OPL e em jogo da rede.
+
+### Corrigido
+- **Mapeador de Controles USB parava em "Passo 1/20":** o botão apertado para o HUB achar o controle entrava na
+  calibração como ruído, e até 8 botões ligados a ele deixavam de ser vistos. Agora a calibração espera o controle ficar
+  solto, e só é ignorado o que se mexe sozinho.
+- **Dongle sem fio com mais de uma parte (como o `20BC:5500`):** o driver lia só a primeira e o controle podia parar de
+  responder. Agora lê todas, como um PC faz.
+- Se nenhum botão for reconhecido por uns 5 segundos, a tela do mapeador mostra os dados que o controle está mandando.
+- **Controle USB mapeado dentro dos jogos, pelo OPL:** o controle vale como o da porta 1, em
+  jogos do pendrive ou do MMCE. Precisa estar ligado ao abrir o jogo; se for tirado, o original volta a valer. Não vale
+  no MX4SIO nem no Neutrino. Exige o `RIPTOPL.ELF` novo em `SYS-LOAD/opl`.
+- **O mesmo nos jogos da rede:** exige o `OPNPS2LD.ELF` novo em `SYS-LOAD/opl`.
+
+### Adicionado
+- Perfil pronto do dongle `20BC:5500`, em `PADS/`.
+- A atualização pela internet também troca o `OPNPS2LD.ELF`, usado nos jogos da rede.
+- Documentação dos [controles USB](docs/suporte_controles_usb_hid.md) e dos motores
+  [Neutrino e OPL](docs/motores_neutrino_opl.md).
+
 ## [2.0.1] - 2026-12-30
 
 Feita para testar a atualização pela internet no PS2. O HUB funciona igual ao da 2.0: só muda o número da versão.

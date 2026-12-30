@@ -391,6 +391,32 @@ mas lê os dados como HID.
 Suspeita: o receptor sem fio usa outro protocolo. O do Xbox 360 sem fio usa o protocolo `0x81`, mas isso eu sei de
 memória e não conferi aqui. Prova: a foto da tela do mapeador com o VID e o PID.
 
+Atualização de 30/12/2026, com o vídeo do usuário (HUB 2.0.1):
+- Fato: o controle é o `20BC:5500`. O driver aceita o dongle, e o mapeador parava em "Passo 1/20".
+- Fato: no PC, com um controle simulado, o botão usado para acordar o controle entrava na calibração como ruído e
+  escondia os botões do mesmo byte. Corrigido em `src/ui/usb_pad_wizard.c`; teste em `tools/pad_teste/rodar.sh`.
+- Fato: a `2.0.2-teste`, só com essa correção, não funcionou no console.
+- Fato: lido no PC (`tools/pad_teste/leitura_20BC.txt`), o dongle tem três interfaces HID, que mandam a mesma quantidade
+  de relatórios. O controle vem na primeira: 9 bytes, sem report ID.
+- Fato: com o driver lendo as três (`Release/2.0.3-teste`), o usuário confirmou que o controle funciona no menu do PS2.
+  Simulado, o driver antigo para no Passo 1 e o novo faz os 20 passos.
+- Fato: com a `2.0.3-teste`, o controle não funcionou no Metal Slug pelo OPL (teste do usuário). Três causas no código: o
+  OPL do pacote não lia perfis `.pad`; `src/games/neutrino.c` testava `usb_pad_mgr_get_block(...) == 0`, mas a função
+  devolve 1 quando dá certo; e gravava `$PadEmuSettings=1`, que no OPL é Bluetooth sem porta (USB na porta 1 é 256).
+- Fato: com a `2.0.4-teste`, o usuário confirmou que funcionou no console (teste pedido: Metal Slug pelo OPL). O que mudou:
+  - HUB: com o controle ligado e com perfil, grava `CFG/<ID>.pad` (180 bytes) e liga o PADEMU. No MX4SIO não liga, porque
+    o cartão e o PADEMU usam o mesmo barramento (`higorhgon-OPL/src/bdmsupport.c`, aviso do próprio OPL).
+  - OPL (`ref_OPLarg/higorhgon-OPL`, fora do git do HUB): lê esse arquivo ao abrir por argumentos e passa ao
+    `usb_pademu`, copiado de `modules/pademu`. O `RIPTOPL.ELF` novo tem md5 `3cc325a8...` e já está em
+    `debug/SYS-LOAD/opl`; o anterior ficou em `Release/opl_anterior`.
+  - `modules/pademu`: lê as três interfaces do dongle (`usbextra.h`, o mesmo código do menu) e devolve a porta ao
+    controle original quando não há controle USB.
+- Simulado (`tools/pad_teste`, parte 3): com o dongle que trava, o driver antigo do jogo acerta 0/16 e o novo 16/16.
+- Fato: com a `2.0.5-teste`, o usuário confirmou que funcionou no console, em jogo da rede. O que mudou: O HUB (`src/games/opl_smb.c`) grava os
+  perfis nas chaves `hub_pad0..2` do `conf_network.cfg`, só com o controle ligado. O `OPNPS2LD.ELF` lê
+  (`sysload-opl-launcher/src/sysload/hubpad.h`) e carrega os mesmos dois módulos do `RIPTOPL.ELF` aprovado (md5 iguais).
+  Simulado: `tools/pad_teste`, parte 4. O `OPNPS2LD.ELF` novo já está em `debug/`; o anterior, em `Release/opl_anterior`.
+
 ### Fora destes itens, visto de passagem
 
 - O `debug/SYS-LOAD/` tem o arquivo `SNESticleRevive v1.1.1.elf.bak` (5 MB) solto na raiz, e ele vai para o pacote e

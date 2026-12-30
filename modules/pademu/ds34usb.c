@@ -57,6 +57,7 @@ static u8 rgbled_patterns[][2][3] =
 
 static u8 usb_buf[MAX_BUFFER_SIZE + 32] __attribute((aligned(4))) = {0};
 static u8 data_buf[MAX_PADS][MAX_BUFFER_SIZE + 32] __attribute((aligned(4)));
+#include "usbextra.h" // PS2 HUB: as outras interfaces do receptor
 static u8 gip_power_on[] __attribute((aligned(4))) = PAD_GIP_POWER_ON; // RIPPS2 build 168: its own, nothing waits for it
 // build 171: what some GIP pads want after power-on before they report (padprofile.h), each its own buffer, as nothing waits
 static u8 gip_s_init[] __attribute((aligned(4))) = PAD_GIP_S_INIT;
@@ -218,6 +219,9 @@ int usb_connect(int devId)
         return 1;
     }
 
+    if (ds34pad[pad].type == GENERIC && !ds34pad[pad].gip && interface->bInterfaceClass == USB_CLASS_HID)
+        extraOpen(pad, devId, config);
+
     ds34pad[pad].status |= DS34USB_STATE_CONNECTED;
 
     UsbSetDeviceConfiguration(ds34pad[pad].controlEndp, config->bConfigurationValue, usb_config_set, (void *)pad);
@@ -252,6 +256,7 @@ static void usb_release(int pad)
 
     if (ds34pad[pad].outEndp >= 0)
         UsbCloseEndpoint(ds34pad[pad].outEndp);
+    extraClose(pad);
 
     ds34pad[pad].controlEndp = -1;
     ds34pad[pad].interruptEndp = -1;
@@ -308,6 +313,7 @@ static void usb_config_set(int result, int count, void *arg)
             DS3USB_init(pad);
         if (ds34pad[pad].gip && ds34pad[pad].outEndp >= 0) // build 168: lights it, and it starts reporting (171: gip_start)
             gip_start(ds34pad[pad].outEndp, ds34pad[pad].vid, ds34pad[pad].pid);
+        extraStart(pad);
         ds34pad[pad].status |= DS34USB_STATE_RUNNING;
         SignalSema(ds34pad[pad].sema);
         return;

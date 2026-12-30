@@ -39,6 +39,9 @@ int usb_pad_mgr_poll(uint32_t *out_mask);
 /* Obtém o bloco empacotado de 180 bytes para o jogo atual (opcionalmente aplicando gameId remap) */
 int usb_pad_mgr_get_block(const char *game_id, uint8_t *out_block_180);
 
+/* Retorna 1 se um controle USB com perfil .pad esta ligado agora */
+int usb_pad_mgr_connected(void);
+
 /* Retorna a quantidade de perfis .pad carregados atualmente */
 int usb_pad_mgr_get_profile_count(void);
 

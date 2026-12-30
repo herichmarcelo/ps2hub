@@ -820,21 +820,24 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         }
     }
 
-    /* PADEMU: se houver perfis USB .pad, prepara bloco e ativa PADEMU no OPL */
+    /* Controle USB no jogo: so com um ligado agora e com perfil. O RIPTOPL.ELF do pacote le CFG/<ID>.pad (os perfis, 180
+     * bytes) e a emulacao toma a porta 1. No MX4SIO nao: o cartao e a emulacao disputam o mesmo barramento, e o proprio
+     * OPL avisa que o jogo pode nao abrir (higorhgon-OPL/src/bdmsupport.c, _STR_MX4SIO_PADEMU_WARN). */
     int pademu_en = 0;
-    if (usb_pad_mgr_get_profile_count() > 0) {
-        unsigned char pad_block[180];
-        if (usb_pad_mgr_get_block(game->game_id, pad_block) == 0) {
-            pademu_en = 1;
-            log_info("PADEMU: Perfis USB ativos e bloco de 180 bytes gerado para %s", game->game_id);
-
-            /* Garante pastas PADS e PADS/GAMES no dispositivo de boot do jogo */
-            char pads_dir[64];
-            snprintf(pads_dir, sizeof(pads_dir), "%s/PADS", dev_prefix);
-            mkdir(pads_dir, 0777);
-            char pads_games_dir[80];
-            snprintf(pads_games_dir, sizeof(pads_games_dir), "%s/PADS/GAMES", dev_prefix);
-            mkdir(pads_games_dir, 0777);
+    char padblk_path[128];
+    snprintf(padblk_path, sizeof(padblk_path), "%s/CFG/%s.pad", dev_prefix, game->game_id);
+    if (usb_pad_mgr_connected()) {
+        unsigned char pad_block[PAD_BLOCK_SIZE];
+        if (game->device == DEV_MX4SIO) {
+            launch_show_note(game->title, "INICIANDO COM OPL...", "No MX4SIO o controle USB nao funciona no jogo. Use o original.");
+            log_warn("PADEMU: jogo no MX4SIO, controle USB fica fora");
+        } else if (usb_pad_mgr_get_block(game->game_id, pad_block)) {
+            int fd = open(padblk_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd >= 0) {
+                pademu_en = write(fd, pad_block, sizeof(pad_block)) == (int)sizeof(pad_block);
+                close(fd);
+            }
+            log_info("PADEMU: %s %s", pademu_en ? "perfis gravados em" : "ERRO ao gravar", padblk_path);
         }
     }
 
@@ -868,7 +871,7 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         if (pademu_en) {
             fprintf(out_cfg, "$EnablePadEmu=1\n");
             fprintf(out_cfg, "$PADEMUSource=1\n");
-            fprintf(out_cfg, "$PadEmuSettings=1\n");
+            fprintf(out_cfg, "$PadEmuSettings=256\n"); /* 0x100: modo USB, porta 1 */
             log_info("OPL: PADEMU ativado na configuracao do jogo ($EnablePadEmu=1, $PADEMUSource=1)");
         }
         fclose(out_cfg);

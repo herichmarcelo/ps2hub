@@ -1,0 +1,29 @@
+# Dongle 20BC:5500 "Twin USB Joystick", feito da leitura no PC de 30/12/2026
+[Device]
+format=1
+name=USB pad 20BC:5500
+decoder=generic
+[Buttons]
+cross=b0.0
+circle=b0.1
+square=b0.3
+triangle=b0.4
+l1=b0.6
+r1=b0.7
+l2=b1.0
+r2=b1.1
+select=b1.2
+start=b1.3
+l3=b1.5
+r3=b1.6
+[Axes]
+dpad=hat2
+lx=a3
+ly=a4
+rx=a5
+ry=a6
+deadzone=12
+[Rumble]
+rumble=off
+led=off
+init=off

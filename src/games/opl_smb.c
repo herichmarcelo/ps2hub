@@ -21,6 +21,8 @@
 #include "net/smb_manager.h"
 #include "sound/sound.h"
 #include "input/pad.h"
+#include "input/padfile.h"
+#include "input/usb_pad_mgr.h"
 #include "gfx/gfx.h"
 #include "gfx/theme.h"
 #include "games/neutrino.h"
@@ -279,6 +281,9 @@ static int is_opl_managed_net_key(const char *line)
         "smb_share=",
         "smb_user=",
         "smb_pass=",
+        "hub_pad0=",
+        "hub_pad1=",
+        "hub_pad2=",
         NULL
     };
     for (int i = 0; k_keys[i]; i++) {
@@ -289,13 +294,14 @@ static int is_opl_managed_net_key(const char *line)
     return 0;
 }
 
-/* Espaco das chaves de rede e SMB no conf_network.cfg (todas somadas passam pouco de 400 bytes) */
+/* Espaco das chaves do HUB no conf_network.cfg (rede e SMB passam pouco de 400 bytes; o controle USB sao 390) */
 #define OPL_NET_CFG_KEYS_MAX 1024
 
 /* Monta em out o conteudo do conf_network.cfg: primeiro as linhas do arquivo atual que nao sao do HUB,
- * depois as chaves de rede e SMB. Devolve o tamanho, ou -1 se nao couber. */
+ * depois as chaves de rede e SMB. Com pad_block (os perfis do controle USB, 180 bytes), mais tres linhas em
+ * hexadecimal que o OPNPS2LD.ELF le (sysload-opl-launcher/src/sysload/hubpad.h). Devolve o tamanho, ou -1 se nao couber. */
 static int build_opl_network_cfg(char *out, size_t cap, const char *old_data, const LauncherConfig *cfg,
-                                 int *out_dhcp)
+                                 const unsigned char *pad_block, int *out_dhcp)
 {
     size_t len = 0;
 
@@ -354,14 +360,21 @@ static int build_opl_network_cfg(char *out, size_t cap, const char *old_data, co
                      use_nbns, smb_nb, smb_ip, smb_port,
                      cfg->smb_share, cfg->smb_user, cfg->smb_password);
     if (n < 0 || (size_t)n >= cap - len) return -1;
+    len += (size_t)n;
+
+    for (int i = 0; pad_block && i < PAD_BLOCK_SIZE; i++) {
+        if (cap - len < 16) return -1;
+        if (i % 60 == 0) len += (size_t)sprintf(out + len, "hub_pad%d=", i / 60);
+        len += (size_t)sprintf(out + len, i % 60 == 59 ? "%02x\n" : "%02x", pad_block[i]);
+    }
 
     *out_dhcp = opl_use_dhcp;
-    return (int)(len + (size_t)n);
+    return (int)len;
 }
 
 /* Grava o conf_network.cfg so se o conteudo mudou. No console de teste, da gravacao em mc0: ate a tela
  * voltar passaram 3 s ou mais (vigia da 1.0.85, t=71 s). Retorna 0 se gravou ou se ja estava em dia. */
-static int write_opl_network_cfg_file(const char *cfg_path, const LauncherConfig *cfg)
+static int write_opl_network_cfg_file(const char *cfg_path, const LauncherConfig *cfg, const unsigned char *pad_block)
 {
     clock_t t0 = clock();
     char *old_data = NULL;
@@ -384,7 +397,7 @@ static int write_opl_network_cfg_file(const char *cfg_path, const LauncherConfig
     size_t cap = old_len + OPL_NET_CFG_KEYS_MAX;
     char *new_data = (char *)malloc(cap);
     int opl_use_dhcp = 0;
-    int new_len = new_data ? build_opl_network_cfg(new_data, cap, old_data, cfg, &opl_use_dhcp) : -1;
+    int new_len = new_data ? build_opl_network_cfg(new_data, cap, old_data, cfg, pad_block, &opl_use_dhcp) : -1;
     int same = (new_len >= 0 && old_data && (size_t)new_len == old_len &&
                 memcmp(new_data, old_data, old_len) == 0);
     free(old_data);
@@ -413,7 +426,7 @@ static int write_opl_network_cfg_file(const char *cfg_path, const LauncherConfig
 /* Passa a rede e o SMB do HUB para o conf_network.cfg que o OPL le: na pasta do OPNPS2LD.ELF e em mc0:/OPL/,
  * se existir. Chamada so ao abrir o OPL. Ate a 1.0.85 as Configuracoes tambem gravavam, a cada mudanca na
  * aba Rede, e a tela parava por segundos. */
-static void sync_opl_network_cfg(const char *opl_elf_path)
+static void sync_opl_network_cfg(const char *opl_elf_path, const unsigned char *pad_block)
 {
     const LauncherConfig *cfg = ini_get();
     if (!cfg || cfg->smb_server[0] == '\0' || cfg->smb_share[0] == '\0') {
@@ -429,7 +442,7 @@ static void sync_opl_network_cfg(const char *opl_elf_path)
         *(last_slash + 1) = '\0';
         char cfg_path[352];
         snprintf(cfg_path, sizeof(cfg_path), "%sconf_network.cfg", dir_path);
-        write_opl_network_cfg_file(cfg_path, cfg);
+        write_opl_network_cfg_file(cfg_path, cfg, pad_block);
     }
 
     /* Aberto do cartao do MMCE, o lancador nao tem driver de MMCE depois do reinicio do IOP e so acha a rede em
@@ -439,7 +452,7 @@ static void sync_opl_network_cfg(const char *opl_elf_path)
 
     struct stat st;
     if (stat("mc0:/OPL", &st) == 0 && S_ISDIR(st.st_mode)) {
-        write_opl_network_cfg_file("mc0:/OPL/conf_network.cfg", cfg);
+        write_opl_network_cfg_file("mc0:/OPL/conf_network.cfg", cfg, pad_block);
     }
 }
 
@@ -472,11 +485,16 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media)
     /* Feedback visual de boot */
     launch_show(iso, "INICIANDO VIA OPL (SMB)...");
 
+    /* Controle USB no jogo: so com um ligado agora e com perfil, como em opl_launch */
+    unsigned char pad_block[PAD_BLOCK_SIZE];
+    int use_pad = usb_pad_mgr_connected() && usb_pad_mgr_get_block(gameid, pad_block);
+    log_info("OPL-SMB: controle USB no jogo: %s", use_pad ? "ligado" : "nenhum com perfil");
+
     launch_stop_tasks("OPL pela rede");
 
     /* Depois da mensagem na tela, porque gravar em mc0: leva segundos; antes de desligar a rede, porque usa o
      * IP que o HUB ja tem */
-    sync_opl_network_cfg(elf_path);
+    sync_opl_network_cfg(elf_path, use_pad ? pad_block : NULL);
 
     /* Desliga rede, SMB, HDD e subsistemas antes de entregar o controle ao OPL */
     if (s_debug_skip_net_shutdown) {

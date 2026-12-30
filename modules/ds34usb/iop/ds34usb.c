@@ -90,6 +90,9 @@ static void gip_start(int ep, u16 vid, u16 pid) // build 168's power-on, then wh
         UsbInterruptTransfer(ep, gip_rumble_off, sizeof(gip_rumble_off), NULL, NULL);
     }
 }
+
+#include "../../pademu/usbextra.h" // PS2 HUB: as outras interfaces do receptor
+
 static int pads_learn = 0; // build 129: Set Up A USB Pad is open, so a HID pad with no profile is taken too
 
 int usb_probe(int devId);
@@ -318,6 +321,9 @@ int usb_connect(int devId)
         return 1;
     }
 
+    if (ds34pad[pad].type == GENERIC && !ds34pad[pad].gip && interface->bInterfaceClass == USB_CLASS_HID)
+        extraOpen(pad, devId, config);
+
     ds34pad[pad].status |= DS34USB_STATE_CONNECTED;
 
     UsbSetDeviceConfiguration(ds34pad[pad].controlEndp, config->bConfigurationValue, usb_config_set, (void *)pad);
@@ -352,6 +358,7 @@ static void usb_release(int pad)
 
     if (ds34pad[pad].outEndp >= 0)
         UsbCloseEndpoint(ds34pad[pad].outEndp);
+    extraClose(pad);
 
     ds34pad[pad].controlEndp = -1;
     ds34pad[pad].interruptEndp = -1;
@@ -424,6 +431,7 @@ static void usb_config_set(int result, int count, void *arg)
             DS3USB_init(pad);
         if (ds34pad[pad].gip && ds34pad[pad].outEndp >= 0) // build 168: lights it, and it starts reporting (171: gip_start)
             gip_start(ds34pad[pad].outEndp, ds34pad[pad].vid, ds34pad[pad].pid);
+        extraStart(pad);
         ds34pad[pad].status |= DS34USB_STATE_RUNNING;
         SignalSema(ds34pad[pad].sema);
         return;
@@ -1126,6 +1134,11 @@ static void ds34usb_get_raw(u8 *out, int port)
             o[7] = s[k]->proto;
         }
         out[16] = seenSeq;
+        out[17] = 0; // PS2 HUB: outras interfaces lidas, quantos relatorios vieram delas, ultimo erro da primeira
+        for (k = 0; k < MAX_PADS * MAX_EXTRA; k++)
+            out[17] += extraEndp[k / MAX_EXTRA][k % MAX_EXTRA] != 0;
+        out[18] = extraSeq;
+        out[19] = ds34pad[0].data_result;
         return;
     }
     if (port >= MAX_PADS)
