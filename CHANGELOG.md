@@ -4,6 +4,10 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.0.1] - 2026-12-30
+
+Feita para testar a atualização pela internet no PS2. O HUB funciona igual ao da 2.0: só muda o número da versão.
+
 ## [2.0] - 2026-12-30
 
 Inclui tudo das versões de teste 1.0.93, 1.0.94 e 1.0.95. Conferida no PC e no PCSX2; falta o console.
