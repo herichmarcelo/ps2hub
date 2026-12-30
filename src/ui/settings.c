@@ -573,8 +573,15 @@ static ConfigItem s_tab3_items[] = {
         "Ajuste de field flipping do GSM (1/2/3). Use apenas se a imagem tremer ou cortar.",
         0, 4,
         { "Nenhuma", "1 (GSM/OPL)", "2", "3" }
+    },
+    {
+        "Versao do Neutrino",
+        "Novo: o do NULD 1.6, ainda em teste. Se algum jogo nao abrir com ele, volte para Atual.",
+        0, 2,
+        { "Atual (padrao)", "Novo (teste)" }
     }
 };
+#define TAB3_NEUTRINO 9
 #define TAB3_COUNT ((int)(sizeof(s_tab3_items) / sizeof(s_tab3_items[0])))
 
 /* ─── Estado ──────────────────────────────────────────────────────────────── */
@@ -1080,6 +1087,7 @@ void settings_init(void)
 
         s_tab3_items[0].val_idx = cfg->runner_ps2 % s_tab3_items[0].val_count;
         s_tab3_items[1].val_idx = cfg->runner_ps1 % s_tab3_items[1].val_count;
+        s_tab3_items[TAB3_NEUTRINO].val_idx = cfg->neutrino_new ? 1 : 0;
         s_tab3_items[2].val_idx = cfg->quick_boot ? 1 : 0;
         s_tab3_items[3].val_idx = cfg->vmc_mode % 3;
         s_tab3_items[4].val_idx = cfg->hdd_mode % 3;
@@ -1808,6 +1816,7 @@ void settings_update(float dt)
 
             cfg->runner_ps2       = s_tab3_items[0].val_idx;
             cfg->runner_ps1       = s_tab3_items[1].val_idx;
+            cfg->neutrino_new     = s_tab3_items[TAB3_NEUTRINO].val_idx;
             cfg->quick_boot       = s_tab3_items[2].val_idx;
             cfg->vmc_mode         = s_tab3_items[3].val_idx;
             cfg->hdd_mode         = s_tab3_items[4].val_idx;

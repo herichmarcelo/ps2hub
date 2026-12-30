@@ -4,6 +4,15 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.0-teste] - 2026-12-30
+
+Versão de teste, com tudo da 2.0.8. Não substitui a versão normal.
+
+### Novo
+- **Neutrino novo (o do NULD 1.6), opcional:** Configurações > Executores & Boot > Versão do Neutrino > Novo (teste).
+  Vem desligado. Fica na pasta `SYS-LOAD/neutrino16`; se ela faltar, o HUB usa o Neutrino atual.
+- Os seis botões voltam ao HUB também no motor novo. No PCSX2 a volta leva cerca de 2 segundos a mais que no atual.
+
 ## [2.0.8] - 2026-12-30
 
 Capas dos emuladores e uma falha de memória no carregador de capas. Inclui tudo da 2.0.7, que não foi publicada.

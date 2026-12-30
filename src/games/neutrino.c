@@ -163,9 +163,34 @@ static int file_exists(const char *path)
     return 1;
 }
 
+/* O Neutrino novo (NULD 1.6, modules/neutrino_hub) fica numa pasta so dele: as pecas dos dois nao se misturam */
+#define OLD_DIR "SYS-LOAD/neutrino/"
+#define NEW_DIR "SYS-LOAD/neutrino16/"
+
+static int is_new_neutrino(const char *elf_path)
+{
+    return strstr(elf_path, NEW_DIR) != NULL;
+}
+
 int neutrino_find_elf(char *out_path, int max_len)
 {
     int i;
+    const LauncherConfig *sys = ini_get();
+    for (i = 0; sys && sys->neutrino_new && s_neutrino_search_paths[i]; i++) {
+        char path[128];
+        const char *old = s_neutrino_search_paths[i], *dir = strstr(old, OLD_DIR);
+        if (!dir)
+            continue;
+        snprintf(path, sizeof(path), "%.*s" NEW_DIR "%s", (int)(dir - old), old, dir + strlen(OLD_DIR));
+        if (file_exists(path)) {
+            if (out_path && max_len > 0)
+                snprintf(out_path, max_len, "%s", path);
+            log_info("Neutrino novo localizado em: %s", path);
+            return 0;
+        }
+    }
+    if (sys && sys->neutrino_new)
+        log_warn("Neutrino novo: a pasta " NEW_DIR " nao foi encontrada, vale o atual");
     for (i = 0; s_neutrino_search_paths[i]; i++) {
         if (file_exists(s_neutrino_search_paths[i])) {
             if (out_path && max_len > 0) {
@@ -212,14 +237,17 @@ static int file_contains(const char *path, const char *needle)
 
 int neutrino_supports_gsm(void)
 {
-    static int s_cached = -1;
-    if (s_cached >= 0) return s_cached;
+    static int s_cached = -1, s_for_new = -1;
+    const LauncherConfig *sys = ini_get();
+    int want_new = sys ? sys->neutrino_new : 0;
+    if (s_cached >= 0 && s_for_new == want_new) return s_cached;
 
     char elf_path[256];
     if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
         return 0;
     }
 
+    s_for_new = want_new;
     s_cached = file_contains(elf_path, "-gsm=");
     log_info("Neutrino: suporte a -gsm= %s em '%s'", s_cached ? "CONFIRMADO" : "AUSENTE", elf_path);
     return s_cached;
@@ -466,7 +494,8 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     }
 
     /* Para as tarefas de fundo antes de gravar no memory card e de preparar os argumentos */
-    static const char starting[] = "INICIANDO COM NEUTRINO...";
+    const int new_core = is_new_neutrino(elf_path);
+    const char *starting = new_core ? "INICIANDO COM O NEUTRINO NOVO..." : "INICIANDO COM NEUTRINO...";
     const char *igr_note = "Para voltar ao HUB no jogo: L1+L2+R1+R2+START+SELECT";
     launch_show_note(game->title, starting, igr_note);
     launch_stop_tasks("Neutrino");
@@ -475,9 +504,10 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     const char *igr_exit = "rom0:OSDSYS";
     int on_mc0 = launch_prepare_return(game->title, starting);
     s_title = game->title;
-    int igr = igr_prepare_ee_core(elf_path, writing_ee_core);
+    int igr = new_core ? igr_check_new_core(elf_path) : igr_prepare_ee_core(elf_path, writing_ee_core);
     if (!igr) {
-        igr_note = "Volta ao HUB desligada: copie a pasta SYS-LOAD/neutrino";
+        igr_note = new_core ? "Volta ao HUB desligada: copie a pasta SYS-LOAD/neutrino16"
+                            : "Volta ao HUB desligada: copie a pasta SYS-LOAD/neutrino";
         log_warn("Volta ao HUB: botoes desligados neste jogo; com outro ee_core.elf eles podem travar o console");
     } else if (on_mc0) {
         igr_exit = "mc0:/BOOT/BOOT.ELF";
@@ -628,7 +658,7 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
 
     /* Conquistas: o agente do Neutrino do NULD (raagent.irx) manda a memoria ao cliente no celular. A rede do HUB
      * ainda esta ligada aqui; ela desliga logo antes do run_loader. */
-    if (game->platform == PLATFORM_PS2 && sys_cfg && sys_cfg->ra_enabled && argc + 2 <= MAX_ARGS) {
+    if (game->platform == PLATFORM_PS2 && sys_cfg && sys_cfg->ra_enabled && !new_core && argc + 2 <= MAX_ARGS) {
         if (!file_contains(elf_path, "-ra=")) {
             log_warn("Conquistas: este neutrino.elf nao aceita -ra= (precisa do Neutrino do pacote)");
         } else {

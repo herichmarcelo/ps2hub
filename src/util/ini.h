@@ -36,6 +36,7 @@ typedef struct {
     int boot_video_pending; /* 1 = modo HD/VGA novo, ainda sem confirmacao do usuario */
     int boot_mc_keep;       /* 1 = o usuario nao deixou trocar o BOOT.ELF de outro programa no mc0: */
     int tv_wide;            /* formato da TV: 1 = 16:9, 0 = 4:3 (proporcao das capas em SD) */
+    int neutrino_new;       /* 1 = Neutrino novo (SYS-LOAD/neutrino16), 0 = o atual (SYS-LOAD/neutrino) */
     int menu_480p;          /* 480p progressivo: 1 = menu inteiro (960x540 pontos), 0 = letra grande (720x480) */
     /* Ajustar Tela (overscan) por modo de video 0..19: deslocamento em px e tamanho em % (0 = 100) */
     short scr_x[20], scr_y[20];

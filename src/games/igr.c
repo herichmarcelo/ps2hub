@@ -125,6 +125,27 @@ int igr_prepare_ee_core(const char *neutrino_elf, void (*on_write)(void))
     return ok;
 }
 
+/* O ee_core do Neutrino novo so serve com o resto da pasta dele, por isso nada e trocado aqui */
+int igr_check_new_core(const char *neutrino_elf)
+{
+    static const char mark[] = "PS2HUB-IGR2";
+    char path[288];
+    const char *slash = strrchr(neutrino_elf, '/');
+    snprintf(path, sizeof(path), "%.*smodules/ee_core.elf", slash ? (int)(slash - neutrino_elf) + 1 : 0, neutrino_elf);
+    int bus = sio2_path_uses_bus(path), ok = 0;
+    if (bus)
+        sio2_lock();
+    long size;
+    unsigned char *data = read_whole(path, &size);
+    if (bus)
+        sio2_unlock();
+    for (long i = 0; !ok && i + (long)sizeof(mark) <= size; i++)
+        ok = data[i] == 'P' && memcmp(data + i, mark, sizeof(mark) - 1) == 0;
+    free(data);
+    log_info("Volta ao HUB: '%s' (Neutrino novo) %s, %ld bytes", path, ok ? "em dia" : "sem a volta ao HUB", size);
+    return ok;
+}
+
 /* Endereco da memoria do IOP como "modulo+deslocamento" */
 static const char *where(const IgrReport *r, u32 addr, char *out, size_t max)
 {

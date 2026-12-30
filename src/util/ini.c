@@ -64,6 +64,7 @@ void ini_set_defaults(LauncherConfig *cfg)
     cfg->video_mode = 6;   /* Auto (NTSC 480i / PAL 576i mantendo proporcao 1280x720) */
     cfg->video_ok = -2;    /* -2 = chave ausente no arquivo; ini_load troca por -1 ou pelo modo gravado */
     cfg->tv_wide = 1;      /* TV 16:9 */
+    cfg->neutrino_new = 0; /* Neutrino novo so para quem escolher */
     cfg->menu_480p = 1;    /* Menu inteiro em 480p */
     cfg->waves_bg = 1;     /* Ondas azuis ativadas */
     cfg->cover_download = 1; /* Download de capas ativado por padrão */
@@ -263,6 +264,8 @@ int ini_load(LauncherConfig *cfg)
             cfg->boot_mc_keep = atoi(val) ? 1 : 0;
         else if (strcmp(key, "tv_wide") == 0)
             cfg->tv_wide = atoi(val) != 0;
+        else if (strcmp(key, "neutrino_new") == 0)
+            cfg->neutrino_new = atoi(val) != 0;
         else if (strcmp(key, "menu_480p") == 0)
             cfg->menu_480p = atoi(val) != 0;
         else if (strcmp(key, "waves_bg") == 0)
@@ -485,6 +488,7 @@ int ini_save(const LauncherConfig *cfg)
     fprintf(f, "boot_video_pending=%d\n", cfg->boot_video_pending);
     fprintf(f, "boot_mc_keep=%d\n", cfg->boot_mc_keep);
     fprintf(f, "tv_wide=%d\n", cfg->tv_wide);
+    fprintf(f, "neutrino_new=%d\n", cfg->neutrino_new);
     fprintf(f, "menu_480p=%d\n", cfg->menu_480p);
     for (int m = 0; m < 20; m++) {
         int pct = cfg->scr_pct[m] ? cfg->scr_pct[m] : 100;
