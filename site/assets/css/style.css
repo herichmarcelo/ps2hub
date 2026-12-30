@@ -80,6 +80,7 @@ body::before {
 
 a { color: var(--cyan); text-decoration: none; }
 a:hover { text-decoration: underline; }
+h2[id] { scroll-margin-top: 84px; }
 a:focus-visible, button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -171,7 +172,7 @@ a:focus-visible, button:focus-visible {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-@media (max-width: 840px) {
+@media (max-width: 960px) {
   .nav-toggle { display: inline-flex; align-items: center; gap: 0.4rem; }
   .nav-links {
     display: none;

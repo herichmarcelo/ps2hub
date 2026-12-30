@@ -19,12 +19,13 @@
       <a class="brand" href="index.html">
         <img src="favicon.svg" alt="" width="28" height="28">
         <span>PS2 HUB</span>
-        <span class="brand-badge">v2.0</span>
+        <span class="brand-badge">v2.0.6</span>
       </a>
       <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <ul id="nav-links" class="nav-links">
         <li><a href="index.html">Início</a></li>
         <li><a href="manual.html">Manual</a></li>
+        <li><a href="controles.html">Controles USB</a></li>
         <li><a href="smb-opl.html" aria-current="page">SMB &amp; OPL</a></li>
         <li><a href="build.html">Compilar</a></li>
         <li><a href="changelog.html">Changelog</a></li>
@@ -37,12 +38,12 @@
     <h1>Lançamento SMB via OPL por Argumento <span class="badge badge-exp">Experimental</span></h1>
 
     <div class="callout callout-warn">
-      <div class="callout-title">Estado do recurso: EXPERIMENTAL / sem teste completo em hardware real</div>
-      O módulo <code>src/games/opl_smb.c</code> e o binário auxiliar <code>SYS-LOAD/opl/OPNPS2LD.ELF</code> (<code>sysload-opl-launcher</code>, derivado do RiptOPL sob AFL 3.0) são <strong>experimentais</strong> e ainda não passaram por validação completa em todas as revisões de console PlayStation 2.
+      <div class="callout-title">Experimental: testado em poucos consoles</div>
+      O módulo <code>src/games/opl_smb.c</code> e o binário auxiliar <code>SYS-LOAD/opl/OPNPS2LD.ELF</code> (<code>sysload-opl-launcher</code>, derivado do RiptOPL sob AFL 3.0) são <strong>experimentais</strong> e já abriram jogos em um PS2 real, com SMB no PC. Ainda não foram testados em todos os modelos de console.
     </div>
 
     <h2>1. Contrato de Argumentos (<code>argv</code>)</h2>
-    <p>Verificado em <code>opl_smb_build_argv()</code> (<code>src/games/opl_smb.c:164-210</code>):</p>
+    <p>Verificado em <code>opl_smb_build_argv()</code> (<code>src/games/opl_smb.c</code>):</p>
 <pre><code>OPNPS2LD.ELF &lt;iso&gt; &lt;gameid&gt; &lt;CD|DVD&gt; smb</code></pre>
     <ul>
       <li><code>argv[0]</code>: caminho do executável (<code>SYS-LOAD/opl/OPNPS2LD.ELF</code>).</li>
@@ -54,7 +55,7 @@
     <p><em>Nota verificada no código:</em> parâmetros extras como <code>mode=&lt;hex&gt;</code> ou <code>return=&lt;elf&gt;</code> não são passados pela função atual <code>opl_smb_build_argv()</code>.</p>
 
     <h2>2. Sincronização de <code>conf_network.cfg</code></h2>
-    <p>Antes de executar o OPL, <code>write_opl_network_cfg_file()</code> (<code>src/games/opl_smb.c:290-367</code>) grava <code>conf_network.cfg</code> na pasta do <code>OPNPS2LD.ELF</code> (e em <code>mc0:/OPL/conf_network.cfg</code>, se a pasta existir), preservando chaves não gerenciadas. Se o HUB já obteve IP via DHCP, ele grava <code>ps2_ip_use_dhcp=0</code> com o IP ativo para evitar renegociação de DHCP no OPL.</p>
+    <p>Antes de executar o OPL, <code>write_opl_network_cfg_file()</code> (<code>src/games/opl_smb.c</code>) grava <code>conf_network.cfg</code> na pasta do <code>OPNPS2LD.ELF</code> (e em <code>mc0:/OPL/conf_network.cfg</code>, se a pasta existir), preservando chaves não gerenciadas. Se o HUB já obteve IP via DHCP, ele grava <code>ps2_ip_use_dhcp=0</code> com o IP ativo para evitar renegociação de DHCP no OPL.</p>
 <pre><code>eth_linkmode=0
 ps2_ip_use_dhcp=0
 ps2_ip_addr=192.168.0.10
@@ -69,10 +70,13 @@ smb_share=PS2SMB
 smb_user=
 smb_pass=</code></pre>
 
-    <h2>3. Requisitos e Limitações</h2>
+    <h2>3. Controle USB nos jogos da rede</h2>
+    <p>Desde a 2.0.6, um controle USB já mapeado também funciona nos jogos da rede. Ligue o controle antes de abrir o jogo. O HUB envia o perfil nas chaves <code>hub_pad0</code>, <code>hub_pad1</code> e <code>hub_pad2</code> do <code>conf_network.cfg</code>, e a tela de abertura mostra "Controle USB no jogo: ligado". Não precisa escolher o motor: jogo da rede abre sempre pelo OPL. Veja <a href="controles.html">Controles USB</a>.</p>
+
+    <h2>4. Requisitos e Limitações</h2>
     <ul>
       <li>Servidor compatível com <strong>SMB2/SMB3</strong> (ou SMBv1 como fallback) na porta <code>445</code>, com estrutura <code>DVD/</code> e <code>CD/</code> dentro da share (ex.: <code>PS2SMB</code>).</li>
-      <li>ISOs em dispositivo local <code>mass:</code> via OPL por argumento ainda não estão cobertas por este fluxo (use Neutrino para USB/MX4SIO).</li>
+      <li>O <code>OPNPS2LD.ELF</code> só abre jogos da rede. No pendrive, no MX4SIO e no MMCE, o motor OPL usa o <code>RIPTOPL.ELF</code>.</li>
     </ul>
   </main>
 

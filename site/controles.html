@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controles USB — PS2 HUB</title>
+  <meta name="description" content="Como usar controle ou dongle USB no PS2 HUB: no menu e nos jogos de PS2 pelo motor OPL. Mapeamento, compatibilidade e diferenças para o Neutrino.">
+  <meta name="theme-color" content="#06070A">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="Controles USB no menu e nos jogos — PS2 HUB">
+  <meta property="og:description" content="Nos jogos, o controle USB só funciona com o motor OPL. Veja como mapear e jogar.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>PS2 HUB</span>
+        <span class="brand-badge">v2.0.6</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <ul id="nav-links" class="nav-links">
+        <li><a href="index.html">Início</a></li>
+        <li><a href="manual.html">Manual</a></li>
+        <li><a href="controles.html" aria-current="page">Controles USB</a></li>
+        <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
+        <li><a href="build.html">Compilar</a></li>
+        <li><a href="changelog.html">Changelog</a></li>
+        <li><a href="creditos.html">Créditos</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <h1>Controles USB</h1>
+    <p>Desde a versão 2.0.6, um controle USB, com fio ou com receptor sem fio (dongle), funciona no menu do HUB e dentro dos jogos de PS2.</p>
+
+    <div class="callout callout-warn">
+      <div class="callout-title">Nos jogos, só com o motor OPL</div>
+      O Neutrino não aceita controle USB. Ele é o motor padrão do HUB, então mude o jogo para <strong>OPL</strong> antes de abrir. Jogos da rede já abrem sempre pelo OPL.
+    </div>
+
+    <h2>Onde funciona</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Lugar</th><th>Controle USB</th></tr></thead>
+        <tbody>
+          <tr><td>Menu do HUB</td><td>Sim</td></tr>
+          <tr><td>Jogo pelo <strong>OPL</strong>, no pendrive ou no MMCE</td><td>Sim, na porta 1</td></tr>
+          <tr><td>Jogo da <strong>rede</strong> (SMB)</td><td>Sim, na porta 1</td></tr>
+          <tr><td>Jogo pelo OPL, no <strong>MX4SIO</strong></td><td>Não. O HUB avisa e o controle original continua valendo</td></tr>
+          <tr><td>Jogo pelo <strong>Neutrino</strong></td><td>Não</td></tr>
+          <tr><td>Jogos de PS1, emuladores e aplicativos</td><td>Não</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Como jogar</h2>
+    <ol>
+      <li>Ligue o controle, ou o dongle dele, em uma porta USB do PS2.</li>
+      <li>Se ele não responder no menu, <a href="#mapear">faça o mapeamento</a>. É só uma vez.</li>
+      <li>No jogo, aperte △ e mude <strong>Motor</strong> para <strong>OPL</strong>. Pule este passo se o jogo for da rede.</li>
+      <li>Abra o jogo com o controle já ligado.</li>
+    </ol>
+    <p>Durante o jogo, o controle USB ocupa a porta 1. Se você tirar o USB, o controle original volta a responder. Controles mapeados pelo HUB não vibram.</p>
+    <p>Para usar o OPL em todos os jogos, mude <strong>Motor de Boot PS2</strong> em Configurações. Jogos com motor próprio escolhido continuam com o deles.</p>
+
+    <h2 id="mapear">Mapear um controle</h2>
+    <ol>
+      <li>Com o controle original, abra <strong>Utilidades &gt; Mapeador de Controles USB</strong>.</li>
+      <li>Aperte um botão do controle USB e depois solte tudo. O HUB mede o controle parado.</li>
+      <li>Siga os 20 passos na tela. SELECT no controle original pula o botão que o seu controle não tem.</li>
+      <li>Confira na tela de teste. X salva, △ recomeça e ○ cancela.</li>
+    </ol>
+    <p>O perfil fica em <code>PADS/&lt;VID&gt;_&lt;PID&gt;.pad</code>, um arquivo de texto que pode ser copiado para outro pendrive.</p>
+
+    <h2>Quais controles</h2>
+    <ul>
+      <li><strong>Testado no PS2:</strong> dongle 2,4 GHz <code>20BC:5500</code> ("Twin USB Joystick"). O perfil já vem no pacote.</li>
+      <li><strong>Devem funcionar depois de mapeados:</strong> outros controles USB comuns (HID). Ainda sem teste no console.</li>
+      <li><strong>DualShock 3 e 4 por cabo:</strong> não funcionam nos jogos abertos pelo HUB. No menu, ainda sem teste.</li>
+      <li><strong>Bluetooth:</strong> não funciona. Um adaptador Bluetooth é diferente do dongle que já vem com o controle.</li>
+    </ul>
+
+    <h2 id="motores">Neutrino e OPL lado a lado</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th></th><th>Neutrino (padrão)</th><th>OPL</th></tr></thead>
+        <tbody>
+          <tr><td>Controle USB no jogo</td><td>Não</td><td>Sim, menos no MX4SIO</td></tr>
+          <tr><td>Pendrive, MX4SIO e MMCE</td><td>Sim</td><td>Sim</td></tr>
+          <tr><td>Jogos da rede (SMB)</td><td>Não</td><td>Sim</td></tr>
+          <tr><td>Arquivo <code>.zso</code></td><td>Não</td><td>Sim</td></tr>
+          <tr><td>Trapaças</td><td>Não</td><td>Sim, menos na rede</td></tr>
+          <tr><td>Modo de vídeo escolhido no HUB</td><td>Sim</td><td>Não</td></tr>
+          <tr><td>Voltar ao HUB pelos botões</td><td>Sim, em teste</td><td>Não</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>Não funcionou?</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Sintoma</th><th>O que fazer</th></tr></thead>
+        <tbody>
+          <tr><td>Funciona no menu, mas não no jogo</td><td>Veja se o motor do jogo é OPL e se ele não está no MX4SIO. Ligue o controle antes de abrir.</td></tr>
+          <tr><td>O jogo está no OPL e mesmo assim não responde</td><td>Confira se <code>RIPTOPL.ELF</code> e <code>OPNPS2LD.ELF</code>, em <code>SYS-LOAD/opl/</code>, são os da 2.0.6. Outros OPL não leem o perfil.</td></tr>
+          <tr><td>O mapeador não reconhece o botão</td><td>Espere uns 5 segundos. Os dados do controle aparecem na tela: fotografe e <a href="https://github.com/herichmarcelo/ps2hub/issues" rel="noopener">conte no GitHub</a>.</td></tr>
+          <tr><td>O jogo só abre sem o controle USB</td><td>O controle USB ocupa memória do PS2. Nesse jogo, use o original.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p>Detalhes técnicos: <a href="https://github.com/herichmarcelo/ps2hub/blob/main/docs/suporte_controles_usb_hid.md" rel="noopener">controles USB e o arquivo <code>.pad</code></a> e <a href="https://github.com/herichmarcelo/ps2hub/blob/main/docs/motores_neutrino_opl.md" rel="noopener">como os dois motores funcionam</a>.</p>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>PS2 HUB — Controles USB</span>
+      <span><a href="manual.html">Manual</a> · <a href="smb-opl.html">SMB &amp; OPL</a></span>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>

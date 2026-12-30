@@ -19,12 +19,13 @@
       <a class="brand" href="index.html">
         <img src="favicon.svg" alt="" width="28" height="28">
         <span>PS2 HUB</span>
-        <span class="brand-badge">v2.0</span>
+        <span class="brand-badge">v2.0.6</span>
       </a>
       <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <ul id="nav-links" class="nav-links">
         <li><a href="index.html">Início</a></li>
         <li><a href="manual.html">Manual</a></li>
+        <li><a href="controles.html">Controles USB</a></li>
         <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
         <li><a href="build.html">Compilar</a></li>
         <li><a href="changelog.html" aria-current="page">Changelog</a></li>
@@ -35,7 +36,19 @@
 
   <main id="conteudo" class="container">
     <h1>Changelog</h1>
-    <p>Baseado em <code>VERSION</code> (<code>2.0</code>) e <code>CHANGELOG.md</code> (formato Keep a Changelog / SemVer).</p>
+    <p>Baseado em <code>VERSION</code> (<code>2.0.6</code>) e <code>CHANGELOG.md</code> (formato Keep a Changelog / SemVer).</p>
+
+    <article class="card" style="margin-bottom: 1rem;">
+      <h3>[2.0.6] — 2026-12-30</h3>
+      <ul>
+        <li><strong>Adicionado:</strong> controle USB dentro dos jogos de PS2, só pelo motor OPL: no pendrive, no MMCE e na rede. Não vale no Neutrino nem no MX4SIO.</li>
+        <li><strong>Adicionado:</strong> perfil pronto do dongle <code>20BC:5500</code>.</li>
+        <li><strong>Adicionado:</strong> a atualização pela internet também troca o programa dos jogos da rede.</li>
+        <li><strong>Corrigido:</strong> o Mapeador de Controles USB parava em "Passo 1/20".</li>
+        <li><strong>Corrigido:</strong> dongles sem fio com mais de uma parte podiam parar de responder.</li>
+      </ul>
+      <p>Testada em um PS2 com o dongle <code>20BC:5500</code>. Veja <a href="controles.html">como usar o controle USB</a>.</p>
+    </article>
 
     <article class="card" style="margin-bottom: 1rem;">
       <h3>[2.0] — 2026-12-30</h3>
