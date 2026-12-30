@@ -1,3 +1,4 @@
+#include "games/boxart_index.h"
 #include "games/covers_mgr.h"
 #include "games/scan.h"
 #include "games/emu_manager.h"
@@ -1209,11 +1210,13 @@ typedef struct {
 static CoverCacheSlot s_cover_cache[COVERS_CACHE_SLOTS];
 static int            s_cover_frame_counter = 0;
 
-static char           s_cover_loader_stack[0x8000] __attribute__((aligned(16)));
+/* covers_find_file sozinha usa ~35 KB de pilha: com 32 KB ela estragava a memoria vizinha (ate a 2.0.6) */
+static char           s_cover_loader_stack[96 * 1024] __attribute__((aligned(16)));
 static int            s_cover_loader_tid = -1;
 static volatile int   s_loader_parked    = 0; /* parado em SleepThread, sem trava nenhuma */
 static int            s_cover_sema       = -1;
 static int            s_cover_lock       = -1;
+static int            s_boxart_lock      = -1; /* lista de capas do link dos emuladores */
 
 /* ─── Capas dos jogos PS2: um lugar so, <casa>/COVER/<id>.c16 e <id>_s.c16 (modelo NULD, 1.0.85) ────────
  * Travas: sio2_lock nao e recursivo (irx/irx_loader.c). As funcoes "cruas" (covers_c16_exists,
@@ -1894,6 +1897,7 @@ void covers_mgr_init(void)
 
     ee_sema_t lock = { .init_count = 1, .max_count = 1 };
     s_cover_lock = CreateSema(&lock);
+    s_boxart_lock = CreateSema(&lock);
 
     cover_loader_start();
 
@@ -2012,7 +2016,7 @@ void *covers_get_texture(const char *serial, int is_big, int is_square, int *out
 
 /* ─── Downloader em background via GitHub (xlenore / RetroArch) ─────────────── */
 
-static char s_dl_stack[65536] __attribute__((aligned(16)));
+static char s_dl_stack[96 * 1024] __attribute__((aligned(16)));
 static volatile int s_dl_tid = -1; /* a propria thread zera ao sair: covers_shutdown espera isso */
 static volatile int s_dl_running = 0;
 static volatile int s_dl_rescan_needed = 0;
@@ -2128,7 +2132,8 @@ static int parse_boxart_url(const char *url, char *host, size_t host_sz, int *po
     return 1;
 }
 
-static void url_encode_filename(const char *in, char *out, size_t out_sz)
+/* amp_: troca '&' por '_', para nomes adivinhados (o RetroArch grava assim); 0 = nome que veio da lista do link */
+static void url_encode_filename(const char *in, char *out, size_t out_sz, int amp_)
 {
     if (!in || !out || out_sz == 0) return;
     size_t oi = 0;
@@ -2139,7 +2144,7 @@ static void url_encode_filename(const char *in, char *out, size_t out_sz)
             out[oi++] = '%';
             out[oi++] = '2';
             out[oi++] = '0';
-        } else if (c == '&') {
+        } else if (c == '&' && amp_) {
             out[oi++] = '_';
         } else if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '(' || c == ')' || c == '!' || c == '\'' || c == ',') {
             out[oi++] = c;
@@ -2308,6 +2313,120 @@ static void emu_c16_dims(const char *console_id, int small, unsigned *w, unsigne
     else if (console_id && strcasecmp(console_id, "SNES") == 0) ch = cw * cw / ch;
     *w = cw;
     *h = ch;
+}
+
+/* ─── Capa de emulador pelo link do launcher.ini ───────────────────────────── */
+static BoxartIndex s_boxart_ix;
+static char s_boxart_url[256] = ""; /* link da lista que esta na memoria */
+static int s_boxart_ok = 0;         /* 1 = lista lida; 0 = o GitHub nao entregou a lista: tenta pelos nomes comuns */
+
+/* Link das capas do console: capas= do sistema.ini, a chave do launcher.ini ou o padrao. NULL = console sem link */
+static const char *emu_repo_url(const EmuConsole *c, const LauncherConfig *cfg)
+{
+    char id[32];
+    size_t n = 0;
+    for (const char *p = c->id; *p && n < sizeof(id) - 1; p++) /* a pasta pode se chamar "Mega Drive" ou "MEGA_DRIVE" */
+        if (isalnum((unsigned char)*p)) id[n++] = tolower((unsigned char)*p);
+    id[n] = '\0';
+
+    if (c->boxart_url[0]) return c->boxart_url;
+    if (strstr(id, "megadrive") || strstr(id, "genesis") || !strcmp(id, "md") || !strcmp(id, "smd") || !strcmp(id, "sega"))
+        return cfg && cfg->megadrive_boxart_url[0] ? cfg->megadrive_boxart_url :
+               "https://github.com/herichmarcelo/Sega_-_Mega_Drive_-_Genesis/tree/master/Named_Boxarts";
+    if (!strncmp(id, "wonderswan", 10) || !strcmp(id, "ws") || !strcmp(id, "wsc"))
+        return cfg && cfg->wonderswan_boxart_url[0] ? cfg->wonderswan_boxart_url :
+               "https://github.com/herichmarcelo/Project_Covers/tree/main/Covers/WonderSwan";
+    if (!strcmp(id, "pops") || !strcmp(id, "ps1") || !strcmp(id, "psx") || !strcmp(id, "playstation"))
+        return cfg && cfg->ps1_boxart_url[0] ? cfg->ps1_boxart_url : "https://github.com/herichmarcelo/psx-Cover";
+    if (!strcmp(id, "snes") || !strcmp(id, "sfc") || !strcmp(id, "supernintendo"))
+        return cfg && cfg->snes_boxart_url[0] ? cfg->snes_boxart_url :
+               "https://github.com/HarryTheTurtle/RetroArch-SNES-USA-Box-Art/tree/master/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/Named_Boxarts";
+    return NULL;
+}
+
+/* Lista de arquivos do link, pedida ao GitHub uma vez e guardada na memoria. Chamar com s_boxart_lock presa. */
+static int boxart_list(const char *url, char *buf, int max)
+{
+    char path[400];
+    int off = 0, len = 0;
+    if (strcmp(s_boxart_url, url) == 0) return s_boxart_ok;
+    if (!boxart_api_path(url, path, sizeof(path))) return 0;
+    int status = 0;
+    for (int t = 0; t < 2; t++) { /* a primeira resposta pode vir sem tamanho e cortada; a segunda vem inteira */
+        status = http_request("api.github.com", 443, 1, path, buf, max, &off, &len);
+        if (status != 200) break;
+        boxart_index_free(&s_boxart_ix);
+        s_boxart_url[0] = '\0';
+        if (boxart_index_parse(&s_boxart_ix, buf + off, len) < 0 || !s_boxart_ix.partial) break;
+        log_warn("covers_dl: lista de capas chegou cortada (%d bytes, %d capas)", len, s_boxart_ix.count);
+    }
+    if (status < 0) {
+        log_warn("covers_dl: lista de capas de %s: sem resposta (%d)", url, status);
+        return 0; /* sem rede agora: pede de novo na proxima capa */
+    }
+    if (status != 200) boxart_index_free(&s_boxart_ix);
+    s_boxart_ok = s_boxart_ix.count > 0;
+    snprintf(s_boxart_url, sizeof(s_boxart_url), "%s", url);
+    log_info("covers_dl: lista de capas de %s: HTTP %d, %d bytes, %d capa(s)", url, status, len, s_boxart_ix.count);
+    return s_boxart_ok;
+}
+
+/* Baixa a capa de uma ROM para buf. 1 = baixou; 0 = o link nao tem; -1 = sem resposta da rede.
+ * dl = 1 na tarefa de download, que para quando um jogo vai abrir. */
+static int emu_fetch_cover(const char *tag, const char *url, const char *title, const char *stem, char *buf, int max,
+                           int *off, int *len, int dl)
+{
+    char host[128], base[256], enc[400], path[700], name[256] = "", (*cand)[192] = NULL;
+    int port = 443, https = 1, is_link = 0, listed, count = 1, result = 0;
+
+    if (!url || !parse_boxart_url(url, host, sizeof(host), &port, &https, base, sizeof(base))) return 0;
+    if (s_boxart_lock >= 0) WaitSema(s_boxart_lock);
+    listed = boxart_list(url, buf, max);
+    if (listed) {
+        const char *hit = boxart_index_find(&s_boxart_ix, stem, &is_link);
+        if (!hit && title && title[0]) hit = boxart_index_find(&s_boxart_ix, title, &is_link);
+        if (hit) snprintf(name, sizeof(name), "%s", hit);
+        else if (s_boxart_ix.partial) listed = 0;
+    }
+    if (s_boxart_lock >= 0) SignalSema(s_boxart_lock);
+
+    if (listed && !name[0]) return 0;
+    if (!listed) {
+        cand = malloc(24 * sizeof(*cand));
+        if (!cand) return 0;
+        count = get_emu_boxart_candidates(title && title[0] ? title : stem, stem, cand);
+    }
+    for (int k = 0; k < count && !result && (!dl || s_dl_running); k++) {
+        for (int hop = 0; hop < 3; hop++) {
+            url_encode_filename(listed || hop ? name : cand[k], enc, sizeof(enc), !(listed || hop));
+            snprintf(path, sizeof(path), "%s/%s", base, enc);
+            int status = http_request(host, port, https, path, buf, max, off, len);
+            char *m = strstr(path, "/main/");
+            if (status == 404 && m) {
+                char alt[700];
+                snprintf(alt, sizeof(alt), "%.*s/master/%s", (int)(m - path), path, m + 6);
+                status = http_request(host, port, https, alt, buf, max, off, len);
+            }
+            log_info("covers_dl: [%s] %s -> HTTP %d (%d bytes)", tag, path, status, status == 200 ? *len : 0);
+            if (status < 0) {
+                result = -1;
+                break;
+            }
+            if (status != 200) break;
+            if (*len > 1024) {
+                result = 1;
+                break;
+            }
+            /* atalho do Git: o arquivo so traz o nome do verdadeiro, na mesma pasta */
+            const char *t = buf + *off;
+            int n = *len;
+            if (n > 2 && t[0] == '.' && t[1] == '/') t += 2, n -= 2;
+            if (n < 5 || n >= (int)sizeof(name) || memchr(t, '/', n) || memchr(t, '\n', n) || !memchr(t, '.', n)) break;
+            snprintf(name, sizeof(name), "%.*s", n, t);
+        }
+    }
+    free(cand);
+    return result;
 }
 
 /* nome da capa = nome do arquivo da ROM sem extensao e sem espacos nas pontas (como games_cover_key) */
@@ -2606,66 +2725,12 @@ static void process_emu_rom_cover_cb(const EmuConsole *c, const char *rom_filena
 
     /* 3. Se há rede conectada, tenta baixar do repositório configurado */
     if (ctx->has_net && net_manager_is_connected() && ctx->net_buf) {
-        const char *repo_url = NULL;
-        if (strcasecmp(c->id, "MEGADRIVE") == 0 || strcasecmp(c->id, "GENESIS") == 0 ||
-            strcasecmp(c->id, "MD") == 0 || strcasecmp(c->id, "SEGA") == 0) {
-            repo_url = ctx->cfg ? ctx->cfg->megadrive_boxart_url : NULL;
-            if (!repo_url || !repo_url[0]) {
-                repo_url = "https://github.com/herichmarcelo/Sega_-_Mega_Drive_-_Genesis/tree/master/Named_Boxarts";
-            }
-        } else if (strncasecmp(c->id, "WONDERSWAN", 10) == 0 || strcasecmp(c->id, "WS") == 0 ||
-                   strcasecmp(c->id, "WSC") == 0) {
-            repo_url = ctx->cfg ? ctx->cfg->wonderswan_boxart_url : NULL;
-            if (!repo_url || !repo_url[0]) {
-                repo_url = "https://github.com/herichmarcelo/Project_Covers/tree/main/Covers/WonderSwan";
-            }
-        } else if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
-            repo_url = ctx->cfg ? ctx->cfg->ps1_boxart_url : NULL;
-            if (!repo_url || !repo_url[0]) {
-                repo_url = "https://github.com/herichmarcelo/psx-Cover";
-            }
-        } else {
-            repo_url = ctx->cfg ? ctx->cfg->snes_boxart_url : NULL;
-            if (!repo_url || !repo_url[0]) {
-                repo_url = "https://github.com/HarryTheTurtle/RetroArch-SNES-USA-Box-Art/tree/master/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/Named_Boxarts";
-            }
-        }
-
-        char host[128], base_path[256];
-        int port = 443, is_https = 1;
-        if (parse_boxart_url(repo_url, host, sizeof(host), &port, &is_https, base_path, sizeof(base_path))) {
-            char candidates[24][192];
-            int cand_count = get_emu_boxart_candidates(clean_title, stem, candidates);
-
-            log_info("covers_dl: [%s] Buscando capa online para '%s'...", c->id, clean_title);
-
-            for (int k = 0; k < cand_count && s_dl_running && !success; k++) {
-                char enc_cand[256];
-                url_encode_filename(candidates[k], enc_cand, sizeof(enc_cand));
-
-                char req_path[512];
-                if (base_path[0]) {
-                    snprintf(req_path, sizeof(req_path), "%s/%s", base_path, enc_cand);
-                } else {
-                    snprintf(req_path, sizeof(req_path), "/%s", enc_cand);
-                }
-
-                int body_off = 0, body_len = 0;
-                int status = http_request(host, port, is_https, req_path, ctx->net_buf, ctx->max_buf, &body_off, &body_len);
-                log_info("covers_dl: [%s] Tentando %s -> HTTP %d (%d bytes)", c->id, req_path, status, body_len);
-
-                if (status == 404 && strstr(req_path, "/main/")) {
-                    char req_master[512];
-                    char *m = strstr(req_path, "/main/");
-                    if (m) {
-                        size_t pre = (size_t)(m - req_path);
-                        snprintf(req_master, sizeof(req_master), "%.*s/master/%s", (int)pre, req_path, m + 6);
-                        status = http_request(host, port, is_https, req_master, ctx->net_buf, ctx->max_buf, &body_off, &body_len);
-                        log_info("covers_dl: [%s] Tentando (master) %s -> HTTP %d (%d bytes)", c->id, req_master, status, body_len);
-                    }
-                }
-
-                if (status == 200 && body_len > 1024) {
+        const char *repo_url = emu_repo_url(c, ctx->cfg);
+        if (repo_url) {
+            int body_off = 0, body_len = 0;
+            int r = emu_fetch_cover(c->id, repo_url, clean_title, stem, ctx->net_buf, ctx->max_buf, &body_off, &body_len, 1);
+            {
+                if (r > 0) {
                     /* baixou: grava ja em .c16; so se a imagem nao for lida fica o PNG (a tela ainda le) */
                     if (emu_save_image_as_c16(c, name, (unsigned char *)ctx->net_buf + body_off, body_len) <= 0)
                         covers_save_emu_png(c->cover_dir, name, (unsigned char *)ctx->net_buf + body_off, body_len);
@@ -2690,11 +2755,10 @@ static void process_emu_rom_cover_cb(const EmuConsole *c, const char *rom_filena
                     }
                     if (s_cover_lock >= 0) SignalSema(s_cover_lock);
                     if (s_cover_sema >= 0) SignalSema(s_cover_sema);
-                    break;
                 }
             }
 
-            if (!success && cand_count > 0 && ctx->has_net && net_manager_is_connected()) {
+            if (!success && r == 0 && ctx->has_net && net_manager_is_connected()) {
                 emu_session_failed_add(c->id, name);
             }
         }
@@ -2763,35 +2827,8 @@ int covers_manual_search_emu(const char *console_id, const char *rom_filename, c
         return 0;
     }
 
-    const LauncherConfig *cfg = ini_get();
-    const char *repo_url = NULL;
-    if (strcasecmp(c->id, "MEGADRIVE") == 0 || strcasecmp(c->id, "GENESIS") == 0 ||
-        strcasecmp(c->id, "MD") == 0 || strcasecmp(c->id, "SEGA") == 0) {
-        repo_url = cfg ? cfg->megadrive_boxart_url : NULL;
-        if (!repo_url || !repo_url[0]) {
-            repo_url = "https://github.com/herichmarcelo/Sega_-_Mega_Drive_-_Genesis/tree/master/Named_Boxarts";
-        }
-    } else if (strncasecmp(c->id, "WONDERSWAN", 10) == 0 || strcasecmp(c->id, "WS") == 0 ||
-               strcasecmp(c->id, "WSC") == 0) {
-        repo_url = cfg ? cfg->wonderswan_boxart_url : NULL;
-        if (!repo_url || !repo_url[0]) {
-            repo_url = "https://github.com/herichmarcelo/Project_Covers/tree/main/Covers/WonderSwan";
-        }
-    } else if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
-        repo_url = cfg ? cfg->ps1_boxart_url : NULL;
-        if (!repo_url || !repo_url[0]) {
-            repo_url = "https://github.com/herichmarcelo/psx-Cover";
-        }
-    } else {
-        repo_url = cfg ? cfg->snes_boxart_url : NULL;
-        if (!repo_url || !repo_url[0]) {
-            repo_url = "https://github.com/HarryTheTurtle/RetroArch-SNES-USA-Box-Art/tree/master/Nintendo%20-%20Super%20Nintendo%20Entertainment%20System/Named_Boxarts";
-        }
-    }
-
-    char host[128], base_path[256];
-    int port = 443, is_https = 1;
-    if (!parse_boxart_url(repo_url, host, sizeof(host), &port, &is_https, base_path, sizeof(base_path))) {
+    const char *repo_url = emu_repo_url(c, ini_get());
+    if (!repo_url) {
         if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n("cover.not_found"));
         return 0;
     }
@@ -2803,54 +2840,23 @@ int covers_manual_search_emu(const char *console_id, const char *rom_filename, c
         return 0;
     }
 
-    char candidates[24][192];
-    int cand_count = get_emu_boxart_candidates(clean_title ? clean_title : stem, stem, candidates);
-    int success = 0;
-
-    for (int k = 0; k < cand_count && !success; k++) {
-        char enc_cand[256];
-        url_encode_filename(candidates[k], enc_cand, sizeof(enc_cand));
-
-        char req_path[512];
-        if (base_path[0]) {
-            snprintf(req_path, sizeof(req_path), "%s/%s", base_path, enc_cand);
-        } else {
-            snprintf(req_path, sizeof(req_path), "/%s", enc_cand);
-        }
-
-        int body_off = 0, body_len = 0;
-        int status = http_request(host, port, is_https, req_path, net_buf, max_buf, &body_off, &body_len);
-        log_info("covers_dl (manual): [%s] Tentando %s -> HTTP %d (%d bytes)", c->id, req_path, status, body_len);
-
-        if (status == 404 && strstr(req_path, "/main/")) {
-            char req_master[512];
-            char *m = strstr(req_path, "/main/");
-            if (m) {
-                size_t pre = (size_t)(m - req_path);
-                snprintf(req_master, sizeof(req_master), "%.*s/master/%s", (int)pre, req_path, m + 6);
-                status = http_request(host, port, is_https, req_master, net_buf, max_buf, &body_off, &body_len);
-                log_info("covers_dl (manual): [%s] Tentando (master) %s -> HTTP %d (%d bytes)", c->id, req_master, status, body_len);
-            }
-        }
-
-        if (status == 200 && body_len > 1024) {
-            if (emu_save_image_as_c16(c, mname, (unsigned char *)net_buf + body_off, body_len) <= 0)
-                covers_save_emu_png(c->cover_dir, mname, (unsigned char *)net_buf + body_off, body_len);
-            s_covers_rev++;
-            if (s_cover_sema >= 0) SignalSema(s_cover_sema);
-            success = 1;
-            log_info("covers_dl (manual): [%s] Capa baixada com sucesso: %s (%d bytes)", c->id, stem, body_len);
-            break;
-        }
+    int body_off = 0, body_len = 0;
+    int success = emu_fetch_cover(c->id, repo_url, clean_title, stem, net_buf, max_buf, &body_off, &body_len, 0);
+    if (success > 0) {
+        if (emu_save_image_as_c16(c, mname, (unsigned char *)net_buf + body_off, body_len) <= 0)
+            covers_save_emu_png(c->cover_dir, mname, (unsigned char *)net_buf + body_off, body_len);
+        s_covers_rev++;
+        if (s_cover_sema >= 0) SignalSema(s_cover_sema);
+        log_info("covers_dl (manual): [%s] Capa baixada com sucesso: %s (%d bytes)", c->id, stem, body_len);
     }
 
     free(net_buf);
 
-    if (success) {
+    if (success > 0) {
         if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n("cover.found"));
         return 1;
     } else {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n("cover.not_found"));
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", i18n(success < 0 ? "cover.net_error" : "cover.not_found"));
         return 0;
     }
 }
@@ -3139,44 +3145,17 @@ static void covers_dl_thread(void *arg)
                         const char *ps1_url = ini_get() ? ini_get()->ps1_boxart_url : NULL;
                         if (!ps1_url || !ps1_url[0]) ps1_url = "https://github.com/herichmarcelo/psx-Cover";
 
-                        char host[128], base_path[256];
-                        int port = 443, is_https = 1;
-                        if (parse_boxart_url(ps1_url, host, sizeof(host), &port, &is_https, base_path, sizeof(base_path))) {
-                            char stem[128];
-                            strncpy(stem, g->filename, sizeof(stem) - 1);
-                            stem[sizeof(stem) - 1] = '\0';
-                            char *dot = strrchr(stem, '.');
-                            if (dot) *dot = '\0';
-
-                            char candidates[24][192];
-                            int cand_count = get_emu_boxart_candidates(g->title[0] ? g->title : stem, stem, candidates);
-                            for (int k = 0; k < cand_count && s_dl_running && !downloaded; k++) {
-                                char enc_cand[256];
-                                url_encode_filename(candidates[k], enc_cand, sizeof(enc_cand));
-                                char req_path[512];
-                                if (base_path[0]) snprintf(req_path, sizeof(req_path), "%s/%s", base_path, enc_cand);
-                                else snprintf(req_path, sizeof(req_path), "/%s", enc_cand);
-
-                                int body_off = 0, body_len = 0;
-                                int status = http_request(host, port, is_https, req_path, net_buf, max_buf, &body_off, &body_len);
-                                if (status == 404 && strstr(req_path, "/main/")) {
-                                    char req_master[512];
-                                    char *m = strstr(req_path, "/main/");
-                                    if (m) {
-                                        size_t pre = (size_t)(m - req_path);
-                                        snprintf(req_master, sizeof(req_master), "%.*s/master/%s", (int)pre, req_path, m + 6);
-                                        status = http_request(host, port, is_https, req_master, net_buf, max_buf, &body_off, &body_len);
-                                    }
-                                }
-                                if (status == 200 && body_len > 1024) {
-                                    covers_save_emu_png("POPS", stem, (unsigned char *)net_buf + body_off, body_len);
-                                    s_dl_got++;
-                                    s_covers_rev++;
-                                    downloaded = 1;
-                                    log_info("covers_dl: [PS1] Capa baixada com sucesso: %s (%d bytes)", stem, body_len);
-                                    break;
-                                }
-                            }
+                        char stem[128];
+                        snprintf(stem, sizeof(stem), "%s", g->filename);
+                        char *dot = strrchr(stem, '.');
+                        if (dot) *dot = '\0';
+                        int body_off = 0, body_len = 0;
+                        if (emu_fetch_cover("PS1", ps1_url, g->title, stem, net_buf, max_buf, &body_off, &body_len, 1) > 0) {
+                            covers_save_emu_png("POPS", stem, (unsigned char *)net_buf + body_off, body_len);
+                            s_dl_got++;
+                            s_covers_rev++;
+                            downloaded = 1;
+                            log_info("covers_dl: [PS1] Capa baixada com sucesso: %s (%d bytes)", stem, body_len);
                         }
                     }
 

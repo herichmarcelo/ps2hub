@@ -4,6 +4,25 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.0.8] - 2026-12-30
+
+Capas dos emuladores e uma falha de memória no carregador de capas. Inclui tudo da 2.0.7, que não foi publicada.
+
+Conferido no PC (`tools/capas_teste`) e no PCSX2, com capas baixadas do GitHub. Falta usar no console.
+
+### Corrigido
+- **Capas de Mega Drive, SNES e outros emuladores não baixavam:** o HUB lia o link do `launcher.ini`, mas adivinhava o
+  nome do arquivo e só tentava alguns. Agora ele lê a lista de capas da pasta do link e acha o jogo pelo título, sem se
+  importar com maiúsculas, acentos, região ou marcas como `(U) [!]`.
+- **Console sem link** não procura mais nas capas do SNES.
+- **Pasta "MEGA DRIVE", com espaço,** usa o mesmo link de "MEGADRIVE".
+- **"Buscar Capa" no PS1 dos emuladores** procurava como jogo de PS2. Agora usa o link do PS1.
+- **Memória estragada ao carregar uma capa:** a busca do arquivo usava cerca de 35 KB numa área de 32 KB e gravava por
+  cima da memória vizinha. No PCSX2 isso derrubava a tarefa das capas ou a rede. A falha já existia na 2.0.6.
+
+### Novo
+- `capas=` no `sistema.ini` de um emulador define o link das capas daquele console (`docs/guia_emuladores.md`).
+
 ## [2.0.7] - 2026-12-30
 
 Correções da rede e da volta para 480i.

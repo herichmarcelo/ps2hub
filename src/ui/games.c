@@ -637,7 +637,10 @@ void games_update(float dt)
                         if (pad_pressed(PAD_CROSS) && sel_item) {
                             char res_msg[64] = "";
                             const char *gid = sel_item->game_id[0] ? sel_item->game_id : sel_item->filename;
-                            covers_manual_search(gid, sel_item->platform, res_msg, sizeof(res_msg));
+                            if (s_games_mode == GAMES_MODE_EMU) /* a capa vem do link do console, nao da busca de PS2 */
+                                covers_manual_search_emu(s_emu_console_id, sel_item->filename, sel_item->title, res_msg, sizeof(res_msg));
+                            else
+                                covers_manual_search(gid, sel_item->platform, res_msg, sizeof(res_msg));
                             strncpy(s_opt_msg, res_msg, sizeof(s_opt_msg) - 1);
                             s_opt_msg[sizeof(s_opt_msg) - 1] = '\0';
                             s_opt_msg_timer = 180;

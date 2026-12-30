@@ -66,6 +66,7 @@ EE_OBJS = \
 	src/games/iso9660.o \
 	src/games/scan.o \
 	src/games/covers_mgr.o \
+	src/games/boxart_index.o \
 	src/games/config.o \
 	src/games/favorites.o \
 	src/games/gsm.o \

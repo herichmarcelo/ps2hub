@@ -16,6 +16,7 @@ typedef struct {
     char dir_path[256];   /* Caminho base da pasta do console (ex: mass0:/EMULADORES/SNES) */
     char roms_dir[256];   /* Caminho de ROMs (ex: mass0:/EMULADORES/SNES/ROMS) */
     char cover_dir[256];  /* Caminho de capas (ex: mass0:/EMULADORES/SNES/COVER) */
+    char boxart_url[256]; /* capas= do sistema.ini: link das capas so deste console (vazio = launcher.ini) */
     int  game_count;
     int  is_available;    /* 1 se motor e ROMs foram encontrados */
 } EmuConsole;

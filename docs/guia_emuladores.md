@@ -114,9 +114,14 @@ está o motor hoje. Depois abre a lista de arquivos.
 nome=Nintendo NES
 extensoes=nes,zip
 motor=SYS-LOAD/nes/*.elf
+capas=https://github.com/usuario/repositorio/tree/main/Named_Boxarts
 ```
 
 - Os nomes em inglês também valem: `name`, `extensions` e `core`.
+- `capas=` (opcional) é o link do GitHub com as capas **só deste console**. Sem ela, vale o link do `launcher.ini`
+  (`snes_boxart_url`, `megadrive_boxart_url`, `ps1_boxart_url`, `wonderswan_boxart_url`). Console sem link não baixa capa.
+- O HUB pede ao GitHub a lista de arquivos do link e escolhe a capa pelo nome da ROM, sem ligar para maiúsculas, acentos,
+  "The" ou o que vem entre parênteses. Fonte: `src/games/boxart_index.c`.
 - `motor=` é uma **pasta** (com ou sem `*.elf`), não um arquivo. Para apontar um arquivo exato, use o SELECT.
 - Fonte: `parse_sistema_ini` e `resolve_motor_elf` em `emu_manager.c`.
 

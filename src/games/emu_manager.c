@@ -415,12 +415,12 @@ static void check_and_add_console(const char *id, const char *name, const char *
     s_console_count++;
 }
 
-static void parse_sistema_ini(const char *ini_path, char *out_name, size_t n_len, char *out_exts, size_t e_len, char *out_motor, size_t m_len)
+static void parse_sistema_ini(const char *ini_path, char *out_name, size_t n_len, char *out_exts, size_t e_len, char *out_motor, size_t m_len, char *out_url, size_t u_len)
 {
     FILE *f = fopen(ini_path, "r");
     if (!f) return;
 
-    char line[256];
+    char line[320];
     while (fgets(line, sizeof(line), f)) {
         char *eq = strchr(line, '=');
         if (!eq) continue;
@@ -446,6 +446,8 @@ static void parse_sistema_ini(const char *ini_path, char *out_name, size_t n_len
         } else if (strcasecmp(k, "motor") == 0 || strcasecmp(k, "core") == 0) {
             strncpy(out_motor, v, m_len - 1);
             out_motor[m_len - 1] = '\0';
+        } else if (strcasecmp(k, "capas") == 0 || strcasecmp(k, "covers") == 0) {
+            snprintf(out_url, u_len, "%s", v);
         }
     }
     fclose(f);
@@ -497,6 +499,7 @@ void emu_manager_init(void)
             char c_name[64] = "";
             char c_exts[128] = "";
             char c_motor[128] = "";
+            char c_url[256] = "";
 
             /* Checa tabela embutida primeiro */
             for (size_t b = 0; b < NUM_BUILTIN_CONSOLES; b++) {
@@ -517,9 +520,12 @@ void emu_manager_init(void)
             /* Verifica override opcional via sistema.ini */
             char ini_file[384];
             snprintf(ini_file, sizeof(ini_file), "%s/sistema.ini", sub_path);
-            parse_sistema_ini(ini_file, c_name, sizeof(c_name), c_exts, sizeof(c_exts), c_motor, sizeof(c_motor));
+            parse_sistema_ini(ini_file, c_name, sizeof(c_name), c_exts, sizeof(c_exts), c_motor, sizeof(c_motor), c_url, sizeof(c_url));
 
+            int before = s_console_count;
             check_and_add_console(de->d_name, c_name, c_exts, c_motor, sub_path);
+            if (s_console_count > before)
+                snprintf(s_consoles[before].boxart_url, sizeof(s_consoles[before].boxart_url), "%s", c_url);
         }
         closedir(d);
         /* Se encontrou consoles na raiz do dispositivo USB primário, não precisa repetir nos outros aliases */
