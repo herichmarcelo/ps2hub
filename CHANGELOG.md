@@ -4,6 +4,40 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.5] - 2026-12-30
+
+Jogos da rede pelo Neutrino, emuladores em qualquer unidade e vídeo forçado (GSM) mais estável. Reúne tudo desde a 2.0.6.
+
+Confirmado em um PS2 (SCPH-90001): menu em 480i, controle USB, Mega Drive com o jogo no MMCE, WonderSwan, lista da rede e
+FTP. O resto foi conferido só no PC e no emulador PCSX2, que não tem MMCE nem MX4SIO.
+
+### Atenção
+- A atualização pelo PS2 troca o HUB e os motores que você já tem. Para o Ember 0.81 e os jogos da rede pelo Neutrino, copie
+  também a pasta SYS-LOAD/ember e a SYS-LOAD/neutrino do zip. Sem elas, o jogo da rede abre pelo OPL, como antes.
+
+### Novo
+- Emuladores em qualquer unidade: MMCE, pendrive, MX4SIO, HD e rede, em uma lista só.
+- Mega Drive e WonderSwan abrem direto no jogo. Do MMCE ou da rede, o HUB copia antes para um pendrive, MX4SIO ou HD.
+- Jogos da rede também pelo Neutrino, escolhido em △ > Motor.
+- Vídeo forçado (GSM) também no OPL, com nomes e ajuda mais claros. Continua desligado de fábrica.
+- Ember 0.81, de Gageformer. Os jogos ficam em EMBER/games/<nome do jogo>/, com o .cue e o .bin.
+- O HUB guarda a lista das ISOs lidas, para ligar mais rápido a partir da segunda vez.
+- partidas.txt guarda o registro de cada jogo aberto, para achar defeitos.
+
+### Corrigido
+- Neutrino com GSM parava em uma tela piscando em alguns jogos.
+- Tela preta ao voltar de um modo HD para 480i com o console em RGB.
+- Rede ligada podia atropelar a leitura do pendrive, do cartão ou do controle.
+- Capas de Mega Drive, SNES e outros emuladores não baixavam.
+- Tela travada em listas com muitos jogos sem capa.
+- PC desligado ou senha recusada agora mostram um aviso, em vez de tela preta.
+
+### Falta corrigir
+- PS1: o POPStarter só abre jogos do pendrive, e o Ember 0.81 ainda não foi testado no console.
+- Alguns jogos dão tela preta: Top Gun europeu pela rede e The Thing no Neutrino.
+- Depois da volta do jogo pelos seis botões, o MX4SIO pode sumir da lista. Desligar e ligar o PS2 resolve.
+- 480p, 720p e 1080i não têm imagem com o console e o adaptador em RGB. Use 480i.
+
 ## [2.1.5-teste] - 2026-12-30
 
 Versão de teste, com tudo da 2.1.4-teste. Conferida só no PCSX2, que não simula as paradas de vídeo que o GSM usa num PS2.

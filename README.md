@@ -25,10 +25,10 @@
   <a href="https://github.com/herichmarcelo/ps2hub/releases"><b>Baixar</b></a>
 </p>
 
-> [!WARNING]
-> **Parte da linha 2.0 ainda está sendo testada no console.** Falta confirmar no PS2 o player com MMCE
-> e rede, o FTP e o MX4SIO depois da volta do jogo. O andamento está no
-> [CHANGELOG](CHANGELOG.md).
+> [!IMPORTANT]
+> **O que já foi confirmado em um PS2:** menu, jogos pelo Neutrino e pelo OPL, controle USB, Mega Drive, WonderSwan, FTP e
+> atualização pela internet. **Ainda com problema ou sem teste no console:** PS1, player com MMCE e rede e conquistas. Veja a
+> [lista completa no site](https://herichmarcelo.github.io/ps2hub/status.html).
 
 > [!NOTE]
 > O PS2 HUB não traz BIOS, jogos nem os arquivos do POPS da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`). Use só os
@@ -74,8 +74,8 @@
    o `mc0:/BOOT/BOOT.ELF`, que é usado na volta do jogo.
 4. Coloque os jogos de PS2 em `DVD/` e `CD/`, e as capas em `COVER/`.
 
-**Para atualizar a partir da 1.0.89**, basta copiar o `launcher.elf` novo por cima do antigo. O HUB troca sozinho o
-`ee_core.elf` do Neutrino.
+**Para atualizar**, aceite o aviso no próprio PS2 (a partir da 2.0, com a rede ligada) ou copie o zip por cima, menos o
+`launcher.ini`. Só o zip leva o Ember 0.81 e o driver dos jogos da rede pelo Neutrino.
 
 <details>
 <summary><b>Pastas no pendrive</b></summary>
@@ -138,6 +138,8 @@ No Linux e no macOS: `./scripts/build.sh debug` ou `release`. Antes de gerar uma
 - Saves do PS2 (`icon.sys` + `.ico`/`.icn`) para `.i3d`: `python tools/build_save_icons.py C:\meus_saves C:\repo_icons`
 
 **Documentação (`docs/`)**
+- [`docs/ENGENHARIA_PS2_HUB.md`](docs/ENGENHARIA_PS2_HUB.md): **comece por aqui** para estudar o projeto por dentro.
+- [`AGENTS.md`](AGENTS.md): regras, mapa e receitas para IAs e novos programadores.
 - [`CHANGELOG.md`](CHANGELOG.md): o que muda em cada versão.
 - [`docs/sources.md`](docs/sources.md): a fonte de cada fato usado nas correções.
 - [`docs/conquistas.md`](docs/conquistas.md): conquistas (RetroAchievements) pelo app HUB Link no celular, em teste.

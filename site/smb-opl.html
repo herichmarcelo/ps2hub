@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>SMB &amp; OPL por Argumento — PS2 HUB</title>
-  <meta name="description" content="Como funciona o lançamento experimental de jogos SMB2/SMB3 via OPNPS2LD.ELF (sysload-opl-launcher) por argumento no PS2 HUB.">
+  <title>Jogos da rede (SMB) — PS2 HUB</title>
+  <meta name="description" content="Como abrir jogos de PS2 guardados no PC pela rede, com o OPL ou o Neutrino, e o que fazer se não abrir.">
   <meta name="theme-color" content="#06070A">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Lançamento SMB via OPL por Argumento — PS2 HUB">
@@ -19,12 +19,13 @@
       <a class="brand" href="index.html">
         <img src="favicon.svg" alt="" width="28" height="28">
         <span>PS2 HUB</span>
-        <span class="brand-badge">v2.0.6</span>
+        <span class="brand-badge">v2.1.5</span>
       </a>
       <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <ul id="nav-links" class="nav-links">
         <li><a href="index.html">Início</a></li>
         <li><a href="manual.html">Manual</a></li>
+        <li><a href="status.html">O que funciona</a></li>
         <li><a href="controles.html">Controles USB</a></li>
         <li><a href="smb-opl.html" aria-current="page">SMB &amp; OPL</a></li>
         <li><a href="build.html">Compilar</a></li>
@@ -35,14 +36,47 @@
   </header>
 
   <main id="conteudo" class="container">
-    <h1>Lançamento SMB via OPL por Argumento <span class="badge badge-exp">Experimental</span></h1>
+    <h1>Jogos da rede (SMB)</h1>
+    <p>O PS2 abre jogos guardados em uma pasta compartilhada do PC. Desde a 2.1.5, você escolhe o motor.</p>
+
+    <h2>Como configurar</h2>
+    <ol>
+      <li>No PC, compartilhe uma pasta com os jogos em <code>DVD/</code> e <code>CD/</code> dentro dela.</li>
+      <li>Ligue o PS2 ao roteador com um cabo de rede.</li>
+      <li>No HUB, abra Configurações &gt; Rede e preencha o endereço (IP) do PC, o nome da pasta, o usuário e a senha.</li>
+      <li>Os jogos aparecem na lista, junto com os outros. Aperte △ para mudar o motor.</li>
+    </ol>
+
+    <h2>Qual motor usar</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th></th><th>OPL</th><th>Neutrino</th></tr></thead>
+        <tbody>
+          <tr><td>Testado em um PS2</td><td>Sim</td><td>Não, só no emulador</td></tr>
+          <tr><td>Controle USB</td><td>Sim</td><td>Não</td></tr>
+          <tr><td>Arquivo <code>.zso</code></td><td>Sim</td><td>Não</td></tr>
+          <tr><td>Voltar ao HUB pelos botões</td><td>Não</td><td>Sim. O Top Gun não respondeu aos botões no emulador</td></tr>
+          <tr><td>Precisa do zip 2.1.5</td><td>Não</td><td>Sim: a pasta <code>SYS-LOAD/neutrino</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Se o Neutrino não puder abrir o jogo, o HUB usa o OPL e diz o motivo na tela. Isso acontece com <code>.zso</code>, SMB1, PC informado pelo nome em vez do IP, nome de arquivo muito longo e controle USB ligado.</p>
+
+    <h2>Se não abrir</h2>
+    <ul>
+      <li><strong>Aviso de que o PC não respondeu:</strong> confira se ele está ligado e se o firewall libera a porta <code>445</code>.</li>
+      <li><strong>Senha recusada:</strong> corrija antes de tentar de novo. O Windows bloqueia a conta depois de muitas tentativas.</li>
+      <li><strong>Tela preta depois de abrir:</strong> troque o motor. Jogos europeus podem não ter imagem em alguns adaptadores HDMI.</li>
+    </ul>
+
+    <h2>Detalhes técnicos do OPL <span class="badge badge-exp">Experimental</span></h2>
 
     <div class="callout callout-warn">
       <div class="callout-title">Experimental: testado em poucos consoles</div>
       O módulo <code>src/games/opl_smb.c</code> e o binário auxiliar <code>SYS-LOAD/opl/OPNPS2LD.ELF</code> (<code>sysload-opl-launcher</code>, derivado do RiptOPL sob AFL 3.0) são <strong>experimentais</strong> e já abriram jogos em um PS2 real, com SMB no PC. Ainda não foram testados em todos os modelos de console.
     </div>
 
-    <h2>1. Contrato de Argumentos (<code>argv</code>)</h2>
+    <h3>Contrato de Argumentos (<code>argv</code>)</h3>
     <p>Verificado em <code>opl_smb_build_argv()</code> (<code>src/games/opl_smb.c</code>):</p>
 <pre><code>OPNPS2LD.ELF &lt;iso&gt; &lt;gameid&gt; &lt;CD|DVD&gt; smb</code></pre>
     <ul>
@@ -52,9 +86,9 @@
       <li><code>argv[3]</code>: tipo de mídia, exatamente <code>CD</code> ou <code>DVD</code>.</li>
       <li><code>argv[4]</code>: modo fixo <code>"smb"</code>.</li>
     </ul>
-    <p><em>Nota verificada no código:</em> parâmetros extras como <code>mode=&lt;hex&gt;</code> ou <code>return=&lt;elf&gt;</code> não são passados pela função atual <code>opl_smb_build_argv()</code>.</p>
+    <p>Quando o vídeo forçado (GSM) está ligado, o HUB acrescenta a opção dele depois desses argumentos.</p>
 
-    <h2>2. Sincronização de <code>conf_network.cfg</code></h2>
+    <h3>Sincronização de <code>conf_network.cfg</code></h3>
     <p>Antes de executar o OPL, <code>write_opl_network_cfg_file()</code> (<code>src/games/opl_smb.c</code>) grava <code>conf_network.cfg</code> na pasta do <code>OPNPS2LD.ELF</code> (e em <code>mc0:/OPL/conf_network.cfg</code>, se a pasta existir), preservando chaves não gerenciadas. Se o HUB já obteve IP via DHCP, ele grava <code>ps2_ip_use_dhcp=0</code> com o IP ativo para evitar renegociação de DHCP no OPL.</p>
 <pre><code>eth_linkmode=0
 ps2_ip_use_dhcp=0
@@ -70,10 +104,10 @@ smb_share=PS2SMB
 smb_user=
 smb_pass=</code></pre>
 
-    <h2>3. Controle USB nos jogos da rede</h2>
-    <p>Desde a 2.0.6, um controle USB já mapeado também funciona nos jogos da rede. Ligue o controle antes de abrir o jogo. O HUB envia o perfil nas chaves <code>hub_pad0</code>, <code>hub_pad1</code> e <code>hub_pad2</code> do <code>conf_network.cfg</code>, e a tela de abertura mostra "Controle USB no jogo: ligado". Não precisa escolher o motor: jogo da rede abre sempre pelo OPL. Veja <a href="controles.html">Controles USB</a>.</p>
+    <h3>Controle USB nos jogos da rede</h3>
+    <p>Desde a 2.0.6, um controle USB já mapeado também funciona nos jogos da rede. Ligue o controle antes de abrir o jogo. O HUB envia o perfil nas chaves <code>hub_pad0</code>, <code>hub_pad1</code> e <code>hub_pad2</code> do <code>conf_network.cfg</code>, e a tela de abertura mostra "Controle USB no jogo: ligado". Com o controle ligado e mapeado, o HUB usa o OPL sozinho. Veja <a href="controles.html">Controles USB</a>.</p>
 
-    <h2>4. Requisitos e Limitações</h2>
+    <h3>Requisitos e Limitações</h3>
     <ul>
       <li>Servidor compatível com <strong>SMB2/SMB3</strong> (ou SMBv1 como fallback) na porta <code>445</code>, com estrutura <code>DVD/</code> e <code>CD/</code> dentro da share (ex.: <code>PS2SMB</code>).</li>
       <li>O <code>OPNPS2LD.ELF</code> só abre jogos da rede. No pendrive, no MX4SIO e no MMCE, o motor OPL usa o <code>RIPTOPL.ELF</code>.</li>

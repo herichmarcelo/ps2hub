@@ -19,12 +19,13 @@
       <a class="brand" href="index.html">
         <img src="favicon.svg" alt="" width="28" height="28">
         <span>PS2 HUB</span>
-        <span class="brand-badge">v2.0.6</span>
+        <span class="brand-badge">v2.1.5</span>
       </a>
       <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <ul id="nav-links" class="nav-links">
         <li><a href="index.html">Início</a></li>
         <li><a href="manual.html" aria-current="page">Manual</a></li>
+        <li><a href="status.html">O que funciona</a></li>
         <li><a href="controles.html">Controles USB</a></li>
         <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
         <li><a href="build.html">Compilar</a></li>
@@ -49,9 +50,12 @@
 │   ├── gsm.ini              # Overrides GSM por jogo (opcional)
 │   └── lang_*.lng           # Arquivos de idioma externos (opcional)
 ├── SYS-LOAD/
-│   ├── neutrino/            # neutrino.elf + modules/ + config/
+│   ├── neutrino/            # neutrino.elf, neutrino-smb.elf (rede), modules/ e config/
+│   ├── ember/               # ember.elf + a sua bios.bin
 │   ├── opl/                 # RIPTOPL.ELF (pendrive, MX4SIO, MMCE) e OPNPS2LD.ELF (rede)
 │   └── pops/                # POPSTARTER.ELF, POPS.ELF, IOPRP252.IMG, POPS_IOX.PAK
+├── EMULADORES/              # Jogos dos emuladores, uma pasta por console
+├── EMBER/games/             # Jogos de PS1 do Ember (.cue e .bin)
 ├── DVD/                     # ISOs/ZSOs de PS2 (&gt; 700 MB)
 ├── CD/                      # ISOs de PS2 (CD)
 ├── COVER/                   # Capas (.jpg, .png ou .c16)
@@ -86,7 +90,7 @@ runner_ps2=0</code></pre>
     <p><code>net_mode=0</code> pega o endereço de rede sozinho (DHCP) e <code>net_mode=1</code> usa o endereço fixo do arquivo. <code>runner_ps2</code> é o motor padrão dos jogos de PS2: <code>0</code> para Neutrino e <code>1</code> para OPL. Tudo isso também muda pela tela Configurações.</p>
 
     <h2>3. Motores: Neutrino ou OPL</h2>
-    <p>O motor é o programa que roda o jogo de PS2. O HUB usa o <strong>Neutrino</strong> por padrão. Use o <strong>OPL</strong> para jogar com controle USB, para trapaças ou quando um jogo não abrir no Neutrino. Jogos da rede e arquivos <code>.zso</code> abrem sempre pelo OPL.</p>
+    <p>O motor é o programa que roda o jogo de PS2. O HUB usa o <strong>Neutrino</strong> por padrão. Use o <strong>OPL</strong> para jogar com controle USB, para trapaças ou quando um jogo não abrir no Neutrino. Arquivos <code>.zso</code> abrem sempre pelo OPL. Nos jogos da rede, vale o motor escolhido (<a href="smb-opl.html">veja como</a>).</p>
     <ul>
       <li><strong>Em um jogo:</strong> aperte △ e mude a opção <strong>Motor</strong>.</li>
       <li><strong>Em todos:</strong> Configurações, opção <strong>Motor de Boot PS2</strong>.</li>
@@ -96,27 +100,77 @@ runner_ps2=0</code></pre>
     <h2>4. Controle USB</h2>
     <p>Funciona no menu e nos jogos abertos pelo <strong>OPL</strong>. No Neutrino, só o controle original responde. Se o seu controle não funcionar no menu, abra <strong>Utilidades &gt; Mapeador de Controles USB</strong>. O passo a passo está em <a href="controles.html">Controles USB</a>.</p>
 
-    <h2>5. Temas</h2>
+    <h2 id="emuladores">5. Emuladores</h2>
+    <p>Os jogos ficam em <code>EMULADORES/&lt;console&gt;/</code>, no MMCE, pendrive, MX4SIO, HD ou rede. O HUB junta tudo e mostra de onde vem cada um.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Console</th><th>Pasta dos jogos</th><th>Programa que abre</th><th>Vem no pacote?</th></tr></thead>
+        <tbody>
+          <tr><td>Super Nintendo</td><td><code>EMULADORES/SNES/</code></td><td>SNESticle</td><td>Sim</td></tr>
+          <tr><td>Mega Drive</td><td><code>EMULADORES/MEGADRIVE/</code></td><td><code>picodrive_libretro_ps2.elf</code>, em <code>SYS-LOAD/pgen/</code></td><td>Não. É um núcleo do RetroArch para PS2</td></tr>
+          <tr><td>WonderSwan</td><td><code>EMULADORES/WONDERSWAN/</code></td><td><code>mednafen_wswan_libretro_ps2.elf</code>, em <code>SYS-LOAD/wonderswan/</code></td><td>Não. É um núcleo do RetroArch para PS2</td></tr>
+          <tr><td>PS1 (Ember)</td><td><code>EMBER/games/&lt;nome&gt;/</code></td><td>Ember 0.81</td><td>Sim, sem a BIOS</td></tr>
+          <tr><td>PS1 (POPStarter)</td><td><code>POPS/</code>, na raiz do pendrive</td><td>POPStarter</td><td>Sim, sem os arquivos da Sony</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <ul>
+      <li><strong>Escolher o programa:</strong> aperte SELECT em cima do console, na Central de Emuladores.</li>
+      <li><strong>Jogo no MMCE ou na rede:</strong> os núcleos do RetroArch não leem essas unidades. O HUB copia o jogo para um pendrive, MX4SIO ou HD e abre de lá. Deixe um deles ligado, com espaço livre.</li>
+      <li><strong>Tela preta ao abrir:</strong> espere uns 30 segundos. O WonderSwan demora para mostrar a imagem.</li>
+    </ul>
+    <p>Antes de testar o PS1, veja <a href="status.html#falta">o que falta corrigir</a>.</p>
+
+    <h2 id="video">6. Vídeo do jogo (GSM)</h2>
+    <p>Muda como a imagem do jogo sai para a TV. Vem desligado. Em um jogo: △ &gt; <strong>Saída de Vídeo</strong>.</p>
+    <ul>
+      <li><strong>480p/576p:</strong> mais nítido e sem tremido em jogos que desenham todas as linhas. Em outros, só fica mais estável.</li>
+      <li><strong>1080i x2 ou x3:</strong> outra opção, se o 480p não servir na sua TV.</li>
+      <li><strong>Tela preta, tremida ou pela metade:</strong> tente a compatibilidade <strong>Tipo 1</strong>. Se não resolver, desligue.</li>
+    </ul>
+    <p>Com o console ou o adaptador em RGB, deixe desligado.</p>
+
+    <h2>7. Temas</h2>
     <p>O PS2 HUB possui <strong>13 temas nativos</strong> definidos em <code>src/gfx/theme.c</code>:</p>
     <ul>
       <li><code>Torres</code>, <code>NULD</code>, <code>Cristal</code>, <code>Aurora</code>, <code>Liquid</code>, <code>Onda</code>, <code>Orbit</code>, <code>Techstep</code>, <code>Dragon Ball</code>, <code>Wireframe</code>, <code>Neuro</code>, <code>Fosforo</code> e <code>Papel</code>.</li>
     </ul>
     <p>Temas externos são lidos de <code>mass:/THEMES/&lt;tema&gt;/</code>, <code>mass:/THEME/&lt;tema&gt;/</code>, <code>mass:/nuld/themes/&lt;tema&gt;/</code> ou <code>host:THEMES/&lt;tema&gt;/</code>. Cada pasta contém <code>theme.ini</code> (paleta <code>[colores]</code>, <code>nombre</code> e <code>base</code>) e opcionalmente <code>fondo.jpg</code> ou <code>fondo.png</code> (1280×720, limite de 4 MB em <code>theme_load_bg_image()</code>; <code>fondo.jpg</code> é preferido por carregar mais rápido).</p>
 
-    <h2>6. Idiomas</h2>
+    <h2>8. Idiomas</h2>
     <p>Definidos em <code>src/util/i18n.c</code>:</p>
     <ul>
       <li><strong>Português (BR):</strong> embutido por padrão (<code>LANG_PT_BR</code>).</li>
       <li><strong>Idiomas via arquivo <code>.lng</code> em <code>SYS-CONF/</code>:</strong> <code>lang_en.lng</code> (<code>English (US)</code>), <code>lang_es.lng</code> (<code>Espanol</code>), <code>lang_fr.lng</code> (<code>Francais</code>), <code>lang_it.lng</code> (<code>Italiano</code>) e <code>lang_de.lng</code> (<code>Deutsch</code>).</li>
     </ul>
 
-    <h2>7. Solução de Problemas</h2>
+    <h2 id="problemas">9. Solução de Problemas</h2>
     <div class="table-wrap">
       <table>
         <thead>
           <tr><th>Sintoma</th><th>Causa comum</th><th>O que verificar</th></tr>
         </thead>
         <tbody>
+          <tr>
+            <td>Tela preta ao abrir o HUB</td>
+            <td>Modo de vídeo que o cabo ou adaptador não aceita</td>
+            <td>Ligue o HUB segurando <strong>SELECT</strong>: ele volta para 480i.</td>
+          </tr>
+          <tr>
+            <td>Tela preta ao abrir um jogo</td>
+            <td>Vídeo forçado, motor ou sinal do jogo</td>
+            <td>Aperte △: desligue a Saída de Vídeo e depois troque o motor. Veja os <a href="status.html#falta">jogos com defeito conhecido</a>.</td>
+          </tr>
+          <tr>
+            <td>Emulador para no menu "Load Core"</td>
+            <td>O núcleo não lê o MMCE nem a rede, e o HUB é antigo</td>
+            <td>Atualize para a 2.1.5 e deixe um pendrive ligado.</td>
+          </tr>
+          <tr>
+            <td>Aviso "EMBER ANTIGO"</td>
+            <td>A atualização pelo PS2 não troca o Ember</td>
+            <td>Copie a pasta <code>SYS-LOAD/ember</code> do zip.</td>
+          </tr>
           <tr>
             <td>Jogos não aparecem na lista</td>
             <td>Pastas fora do padrão ou extensão inválida</td>

@@ -195,21 +195,17 @@ jogo a abrir. O mesmo arquivo reinicia o IOP sozinho (`SifIopReset`).
 
 ---
 
-## 7. O que está testado hoje (PCSX2, pacote 1.0.91-teste)
+## 7. O que está testado (2.1.5)
 
-| Item | Estado | Prova |
+| Item | Console (SCPH-90001) | PCSX2 |
 |---|---|---|
-| WonderSwan aparece na Central, com ROM e executável | **testado, funciona** | log `[1385.5905] console [WONDERSWAN] ... 1 ROM(s), motor: .../oswanps2.elf (Pronto)` |
-| Capa do WonderSwan baixada pelo nome limpo e gravada em `.c16` 256x368 | **testado, funciona** | log `[1454.5929] ... Colosseum.png -> HTTP 200` e `[1455.5415] capa .c16 de WONDERSWAN salva` |
-| Capa aparece na lista depois do download | **testado, funciona** | log `[1455.6748] Jogos: capa WONDERSWAN_... fim (ok)` |
-| HUB abre o executável do WonderSwan com a ROM em argv[1] | **testado, funciona** | log `[1554.1583] Emu: Executando .../oswanps2.elf com argv[1]=mass0:/...wsc` |
-| Oswan PS2 v0.1 roda o jogo | **testado, não funciona** | para em `Please wait, pad(0,0) is in state EXECCMD`; ele não tem driver USB. Foi tirado de uso: está em `SYS-LOAD/wonderswan/OSWAN_antigo/` |
-| Núcleo `mednafen_wswan_libretro_ps2.elf` roda o jogo | **pendente** | copiado para o disco virtual (hash igual); ainda não aberto |
-| SELECT na Central (lista, escolha, `emu_motor_<ID>`) | **pendente** | compila; ainda não usado no PCSX2 |
-| PS1: escolher POPStarter e Ember com SELECT | **pendente** | compila; ainda não usado |
-| Capas de SNES e Mega Drive em `.c16` | **pendente** | antes falhavam por disco cheio (64 KB livres). Lixeira esvaziada: 926 MB livres. Falta retestar |
-| SNES com SNESticle | funcionava nas versões anteriores | executável achado: log `[1385.4589] ... SNESticleRevive v1.1.1.elf (Pronto)` |
-| Mega Drive | **sem executável** | log `motor nao encontrado para console MEGADRIVE (SYS-LOAD/pgen/*.elf)`; candidato: núcleo `picodrive` do RetroArch |
-| NES | **sem executável** | pasta existe sem `sistema.ini`; candidatos: `fceumm` ou `quicknes` |
+| Mega Drive, `picodrive`, com o jogo no MMCE | **funciona**: Aladdin e Alex Kidd, copiados antes para outra unidade | funciona com um programa que imita o núcleo |
+| WonderSwan, `mednafen_wswan` | **funciona**, por relato do usuário em 30/12/2026. Antes havia dado tela preta, e não foi anotado qual núcleo estava em uso | One Piece abriu com 3 versões do núcleo, em 11 a 22 s |
+| Capas `.c16` dos emuladores | falta conferir as do Mega Drive | funcionam, pelo link do `launcher.ini` |
+| SNES, SNESticle | falta conferir se o jogo abre sozinho | funciona |
+| PS1, Ember 0.81 | falta testar; a versão antiga deu tela preta | funciona |
+| PS1, POPStarter | não abre os jogos do MMCE | sem prova nova |
+| NES | sem executável no pacote | sem executável no pacote |
 
-Quando um item pendente for testado, troque o estado nesta tabela e cole a linha do log como prova.
+O WonderSwan mostra tela preta enquanto carrega: espere pelo menos 30 segundos. Causas e solução estão no
+[guia de engenharia](ENGENHARIA_PS2_HUB.md), seção 5.6.

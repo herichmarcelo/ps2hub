@@ -19,12 +19,13 @@
       <a class="brand" href="index.html">
         <img src="favicon.svg" alt="" width="28" height="28">
         <span>PS2 HUB</span>
-        <span class="brand-badge">v2.0.6</span>
+        <span class="brand-badge">v2.1.5</span>
       </a>
       <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <ul id="nav-links" class="nav-links">
         <li><a href="index.html">Início</a></li>
         <li><a href="manual.html">Manual</a></li>
+        <li><a href="status.html">O que funciona</a></li>
         <li><a href="controles.html" aria-current="page">Controles USB</a></li>
         <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
         <li><a href="build.html">Compilar</a></li>
@@ -40,7 +41,7 @@
 
     <div class="callout callout-warn">
       <div class="callout-title">Nos jogos, só com o motor OPL</div>
-      O Neutrino não aceita controle USB. Ele é o motor padrão do HUB, então mude o jogo para <strong>OPL</strong> antes de abrir. Jogos da rede já abrem sempre pelo OPL.
+      O Neutrino não aceita controle USB. Ele é o motor padrão do HUB, então mude o jogo para <strong>OPL</strong> antes de abrir. Em jogos da rede, com o controle já ligado e mapeado, o HUB usa o OPL sozinho.
     </div>
 
     <h2>Onde funciona</h2>
@@ -92,10 +93,10 @@
         <tbody>
           <tr><td>Controle USB no jogo</td><td>Não</td><td>Sim, menos no MX4SIO</td></tr>
           <tr><td>Pendrive, MX4SIO e MMCE</td><td>Sim</td><td>Sim</td></tr>
-          <tr><td>Jogos da rede (SMB)</td><td>Não</td><td>Sim</td></tr>
+          <tr><td>Jogos da rede (SMB)</td><td>Sim, testado só no emulador</td><td>Sim</td></tr>
           <tr><td>Arquivo <code>.zso</code></td><td>Não</td><td>Sim</td></tr>
           <tr><td>Trapaças</td><td>Não</td><td>Sim, menos na rede</td></tr>
-          <tr><td>Modo de vídeo escolhido no HUB</td><td>Sim</td><td>Não</td></tr>
+          <tr><td>Modo de vídeo escolhido no HUB</td><td>Sim</td><td>Sim, desde a 2.1.5</td></tr>
           <tr><td>Voltar ao HUB pelos botões</td><td>Sim, em teste</td><td>Não</td></tr>
         </tbody>
       </table>
@@ -107,7 +108,7 @@
         <thead><tr><th>Sintoma</th><th>O que fazer</th></tr></thead>
         <tbody>
           <tr><td>Funciona no menu, mas não no jogo</td><td>Veja se o motor do jogo é OPL e se ele não está no MX4SIO. Ligue o controle antes de abrir.</td></tr>
-          <tr><td>O jogo está no OPL e mesmo assim não responde</td><td>Confira se <code>RIPTOPL.ELF</code> e <code>OPNPS2LD.ELF</code>, em <code>SYS-LOAD/opl/</code>, são os da 2.0.6. Outros OPL não leem o perfil.</td></tr>
+          <tr><td>O jogo está no OPL e mesmo assim não responde</td><td>Confira se <code>RIPTOPL.ELF</code> e <code>OPNPS2LD.ELF</code>, em <code>SYS-LOAD/opl/</code>, são os do pacote do HUB, da 2.0.6 em diante. Outros OPL não leem o perfil.</td></tr>
           <tr><td>O mapeador não reconhece o botão</td><td>Espere uns 5 segundos. Os dados do controle aparecem na tela: fotografe e <a href="https://github.com/herichmarcelo/ps2hub/issues" rel="noopener">conte no GitHub</a>.</td></tr>
           <tr><td>O jogo só abre sem o controle USB</td><td>O controle USB ocupa memória do PS2. Nesse jogo, use o original.</td></tr>
         </tbody>

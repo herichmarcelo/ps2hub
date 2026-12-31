@@ -19,12 +19,13 @@
       <a class="brand" href="index.html">
         <img src="favicon.svg" alt="" width="28" height="28">
         <span>PS2 HUB</span>
-        <span class="brand-badge">v2.0.6</span>
+        <span class="brand-badge">v2.1.5</span>
       </a>
       <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <ul id="nav-links" class="nav-links">
         <li><a href="index.html">Início</a></li>
         <li><a href="manual.html">Manual</a></li>
+        <li><a href="status.html">O que funciona</a></li>
         <li><a href="controles.html">Controles USB</a></li>
         <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
         <li><a href="build.html">Compilar</a></li>
@@ -60,7 +61,7 @@
           </tr>
           <tr>
             <td><strong>OPL / RiptOPL (<code>sysload-opl-launcher</code>)</strong></td>
-            <td>Lançador SMB experimental por argumento (<code>OPNPS2LD.ELF</code>)</td>
+            <td>Motores <code>RIPTOPL.ELF</code> (unidades) e <code>OPNPS2LD.ELF</code> (rede), com mudanças do HUB</td>
             <td>AFL v3.0 (<code>sysload-opl-launcher/LICENSE</code>)</td>
             <td><a href="https://github.com/ps2homebrew/Open-PS2-Loader" rel="noopener">Open-PS2-Loader</a></td>
           </tr>
@@ -95,10 +96,22 @@
             <td><a href="https://github.com/ps2dev/ps2sdk" rel="noopener">ps2dev/ps2sdk</a></td>
           </tr>
           <tr>
-            <td><strong>Neutrino / POPStarter</strong></td>
-            <td>Loaders externos (não incluídos no binário do HUB)</td>
-            <td>Não verificado no repositório (fornecidos pelo usuário)</td>
-            <td><code>SYS-LOAD/neutrino/</code>, <code>SYS-LOAD/pops/</code></td>
+            <td><strong>Neutrino</strong></td>
+            <td>Motor de jogos de PS2, com a volta ao HUB, o GSM corrigido e a rede. As mudanças usam código do NULD</td>
+            <td>Arquivo <code>LICENSE</code> em <code>SYS-LOAD/neutrino/</code></td>
+            <td><a href="https://github.com/rickgaiser/neutrino" rel="noopener">rickgaiser/neutrino</a></td>
+          </tr>
+          <tr>
+            <td><strong>Ember 0.81</strong>, de Gageformer</td>
+            <td>Emulador de PS1, no pacote sem nenhuma mudança</td>
+            <td>Própria (<code>SYS-LOAD/ember/LICENSE.txt</code>)</td>
+            <td><a href="https://github.com/Gageformer/Ember" rel="noopener">Gageformer/Ember</a></td>
+          </tr>
+          <tr>
+            <td><strong>POPStarter</strong></td>
+            <td>Abre jogos de PS1. Os arquivos da Sony não vêm no pacote</td>
+            <td>Não verificada</td>
+            <td><code>SYS-LOAD/pops/</code></td>
           </tr>
         </tbody>
       </table>

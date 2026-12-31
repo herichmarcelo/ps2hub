@@ -19,12 +19,13 @@
       <a class="brand" href="index.html">
         <img src="favicon.svg" alt="" width="28" height="28">
         <span>PS2 HUB</span>
-        <span class="brand-badge">v2.0.6</span>
+        <span class="brand-badge">v2.1.5</span>
       </a>
       <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
       <ul id="nav-links" class="nav-links">
         <li><a href="index.html">Início</a></li>
         <li><a href="manual.html">Manual</a></li>
+        <li><a href="status.html">O que funciona</a></li>
         <li><a href="controles.html">Controles USB</a></li>
         <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
         <li><a href="build.html">Compilar</a></li>
@@ -36,7 +37,24 @@
 
   <main id="conteudo" class="container">
     <h1>Changelog</h1>
-    <p>Baseado em <code>VERSION</code> (<code>2.0.6</code>) e <code>CHANGELOG.md</code> (formato Keep a Changelog / SemVer).</p>
+    <p>Baseado em <code>VERSION</code> (<code>2.1.5</code>) e <code>CHANGELOG.md</code> (formato Keep a Changelog / SemVer).</p>
+
+    <article class="card" style="margin-bottom: 1rem;">
+      <h3>[2.1.5] — 2026-12-30</h3>
+      <ul>
+        <li><strong>Adicionado:</strong> emuladores em qualquer unidade: MMCE, pendrive, MX4SIO, HD e rede.</li>
+        <li><strong>Adicionado:</strong> Mega Drive e WonderSwan abrem direto no jogo.</li>
+        <li><strong>Adicionado:</strong> jogos da rede também pelo Neutrino.</li>
+        <li><strong>Adicionado:</strong> vídeo forçado (GSM) também no OPL, com ajuda mais clara.</li>
+        <li><strong>Adicionado:</strong> Ember 0.81, sem modificações.</li>
+        <li><strong>Mudou:</strong> o HUB guarda a lista das ISOs, para ligar mais rápido.</li>
+        <li><strong>Corrigido:</strong> Neutrino com GSM parava em uma tela piscando em alguns jogos.</li>
+        <li><strong>Corrigido:</strong> tela preta ao voltar para 480i com o console em RGB.</li>
+        <li><strong>Corrigido:</strong> capas dos emuladores não baixavam, e a tela travava com muitos jogos sem capa.</li>
+        <li><strong>Corrigido:</strong> a rede ligada podia atropelar a leitura do pendrive, do cartão ou do controle.</li>
+      </ul>
+      <p>Parte foi testada só no emulador. Veja <a href="status.html">o que funciona e o que falta corrigir</a>.</p>
+    </article>
 
     <article class="card" style="margin-bottom: 1rem;">
       <h3>[2.0.6] — 2026-12-30</h3>

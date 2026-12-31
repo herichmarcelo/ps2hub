@@ -239,6 +239,8 @@ do_release: $(BOOT_BIN) $(EE_BIN) $(if $(wildcard $(EE_CORE_ORIG)),$(EE_CORE_HUB
 	@cp -rf SYS-CONF/* Release/$(APP_VERSION)/SYS-CONF/ 2>/dev/null || true
 	@if [ -d "PADS" ]; then cp -rf PADS/* Release/$(APP_VERSION)/PADS/ 2>/dev/null || true; fi
 	@if [ -d "debug/SYS-LOAD" ]; then cp -rf debug/SYS-LOAD Release/$(APP_VERSION)/; fi
+	@# Fora do pacote: o Neutrino novo (nao abriu jogos no console) e o bsd-smb.toml, que guarda a senha da rede de quem compilou
+	@rm -rf Release/$(APP_VERSION)/SYS-LOAD/neutrino16 Release/$(APP_VERSION)/SYS-LOAD/neutrino/config/bsd-smb.toml
 	@if [ -f "$(EE_CORE_HUB)" ]; then cp -f $(EE_CORE_HUB) Release/$(APP_VERSION)/SYS-LOAD/neutrino/modules/ee_core.elf; fi
 	@if [ -d "debug/THEMES" ]; then cp -rf debug/THEMES Release/$(APP_VERSION)/; fi
 	@if [ -d "debug/ART" ]; then cp -rf debug/ART Release/$(APP_VERSION)/; fi
@@ -246,7 +248,7 @@ do_release: $(BOOT_BIN) $(EE_BIN) $(if $(wildcard $(EE_CORE_ORIG)),$(EE_CORE_HUB
 	@if [ -f "debug/LEIAME.txt" ]; then cp -f debug/LEIAME.txt Release/$(APP_VERSION)/; fi
 	@# O pacote e publico: rede e SMB saem com os valores de fabrica do HUB, nao com os de quem compilou
 	@if [ -f "debug/launcher.ini" ]; then \
-		sed -e 's/^net_mode=.*/net_mode=0/' -e 's/^smb_server=.*/smb_server=192.168.1.100/' \
+		sed -e 's/^net_mode=.*/net_mode=0/' -e 's/^ip_addr=.*/ip_addr=192.168.1.10/' -e 's/^smb_server=.*/smb_server=192.168.1.100/' \
 			-e 's/^smb_user=.*/smb_user=guest/' -e 's/^smb_password=.*/smb_password=/' \
 			debug/launcher.ini > Release/$(APP_VERSION)/launcher.ini; fi
 	@if [ -f "CHANGELOG.md" ]; then \

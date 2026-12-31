@@ -113,6 +113,7 @@ a:focus-visible, button:focus-visible {
 
 .brand {
   display: inline-flex;
+  white-space: nowrap;
   align-items: center;
   gap: 0.65rem;
   color: var(--text);
@@ -154,6 +155,7 @@ a:focus-visible, button:focus-visible {
 }
 .nav-links a {
   display: inline-block;
+  white-space: nowrap;
   padding: 0.45rem 0.75rem;
   border-radius: 8px;
   color: var(--text2);
@@ -172,7 +174,7 @@ a:focus-visible, button:focus-visible {
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-@media (max-width: 960px) {
+@media (max-width: 1180px) {
   .nav-toggle { display: inline-flex; align-items: center; gap: 0.4rem; }
   .nav-links {
     display: none;
@@ -191,6 +193,7 @@ a:focus-visible, button:focus-visible {
 }
 
 main { flex: 1; padding: 2.25rem 0 4rem; }
+main.container { padding: 2.25rem 1.25rem 4rem; }
 
 /* Hero Split Showcase */
 .hero {

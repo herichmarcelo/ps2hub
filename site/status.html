@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O que funciona — PS2 HUB</title>
+  <meta name="description" content="O que já funciona no PS2 HUB 2.1.5, como usar cada recurso e o que ainda falta corrigir.">
+  <meta name="theme-color" content="#06070A">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="O que funciona — PS2 HUB">
+  <meta property="og:description" content="Recursos confirmados no console, recursos testados só no emulador e defeitos conhecidos da versão 2.1.5.">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="index.html">
+        <img src="favicon.svg" alt="" width="28" height="28">
+        <span>PS2 HUB</span>
+        <span class="brand-badge">v2.1.5</span>
+      </a>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links">Menu</button>
+      <ul id="nav-links" class="nav-links">
+        <li><a href="index.html">Início</a></li>
+        <li><a href="manual.html">Manual</a></li>
+        <li><a href="status.html" aria-current="page">O que funciona</a></li>
+        <li><a href="controles.html">Controles USB</a></li>
+        <li><a href="smb-opl.html">SMB &amp; OPL</a></li>
+        <li><a href="build.html">Compilar</a></li>
+        <li><a href="changelog.html">Changelog</a></li>
+        <li><a href="creditos.html">Créditos</a></li>
+      </ul>
+    </div>
+  </header>
+
+  <main id="conteudo" class="container">
+    <h1>O que funciona na 2.1.5</h1>
+    <p>Esta página separa o que já rodou em um PS2 de verdade, o que só rodou no emulador e o que ainda falha.</p>
+
+    <div class="callout callout-warn">
+      <div class="callout-title">Testado em um console só</div>
+      Os testes foram feitos em um PS2 Slim SCPH-90001, sem HD. No seu modelo o resultado pode ser outro. O emulador PCSX2 não simula MMCE nem MX4SIO, então passar nele não garante o console.
+    </div>
+
+    <h2 id="funciona">Funciona no PS2</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Recurso</th><th>Como usar</th></tr></thead>
+        <tbody>
+          <tr><td>Menu em 480i</td><td>Já vem assim. Se a tela ficar preta, ligue o HUB segurando SELECT</td></tr>
+          <tr><td>Pendrive, MMCE e MX4SIO juntos</td><td>Ligue os três: os jogos aparecem em uma lista só. Falta confirmar a abertura de um jogo do MX4SIO nesta versão</td></tr>
+          <tr><td>Jogos de PS2 pelo <strong>Neutrino</strong></td><td>É o motor padrão. Coloque as ISOs em <code>DVD/</code> ou <code>CD/</code></td></tr>
+          <tr><td>Jogos de PS2 pelo <strong>OPL</strong></td><td>Aperte △ no jogo e mude o <strong>Motor</strong></td></tr>
+          <tr><td>Jogos da rede pelo OPL</td><td>Preencha o PC em Configurações &gt; Rede e escolha o motor OPL. Veja <a href="smb-opl.html">Rede e OPL</a></td></tr>
+          <tr><td>Controle USB</td><td>No menu e nos jogos pelo OPL, com o dongle <code>20BC:5500</code>. Veja <a href="controles.html">Controles USB</a></td></tr>
+          <tr><td>Mega Drive</td><td>Jogos em <code>EMULADORES/MEGADRIVE/</code> e o núcleo <code>picodrive</code>. Veja o <a href="manual.html#emuladores">manual</a></td></tr>
+          <tr><td>WonderSwan</td><td>Jogos em <code>EMULADORES/WONDERSWAN/</code> e o núcleo <code>mednafen_wswan</code>. A tela pode ficar preta por uns 30 segundos</td></tr>
+          <tr><td>Atualização pela internet</td><td>Com o cabo de rede ligado, aceite o aviso na tela Início</td></tr>
+          <tr><td>Servidor FTP</td><td>Configurações &gt; Rede &gt; Servidor FTP. O endereço e a senha aparecem na TV</td></tr>
+          <tr><td>Voltar do jogo ao HUB</td><td>No Neutrino, aperte L1+L2+R1+R2+START+SELECT. Veja o <a href="#falta">defeito do MX4SIO</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="emulador">Pronto, mas ainda sem prova no console</h2>
+    <p>Funcionou no PC ou no emulador PCSX2. Se testar no seu PS2, <a href="https://github.com/herichmarcelo/ps2hub/issues" rel="noopener">conte no GitHub</a>.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Recurso</th><th>Onde foi testado</th><th>Como usar</th></tr></thead>
+        <tbody>
+          <tr><td>Jogo da rede pelo Neutrino</td><td>PCSX2</td><td>△ &gt; Motor &gt; Neutrino. Precisa da pasta <code>SYS-LOAD/neutrino</code> do zip 2.1.5</td></tr>
+          <tr><td>Vídeo forçado (GSM) mais estável</td><td>PCSX2 e PC</td><td>△ &gt; Saída de Vídeo. Vem desligado</td></tr>
+          <tr><td>Ligar mais rápido</td><td>PCSX2</td><td>Nada a fazer: vale a partir da segunda vez</td></tr>
+          <tr><td>PS1 pelo Ember 0.81</td><td>PCSX2</td><td>Jogo em <code>EMBER/games/&lt;nome&gt;/</code> e a sua BIOS em <code>SYS-LOAD/ember/bios.bin</code></td></tr>
+          <tr><td>Capas dos emuladores</td><td>PCSX2</td><td>Ligue o download de capas em Configurações</td></tr>
+          <tr><td>Player com MMCE e rede</td><td>PCSX2 (a rede)</td><td>Abra o player e troque de unidade</td></tr>
+          <tr><td>Conquistas (RetroAchievements)</td><td>PC</td><td>Pelo app do celular, ainda em teste</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="falta">O que falta corrigir</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Defeito</th><th>O que fazer por enquanto</th></tr></thead>
+        <tbody>
+          <tr><td>PS1 pelo POPStarter não abre do MMCE</td><td>Coloque os jogos <code>.VCD</code> em <code>POPS/</code>, na raiz do pendrive. Ainda sem teste recente no console</td></tr>
+          <tr><td>PS1 no HD ou na rede não abre</td><td>O HUB avisa. Use o pendrive</td></tr>
+          <tr><td>O Ember deu tela preta com a versão antiga</td><td>Copie a pasta <code>SYS-LOAD/ember</code> do zip 2.1.5. A nova ainda não foi testada no console</td></tr>
+          <tr><td>Top Gun: Combat Zones (europeu) com tela preta pela rede</td><td>Sem solução ainda. A suspeita é o sinal europeu, que alguns adaptadores HDMI não aceitam</td></tr>
+          <tr><td>The Thing não abre no Neutrino</td><td>Tente o motor OPL</td></tr>
+          <tr><td>Depois da volta do jogo, os jogos do MX4SIO podem sumir</td><td>Desligue e ligue o PS2. Há uma correção nesta versão, sem confirmação</td></tr>
+          <tr><td>480p, 720p e 1080i sem imagem em RGB</td><td>Esses modos saem em YPbPr. Com console e adaptador em RGB, use 480i</td></tr>
+          <tr><td>480p treme em alguns adaptadores HDMI</td><td>Use 480i no menu e deixe o GSM desligado</td></tr>
+          <tr><td>Controle USB não funciona no Neutrino nem no MX4SIO</td><td>Use o OPL, com o jogo no pendrive, no MMCE ou na rede</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2 id="atualizar">Como atualizar para a 2.1.5</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Jeito</th><th>O que você recebe</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Direto no PS2</strong>, a partir da 2.0</td><td>O HUB novo e os motores OPL e Neutrino que você já tem. Os jogos da rede continuam no OPL</td></tr>
+          <tr><td><strong>Pelo zip</strong>, no PC</td><td>Tudo, inclusive o Ember 0.81 e o driver da rede do Neutrino</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Pelo zip, copie tudo por cima, <strong>menos o <code>launcher.ini</code></strong>, para não perder as suas configurações. Já atualizou pelo PS2? Copie depois só as pastas <code>SYS-LOAD/ember</code> e <code>SYS-LOAD/neutrino</code>.</p>
+    <p>Quem está em uma versão <code>2.1.5-teste</code> não recebe o aviso, porque o número é o mesmo. Nesse caso, use o zip.</p>
+
+    <h2>Para quem quer estudar ou ajudar</h2>
+    <ul>
+      <li><a href="https://github.com/herichmarcelo/ps2hub/blob/main/docs/ENGENHARIA_PS2_HUB.md" rel="noopener">Guia de engenharia</a>: como cada parte funciona, os defeitos encontrados e como foram resolvidos.</li>
+      <li><a href="https://github.com/herichmarcelo/ps2hub/blob/main/AGENTS.md" rel="noopener">Guia para IAs e novos programadores</a>: regras, mapa do código e receitas.</li>
+    </ul>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>PS2 HUB — O que funciona</span>
+      <span><a href="manual.html">Manual</a> · <a href="smb-opl.html">SMB &amp; OPL</a></span>
+    </div>
+  </footer>
+  <script src="assets/js/main.js" defer></script>
+</body>
+</html>
