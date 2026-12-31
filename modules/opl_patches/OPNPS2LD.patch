@@ -11342,10 +11342,10 @@ index 0000000..a1e742c
 +#endif
 diff --git a/src/sysload/main.c b/src/sysload/main.c
 new file mode 100644
-index 0000000..3befc00
+index 0000000..b631dc0
 --- /dev/null
 +++ b/src/sysload/main.c
-@@ -0,0 +1,910 @@
+@@ -0,0 +1,961 @@
 +/*
 + * sysload-opl-launcher — Minimal headless SMB-only OPL argument launcher
 + *
@@ -11765,6 +11765,52 @@ index 0000000..3befc00
 +    return layer1;
 +}
 +
++/* Forced video mode (GSM), PS2 HUB argument gsm=<index>[f]. Same rows and indexes as PrepareGSM in src/core/gsm.cpp;
++ * only the ones the HUB sends. f = FIELD flipping emulation. */
++#define GSM_DISPLAY(DH, DW, MAGV, MAGH, DY, DX) \
++    (((u64)(DH) << 44) | ((u64)(DW) << 32) | ((u64)(MAGV) << 27) | ((u64)(MAGH) << 23) | ((u64)(DY) << 12) | (u64)(DX))
++#define GSM_SYNCV(VS, VDP, VBPE, VBP, VFPE, VFP) \
++    (((u64)(VS) << 53) | ((u64)(VDP) << 42) | ((u64)(VBPE) << 32) | ((u64)(VBP) << 20) | ((u64)(VFPE) << 10) | (u64)(VFP))
++
++static int prepare_gsm(struct EECoreConfig_t *core, const char *arg)
++{
++    static const struct { int idx; s16 interlace, mode, ffmd; u64 display, syncv; } rows[] = {
++        {1,  1, 0x02, 1, GSM_DISPLAY(223,  2559, 0, 3, 26, 700), GSM_SYNCV(6,  480,  6,    26, 6, 2)}, /* NTSC 240p */
++        {3,  1, 0x03, 1, GSM_DISPLAY(255,  2559, 0, 3, 37, 720), GSM_SYNCV(5,  576,  5,    33, 5, 4)}, /* PAL 288p */
++        {8,  0, 0x50, 1, GSM_DISPLAY(479,  1439, 0, 1, 35, 232), GSM_SYNCV(6,  483,  3072, 30, 0, 6)}, /* 480p */
++        {9,  0, 0x53, 1, GSM_DISPLAY(575,  1439, 0, 1, 44, 255), GSM_SYNCV(5,  576,  0,    39, 0, 5)}, /* 576p */
++        {11, 1, 0x51, 0, GSM_DISPLAY(1079, 1919, 1, 2, 48, 238), GSM_SYNCV(10, 1080, 2,    28, 0, 5)}, /* 1080i */
++    };
++    char *end;
++    int idx = (int)strtol(arg, &end, 10);
++    for (unsigned int i = 0; end != arg && i < sizeof(rows) / sizeof(rows[0]); i++) {
++        if (rows[i].idx != idx) continue;
++        char romver[16] = "", num[5] = "";
++        int fd = open("rom0:ROMVER", O_RDONLY);
++        if (fd >= 0) {
++            int n = read(fd, romver, sizeof(romver) - 1);
++            romver[n > 0 ? n : 0] = '\0';
++            close(fd);
++            memcpy(num, romver, 4);
++        }
++        size_t len = strlen(romver);
++        core->GsmConfig.interlace = rows[i].interlace;
++        core->GsmConfig.mode = rows[i].mode;
++        core->GsmConfig.ffmd = rows[i].ffmd;
++        core->GsmConfig.display = rows[i].display;
++        core->GsmConfig.syncv = rows[i].syncv;
++        core->GsmConfig.smode2 = (rows[i].ffmd << 1) | rows[i].interlace;
++        if (len) {
++            core->GsmConfig.k576P_fix = strtoul(num, NULL, 10) < 210;
++            core->GsmConfig.kGsDxDyOffsetSupported = strtoul(len >= 9 ? romver + len - 9 : romver, NULL, 10) > 20010608;
++        }
++        core->GsmConfig.FIELD_fix = *end == 'f';
++        core->EnableGSMOp = 1;
++        return idx;
++    }
++    return -1;
++}
++
 +int main(int argc, char *argv[])
 +{
 +    DEBUG_BGCOLOR(0x004000);
@@ -11785,11 +11831,14 @@ index 0000000..3befc00
 +
 +    const char *return_elf = "";
 +    u32 compat_flags = 0;
++    const char *gsm_arg = NULL;
 +    for (int i = 5; i < argc; i++) {
 +        if (strncmp(argv[i], "mode=", 5) == 0) {
 +            compat_flags = (u32)strtoul(argv[i] + 5, NULL, 16);
 +        } else if (strncmp(argv[i], "return=", 7) == 0) {
 +            return_elf = argv[i] + 7;
++        } else if (strncmp(argv[i], "gsm=", 4) == 0) {
++            gsm_arg = argv[i] + 4;
 +        }
 +    }
 +
@@ -11798,7 +11847,7 @@ index 0000000..3befc00
 +        for (int i = 0; i < argc && i < 8; i++) {
 +            con_log("  argv[%d] = '%s'\n", i, argv[i] ? argv[i] : "(null)");
 +        }
-+        fail_and_return(return_elf, -10, "Uso: OPNPS2LD.ELF <iso> <gameid> <CD|DVD> smb [mode=<hex>] [return=<elf>]");
++        fail_and_return(return_elf, -10, "Uso: OPNPS2LD.ELF <iso> <gameid> <CD|DVD> smb [mode=<hex>] [gsm=<n>[f]] [return=<elf>]");
 +        return 1;
 +    }
 +
@@ -12224,6 +12273,8 @@ index 0000000..3befc00
 +    core_cfg->ModStorageEnd = mod_storage_end;
 +    snprintf(core_cfg->GameID, sizeof(core_cfg->GameID), "%s", gameid);
 +    core_cfg->_CompatMask = compat_flags;
++    if (gsm_arg)
++        con_log("Video GSM %s: %s\n", gsm_arg, prepare_gsm(core_cfg, gsm_arg) >= 0 ? "ligado" : "modo desconhecido");
 +    if (pad_args) {
 +        core_cfg->EnablePadEmuOp = 1;
 +        core_cfg->PadEmuSettings = 1; /* OPL's $PadEmuSettings=256 >> 8: port 1 */

@@ -68,7 +68,7 @@ static const StaticEntry s_static_table[] = {
     {"game_opt.runner",         "Motor",                                        "Engine"},
     {"game_opt.cheats",         "Trapacas (Cheats)",                            "Cheats"},
     {"game_opt.cheats_na",      "Esta opcao nao e usada com o motor Neutrino",  "This option is not used with Neutrino"},
-    {"game_opt.video",          "Video (Neutrino)",                             "Video (Neutrino)"},
+    {"game_opt.video",          "Saida de Video (GSM)",                         "Video Output (GSM)"},
     {"game_opt.video_compat",   "Compatibilidade de Video",                     "Video Compatibility"},
     {"game_opt.mc",             "Memory Card",                                  "Memory Card"},
     {"game_opt.gc_title",       "MODOS DE COMPATIBILIDADE (NEUTRINO -GC)",      "COMPATIBILITY MODES (NEUTRINO -GC)"},

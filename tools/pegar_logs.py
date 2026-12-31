@@ -10,11 +10,11 @@ porta = int(sys.argv[2]) if len(sys.argv) > 2 else 21
 raiz = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 saida = os.path.join(raiz, 'debug', 'logs_ps2', time.strftime('%Y-%m-%d_%H%M%S'))
 
-QUERO = re.compile(r'^(launcher.*\.log|vigia.*\.txt|autoload\.txt|sistema\.ini|ember.*\.(cfg|txt|log)|.*\.log)$', re.I)
+QUERO = re.compile(r'^(launcher.*\.log|vigia.*\.txt|autoload\.txt|sistema\.ini|ember.*\.(cfg|txt|log)|.*\.log|juegos\.ini|partidas\.txt|jogos_lidos\.txt|estatisticas\.txt|cover_failures\.txt|conf_(game|last)\.cfg|.*\.opt)$', re.I)
 SEGREDO = re.compile(r'^(\s*[^=;#]*(pass|senha|token|key|chave|codigo|pin)[^=]*=).*$', re.I | re.M)
 MAX = 3 * 1024 * 1024
 # pasta (minuscula) -> quantos niveis descer a partir dela
-PASTAS = {'emuladores': 3, 'sys-load': 2, 'pops': 1, 'ember': 2, 'boot': 1, 'apps': 1}
+PASTAS = {'emuladores': 3, 'sys-load': 2, 'pops': 1, 'ember': 2, 'boot': 1, 'apps': 1, 'sys-conf': 1, 'cover': 1, 'retroarch': 3, 'cfg': 1}
 
 f = ftplib.FTP(timeout=30)
 f.encoding = 'utf-8'

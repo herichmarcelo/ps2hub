@@ -158,6 +158,22 @@ void gsm_resolve(const GsmSetting *global_def, const GsmGameSetting *game_ovr, G
     }
 }
 
+int gsm_id_is_pal(const char *id)
+{
+    return id && (strncasecmp(id, "SLES", 4) == 0 || strncasecmp(id, "SCES", 4) == 0 ||
+                  strncasecmp(id, "SLED", 4) == 0 || strncasecmp(id, "SCED", 4) == 0);
+}
+
+int gsm_opl_mode(const GsmSetting *s, int pal, int *field)
+{
+    if (field) *field = 0;
+    if (!s || s->video <= GSM_VIDEO_OFF || s->video >= GSM_VIDEO_COUNT) return -1;
+    if (field) *field = s->compat > 0;
+    if (s->video == GSM_VIDEO_FP1) return pal ? 3 : 1; /* PAL ou NTSC Non Interlaced */
+    if (s->video == GSM_VIDEO_FP2) return pal ? 9 : 8; /* HDTV 576p ou 480p */
+    return 11;                                         /* HDTV 1080i: o OPL ajusta a largura sozinho */
+}
+
 void gsm_game_load(const char *game_key, GsmGameSetting *out)
 {
     if (!out) return;

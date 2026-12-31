@@ -52,7 +52,7 @@
 | | |
 |---|---|
 | **Jogos de PS2** | Pelo Neutrino ou pelo OPL. Lê ISO e ZSO do pendrive, do MMCE, do MX4SIO, do HD interno (APA/PFS) e da rede (SMB2/3, UDPBD). Modo de vídeo (GSM) geral ou por jogo, e memory card virtual (VMC) por jogo ou compartilhado. |
-| **Jogos de PS1** | POPStarter e Ember (`.VCD`). |
+| **Jogos de PS1** | POPStarter (`.VCD`) e Ember (`.cue` e `.bin`, em `EMBER/games/<jogo>/`). |
 | **Emuladores** | SNES, Mega Drive, WonderSwan e PS1 (POPStarter e Ember), com capas em `.c16`. O executável de cada console se escolhe com SELECT, e os núcleos do RetroArch para PS2 funcionam. Veja o [guia dos emuladores](docs/guia_emuladores.md). |
 | **Controles USB** | Controle ou dongle USB no menu e nos jogos de PS2. **Nos jogos, só pelo motor OPL** (pendrive, MMCE e rede), não no Neutrino. Um assistente mapeia os botões. Veja [controles USB](docs/suporte_controles_usb_hid.md). |
 | **Capas** | Baixa e converte para `.c16` na pasta `COVER/`. Para converter no PC, em lote: [`tools/c16_tool.py`](tools/c16_tool.py). |
@@ -154,6 +154,8 @@ No Linux e no macOS: `./scripts/build.sh debug` ou `release`. Antes de gerar uma
 
 Feito sobre o trabalho da comunidade do PS2: **ps2homebrew / PS2SDK / wLaunchELF**, **Neutrino**, **OPL**, **RiptOPL
 (NathanNeurotic)**, **higorhgon**, **NULD (danielnuld)** e **xlenore**.
+
+O **Ember**, emulador de PS1, é de **Gageformer** e vai no pacote sem mudanças: https://github.com/Gageformer/Ember
 
 Licença **GPL-3.0** ([LICENSE](LICENSE)). O `sysload-opl-launcher` mantém a licença original dele, **AFL-3.0**, e o
 Neutrino segue a dele.

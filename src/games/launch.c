@@ -23,6 +23,8 @@
 #include <stdio.h>
 #include <time.h>
 
+static char s_title[96]; /* para o partidas.txt */
+
 void launch_show(const char *title, const char *msg)
 {
     launch_show_note(title, msg, NULL);
@@ -30,6 +32,7 @@ void launch_show(const char *title, const char *msg)
 
 void launch_show_note(const char *title, const char *msg, const char *note)
 {
+    snprintf(s_title, sizeof(s_title), "%s", title ? title : "");
     int gw = gfx_w(), gh = gfx_h();
     gfx_begin();
     gfx_rect(0, 0, gw, gh, BG);
@@ -47,6 +50,7 @@ void launch_stop_tasks(const char *path)
     /* Ate a 1.0.86 so a partida pelo Neutrino parava as tarefas. Nos outros caminhos a tarefa de capas seguia
      * viva, e LoadELFFromFile reinicia o IOP: um pedido de arquivo podia cair no meio do reinicio. */
     clock_t t0 = clock();
+    log_play_begin(s_title);
     ftp_server_stop();
     hublink_server_stop(); /* HUB Link: as portas fecham antes de a rede ser desligada */
     ra_client_stop();      /* conquistas: nenhuma pergunta ao celular fica pela metade */

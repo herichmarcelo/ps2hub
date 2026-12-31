@@ -44,6 +44,11 @@ int gsm_format_arg(const GsmSetting *s, char *out, int max_len);
 /* Resolve configuracao efetiva: override do jogo > padrao global > desligado. */
 void gsm_resolve(const GsmSetting *global_def, const GsmGameSetting *game_ovr, GsmSetting *out);
 
+/* Modo de video para o OPL (indice de $GSMVMode, docs/GSM.md do RiptOPL). O OPL nao escolhe PAL/NTSC sozinho: pal vem do
+ * codigo do jogo. *field recebe 1 se a compatibilidade (field flipping) esta ligada. Retorna -1 se OFF. */
+int gsm_opl_mode(const GsmSetting *s, int pal, int *field);
+int gsm_id_is_pal(const char *game_id); /* SLES, SCES, SLED, SCED = Europa */
+
 /* Carrega/salva override por jogo em gsm.ini (nuld/gsm.ini ou SYS-CONF/gsm.ini). */
 void gsm_game_load(const char *game_key, GsmGameSetting *out);
 int  gsm_game_save(const char *game_key, const GsmGameSetting *in);

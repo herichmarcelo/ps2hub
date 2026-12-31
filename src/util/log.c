@@ -21,6 +21,11 @@ static FILE *s_file;          /* host:launcher.log (PCSX2/ps2link): fica aberto 
 static char s_log_path[96];   /* console real: cada linha abre, acrescenta e fecha o arquivo */
 static int s_log_sema = -1;
 
+/* partidas.txt: as linhas de cada jogo aberto, para a prova nao se perder depois de ligar o console duas vezes */
+#define PLAY_MAX (128 * 1024)
+static char s_play[6144] __attribute__((aligned(64)));
+static int s_play_len = -1; /* -1 = nao esta guardando */
+
 /* O MMCE (SD2PSX) so grava o arquivo no SD ao fechar: com o FILE* aberto, um travamento
  * deixava o SD sem nenhum launcher.log. Abrir/acrescentar/fechar por linha garante a linha salva. */
 /* Diagnostico: quem esta gravando no log agora e em que fase (lido pelo vigia, que nao usa esta trava) */
@@ -84,6 +89,10 @@ static void emit(const char *prefix, const char *fmt, va_list ap)
         int n = snprintf(line, sizeof(line), "[%s] %s\n", prefix, buf);
         if (n > (int)sizeof(line) - 1) n = (int)sizeof(line) - 1;
         file_append(line, n);
+        if (s_play_len >= 0 && s_play_len + n < (int)sizeof(s_play)) {
+            memcpy(s_play + s_play_len, line, n);
+            s_play_len += n;
+        }
     }
     push_line(prefix, buf);
 }
@@ -151,6 +160,41 @@ static void copy_file_chunked(const char *src, const char *dst)
         close(out);
     }
     close(in);
+}
+
+void log_play_begin(const char *title)
+{
+    if (!s_log_path[0])
+        return;
+    s_play_len = 0;
+    time_t now = time(NULL);
+    struct tm *t = localtime(&now);
+    log_info("==== %04d-%02d-%02d %02d:%02d %s ====", t ? t->tm_year + 1900 : 0, t ? t->tm_mon + 1 : 0, t ? t->tm_mday : 0,
+             t ? t->tm_hour : 0, t ? t->tm_min : 0, title ? title : "");
+}
+
+void log_play_save(void)
+{
+    if (s_play_len <= 0 || !s_log_path[0]) {
+        s_play_len = -1;
+        return;
+    }
+    char path[112];
+    snprintf(path, sizeof(path), "%s", s_log_path);
+    char *name = strrchr(path, '/');
+    name = name ? name + 1 : strchr(path, ':') + 1;
+    snprintf(name, sizeof(path) - (size_t)(name - path), "partidas.txt");
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd >= 0 && lseek(fd, 0, SEEK_END) > PLAY_MAX) { /* cheio: recomeca */
+        close(fd);
+        remove(path);
+        fd = open(path, O_WRONLY | O_CREAT, 0666);
+    }
+    if (fd >= 0) {
+        write(fd, s_play, s_play_len);
+        close(fd);
+    }
+    s_play_len = -1;
 }
 
 int log_open_file(const char *dir)

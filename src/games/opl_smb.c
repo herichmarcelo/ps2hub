@@ -20,6 +20,7 @@
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
 #include "sound/sound.h"
+#include "games/gsm.h"
 #include "input/pad.h"
 #include "input/padfile.h"
 #include "input/usb_pad_mgr.h"
@@ -468,7 +469,7 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media, const
         return -2;
     }
 
-    char *argv_exec[6];
+    char *argv_exec[8];
     int vret = opl_smb_build_argv(elf_path, iso, gameid, media, argv_exec, err_msg, sizeof(err_msg));
     if (vret != 0) {
         log_error("OPL-SMB: Validacao falhou (%d): %s", vret, err_msg);
@@ -481,6 +482,26 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media, const
     log_info("  argv[2] = %s", argv_exec[2]);
     log_info("  argv[3] = %s", argv_exec[3]);
     log_info("  argv[4] = %s", argv_exec[4]);
+
+    /* Saida de video (GSM): argumento gsm=<modo>[f], lido pelo OPNPS2LD.ELF do pacote. Um antigo ignora o argumento. */
+    char gsm_arg[16];
+    int nargs = 4;
+    {
+        const LauncherConfig *lcfg = ini_get();
+        GsmGameSetting game_gsm;
+        GsmSetting eff;
+        int field = 0;
+        gsm_game_load(gameid, &game_gsm);
+        gsm_resolve(lcfg ? &lcfg->gsm_global : NULL, &game_gsm, &eff);
+        int vmode = gsm_opl_mode(&eff, gsm_id_is_pal(gameid), &field);
+        if (vmode >= 0) {
+            snprintf(gsm_arg, sizeof(gsm_arg), "gsm=%d%s", vmode, field ? "f" : "");
+            argv_exec[5] = gsm_arg;
+            argv_exec[6] = NULL;
+            nargs = 5;
+            log_info("  argv[5] = %s", gsm_arg);
+        }
+    }
 
     launch_show(iso, "CONFERINDO O PC DOS JOGOS...");
     if (!smb_manager_server_answers()) {
@@ -519,23 +540,24 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media, const
     sbv_patch_disable_prefix_check();
 
     watchdog_stop(); /* o vigia nao age durante a troca de programa */
-    log_info("OPL-SMB: Executando LoadELFFromFile(%s, argc=4 + elf_path)...", elf_path);
-    int ret = LoadELFFromFile(elf_path, 4, argv_exec + 1);
+    log_info("OPL-SMB: Executando %s '%s' %s %s %s...", elf_path, iso, gameid, media, nargs == 5 ? gsm_arg : "(video do jogo)");
+    log_play_save();
+    int ret = LoadELFFromFile(elf_path, nargs, argv_exec + 1);
     if (ret <= 0) {
         log_warn("OPL-SMB: LoadELFFromFile(%s) retornou %d; tentando alternativa/LoadExecPS2...", elf_path, ret);
         char alt_path[330];
         if (strncmp(elf_path, "mass:/", 6) == 0) {
             snprintf(alt_path, sizeof(alt_path), "mass0:/%s", elf_path + 6);
             argv_exec[0] = alt_path;
-            ret = LoadELFFromFile(alt_path, 4, argv_exec + 1);
+            ret = LoadELFFromFile(alt_path, nargs, argv_exec + 1);
         } else if (strncmp(elf_path, "mass0:/", 7) == 0) {
             snprintf(alt_path, sizeof(alt_path), "mass:/%s", elf_path + 7);
             argv_exec[0] = alt_path;
-            ret = LoadELFFromFile(alt_path, 4, argv_exec + 1);
+            ret = LoadELFFromFile(alt_path, nargs, argv_exec + 1);
         }
         if (ret <= 0) {
             sceSifExitRpc();
-            LoadExecPS2(elf_path, 5, argv_exec);
+            LoadExecPS2(elf_path, nargs + 1, argv_exec);
         }
     }
 

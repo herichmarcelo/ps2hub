@@ -107,6 +107,10 @@ está o motor hoje. Depois abre a lista de arquivos.
   procura `POPS.ELF`, `IOPRP252.IMG` e `POPS_IOX.PAK` nessa mesma pasta. O arquivo precisa se chamar `POPSTARTER.ELF`.
 - **Ember.** Ele é procurado primeiro no escolhido com SELECT. Depois, nos caminhos padrão (`SYS-LOAD/ember/ember.elf`,
   `EMBER/ember.elf` e outros). Fonte: `ember_find_elf` em `src/games/ember.c`.
+  - **Pasta dos jogos:** `EMBER/games/<nome do jogo>/`, com o `.cue` e o `.bin` dentro, em qualquer unidade. O Ember 0.81
+    não abre jogos de outro lugar.
+  - **BIOS:** a sua `bios.bin`, de 512 KB, em `SYS-LOAD/ember/`. O HUB copia para a pasta dos jogos.
+  - **Opções:** `EMBER/settings.txt`, que o HUB cria uma vez e não muda mais. `debug: on` mostra os passos na TV.
 - **Na lista de jogos do PS1, △ abre as opções do jogo:**
   - a linha 1 escolhe **POPStarter** ou **Ember**, só para esse jogo;
   - a linha 2 mostra o caminho do executável que vai ser usado;

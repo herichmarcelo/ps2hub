@@ -12,7 +12,7 @@ lugar do disco. O HUB tem dois. Depois que o jogo começa, o HUB já saiu da mem
 | Trapaças (cheats) | **OPL** |
 | Arquivo **`.zso`** | **OPL**, escolhido pelo HUB |
 | Jogo pela **rede** (SMB) | O motor escolhido (**2.1.1-teste**). Até a 2.0.8, sempre o OPL de rede |
-| Modo de vídeo (GSM) definido no HUB | **Neutrino** |
+| Modo de vídeo (GSM) definido no HUB | Os dois, desde a **2.1.4-teste**. Antes, só o Neutrino |
 | Conquistas (em teste) | **Neutrino** |
 | Voltar ao HUB pelos botões | **Neutrino** |
 | Um jogo não abre ou trava num motor | Tente o outro |
@@ -32,7 +32,7 @@ lugar do disco. O HUB tem dois. Depois que o jogo começa, o HUB já saiu da mem
 | ISO | Sim | Sim |
 | ZSO | Não pelo HUB | Sim |
 | Memory card virtual (VMC) | Sim: o HUB cria o arquivo. Só em pendrive e MX4SIO | O HUB passa o nome em `$VMC_0`. O arquivo precisa existir. Não vale na rede |
-| Modo de vídeo do HUB (GSM) | Sim | O HUB não passa essa opção |
+| Modo de vídeo do HUB (GSM) | Sim | Sim, desde a **2.1.4-teste** |
 | Trapaças | Não | Sim, com `CHT/<ID>.cht`. Não vale na rede |
 | Controle USB no jogo | Não | Sim, menos no MX4SIO |
 | Voltar ao HUB com L1+L2+R1+R2+START+SELECT | Sim, **em teste** no SCPH-90001 | O HUB não configura |
@@ -125,13 +125,14 @@ O jogo precisa estar **direto** em `DVD/` ou `CD/`. Numa subpasta, o HUB abre o 
 |---|---|
 | `$EnableCheat`, `$CheatMode` | Trapaças |
 | `$VMC_0` | Nome do memory card virtual |
+| `$GSMSource`, `$EnableGSM`, `$GSMVMode`, `$GSMFIELDFix` | Saída de vídeo, só quando escolhida no HUB |
 | `$EnablePadEmu`, `$PADEMUSource`, `$PadEmuSettings` | Controle USB, só quando há um ligado |
 
 ### Rede (`src/games/opl_smb.c`)
 
 1. O HUB grava no `conf_network.cfg`, ao lado do `OPNPS2LD.ELF`, a rede e o compartilhamento já configurados nele, e os
    perfis do controle USB, se houver um ligado. O arquivo só é gravado quando muda.
-2. Abre `OPNPS2LD.ELF <arquivo> <ID> <CD|DVD> smb`.
+2. Abre `OPNPS2LD.ELF <arquivo> <ID> <CD|DVD> smb`, mais `gsm=<modo>` quando há uma saída de vídeo escolhida.
 3. O lançador mostra uma tela de texto, conecta, confere o arquivo e abre o jogo.
 
 **Atenção:** o `conf_network.cfg` guarda o usuário e a senha do compartilhamento em texto. Apague-o antes de passar o

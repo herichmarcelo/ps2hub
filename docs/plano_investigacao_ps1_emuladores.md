@@ -122,6 +122,20 @@ Os arquivos da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`, BIOS) continuam
 | As trocas de bytes não servem para a versão do arquivo | abrir o `ember.elf` original com o jogo em `games/` | só trocar bytes na versão conhecida |
 | BIOS ausente ou recusada | linhas `Ember: bios.bin` do log | parar e avisar na tela |
 
+## Achados de 2026-12-30 (logs do console e testes no PCSX2)
+
+- **Mega Drive travado, provado no log:** a tela esperava a tarefa das capas, que segurava o cartão de 5 a 9 s por vez
+  procurando capas que não existem. No PCSX2, dez buscas sem capa caíram de 1870 ms para 63 ms. Falta medir no console.
+- **Mega Drive sem capas:** 93 de 211 jogos. As que foram conferidas existem no repositório de capas. **Suspeita:** a
+  mesma trava atrapalhava o download.
+- **Ember:** o console rodava uma versão antiga com bytes trocados, e o log termina na troca de programa. A causa da tela
+  preta não foi provada. A 2.1.4-teste usa o Ember 0.81 original, do jeito que o autor documenta.
+- **Top Gun (SLES, 50 Hz):** no PCSX2 abre pelo OPL da rede, com e sem 576p forçado. **Suspeita** no console: o adaptador
+  não aceita 576i.
+- **WonderSwan:** o jogo do teste tem 8 MB. **Suspeita:** falta de memória. Para provar, abrir um jogo de até 2 MB.
+- **Abrir sem copiar:** o núcleo lê pendrive e MX4SIO. Para MMCE ou SMB seria preciso recompilar os núcleos do RetroArch
+  com o driver `mmceman` ou o de rede.
+
 ## Ordem sugerida
 
 1. Fase 0, no console: é o que separa as suspeitas.

@@ -4,6 +4,24 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.4-teste] - 2026-12-30
+
+Versão de teste, com tudo da 2.1.3-teste. Conferida só no PCSX2, que não tem MMCE.
+
+### Novo
+- **Ember 0.81**, de Gageformer, sem nenhuma mudança: https://github.com/Gageformer/Ember. Até a 2.1.3 o HUB trocava
+  bytes do `ember.elf`, o que a licença dele não permite.
+- **Os jogos do Ember ficam em `EMBER/games/<nome do jogo>/`**, no pendrive, MMCE ou MX4SIO, com o `.cue` e o `.bin`. É a
+  organização que o Ember exige. Um jogo em outra pasta mostra na tela para onde mover.
+- O HUB cria o `settings.txt` do Ember se ele não existir: 480p se o menu do HUB estiver em modo progressivo, e a opção
+  **Exit Game** voltando ao HUB.
+- **A Saída de Vídeo (GSM) do HUB vale também no OPL**, inclusive pela rede. Antes só valia no Neutrino.
+- `partidas.txt`, ao lado do `launcher.log`: guarda o registro de cada jogo aberto, mesmo depois de religar o console.
+
+### Corrigido
+- Tela travada em consoles com muitos jogos sem capa: a procura abria centenas de nomes de arquivo por jogo. Agora lê a
+  lista de cada pasta uma vez.
+
 ## [2.1.3-teste] - 2026-12-30
 
 Versão de teste, com tudo da 2.1.2-teste. Conferida só no PCSX2: o ganho de tempo no console ainda não foi medido.

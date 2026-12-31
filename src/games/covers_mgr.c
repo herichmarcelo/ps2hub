@@ -648,6 +648,95 @@ void covers_migrate_emu_pngs(void)
  * travas do SIO2 e do fileXio e travava o HUB (foto do vigia, 1.0.83). */
 static volatile int s_covers_stop = 0;
 
+/* ─── Imagens de cada pasta, lidas uma vez ──────────────────────────────────
+ * Ate a 2.1.3 cada jogo sem capa tentava abrir centenas de nomes por pasta. No MMCE eram 5 a 9 segundos por jogo com
+ * a trava do SIO2 presa, e a tela de jogos ficava parada mais de 30 s (vigia do console, 2.1.2-teste). */
+#define IMG_DIRS 48
+typedef struct {
+    char path[128];
+    char *names; /* nomes seguidos, cada um com seu \0; NULL = pasta que nao existe ou sem imagem */
+    size_t len;
+} ImgDir;
+static ImgDir s_img_dirs[IMG_DIRS];
+static int s_img_n = 0, s_img_next = 0, s_img_lock = -1;
+static volatile int s_img_stale = 0;
+
+/* Nova imagem gravada, FTP ou entrada na tela: as pastas sao lidas de novo no proximo pedido */
+static void img_dirs_forget(void) { s_img_stale = 1; }
+
+static int img_ext_rank(const char *name)
+{
+    static const char *const e[] = { ".png", ".jpg", ".jpeg" };
+    const char *dot = strrchr(name, '.');
+    for (int i = 0; dot && i < 3; i++)
+        if (strcasecmp(dot, e[i]) == 0) return i;
+    return -1;
+}
+
+/* 0 = leitura interrompida (jogo abrindo): nao vale como lista da pasta */
+static int img_dir_read(ImgDir *d, const char *path)
+{
+    size_t cap = 0;
+    snprintf(d->path, sizeof(d->path), "%s", path);
+    d->names = NULL;
+    d->len = 0;
+    DIR *dp = opendir(path);
+    if (!dp) return 1;
+    struct dirent *de;
+    while (!s_covers_stop && (de = readdir(dp)) != NULL) {
+        if (de->d_name[0] == '.' || img_ext_rank(de->d_name) < 0) continue;
+        size_t n = strlen(de->d_name) + 1;
+        if (d->len + n > cap) {
+            char *g = (char *)realloc(d->names, cap + 4096);
+            if (!g) break;
+            d->names = g;
+            cap += 4096;
+        }
+        memcpy(d->names + d->len, de->d_name, n);
+        d->len += n;
+    }
+    closedir(dp);
+    return !s_covers_stop;
+}
+
+/* Primeiro candidato (na ordem) que tem imagem na pasta, sem diferenca de maiusculas; png antes de jpg. */
+static int img_dir_find(const char *path, const char *const *cand, int ncand, char *out, size_t n)
+{
+    int found = 0;
+    if (s_img_lock >= 0) WaitSema(s_img_lock);
+    if (s_img_stale) {
+        s_img_stale = 0;
+        for (int i = 0; i < s_img_n; i++) free(s_img_dirs[i].names);
+        s_img_n = s_img_next = 0;
+    }
+    ImgDir *d = NULL;
+    for (int i = 0; i < s_img_n && !d; i++)
+        if (strncmp(s_img_dirs[i].path, path, sizeof(d->path) - 1) == 0) d = &s_img_dirs[i];
+    if (!d) {
+        if (s_img_n < IMG_DIRS) d = &s_img_dirs[s_img_n++];
+        else {
+            d = &s_img_dirs[s_img_next];
+            s_img_next = (s_img_next + 1) % IMG_DIRS;
+            free(d->names);
+        }
+        if (!img_dir_read(d, path)) d->path[0] = '\0';
+    }
+    for (int c = 0; c < ncand && !found; c++) {
+        size_t cl = strlen(cand[c]);
+        int best = 99;
+        for (const char *p = d->names; p && p < d->names + d->len; p += strlen(p) + 1) {
+            if (strncasecmp(p, cand[c], cl) != 0 || p[cl] != '.' || strchr(p + cl + 1, '.')) continue;
+            int r = img_ext_rank(p);
+            if (r < 0 || r >= best) continue;
+            best = r;
+            snprintf(out, n, "%s", p);
+            found = 1;
+        }
+    }
+    if (s_img_lock >= 0) SignalSema(s_img_lock);
+    return found;
+}
+
 /* ─── Localização Universal de Arquivos de Capa (.jpg / .png) ──────────────── */
 
 static FILE *covers_find_file(const char *serial, char *out_found_path, size_t max_out)
@@ -658,8 +747,6 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
     int has_smb1 = (smb_manager_is_connected() && cfg && cfg->smb_proto == 1);
     const char *roots[10];
     build_cover_roots(roots, 10, 1, has_smb1);
-
-    const char *exts[] = { "png", "jpg", "jpeg", "PNG", "JPG", "JPEG", NULL };
 
     /* 1. Separa chave composta se houver separador '|' (ex: "ID|STEM" ou "SCES_538.16|Sly 3") */
     char part1[96] = "";
@@ -861,81 +948,17 @@ static FILE *covers_find_file(const char *serial, char *out_found_path, size_t m
         }
     }
 
-    FILE *f = NULL;
-
-    /* 1. Busca rápida direta por fopen (somente em pastas que existem) */
-    for (int d = 0; d < dir_count && !f && !s_covers_stop; d++) {
-        DIR *chk = opendir(dir_sub[d]);
-        if (!chk) {
-            dir_sub[d][0] = '\0';
-            continue;
-        }
-        closedir(chk);
-        for (int c = 0; c < cand_count && !f && !s_covers_stop; c++) {
-            for (int ex = 0; exts[ex] && !f && !s_covers_stop; ex++) {
-                char test_path[512];
-                snprintf(test_path, sizeof(test_path), "%s/%s.%s", dir_sub[d], candidates[c], exts[ex]);
-                f = fopen(test_path, "rb");
-                if (f) {
-                    if (out_found_path && max_out > 0) {
-                        strncpy(out_found_path, test_path, max_out - 1);
-                        out_found_path[max_out - 1] = '\0';
-                    }
-                    return f;
-                }
-            }
-        }
+    for (int d = 0; d < dir_count && !s_covers_stop; d++) {
+        char name[192];
+        if (!img_dir_find(dir_sub[d], candidates, cand_count, name, sizeof(name))) continue;
+        char path[600];
+        snprintf(path, sizeof(path), "%s/%s", dir_sub[d], name);
+        FILE *f = fopen(path, "rb");
+        if (!f) continue;
+        if (out_found_path && max_out > 0) snprintf(out_found_path, max_out, "%s", path);
+        return f;
     }
-
-    /* 2. Fallback case-insensitive via opendir */
-    for (int d = 0; d < dir_count && !f && !s_covers_stop; d++) {
-        if (!dir_sub[d][0]) continue;
-        DIR *dp = opendir(dir_sub[d]);
-        if (!dp) continue;
-
-        struct dirent *de;
-        while (!s_covers_stop && (de = readdir(dp)) != NULL && !f) {
-            if (de->d_name[0] == '.') continue;
-            size_t nlen = strlen(de->d_name);
-            if (nlen < 5) continue;
-
-            const char *fdot = strrchr(de->d_name, '.');
-            if (!fdot) continue;
-            const char *fext = fdot + 1;
-
-            int ext_match = 0;
-            for (int ex = 0; exts[ex]; ex++) {
-                if (strcasecmp(fext, exts[ex]) == 0) { ext_match = 1; break; }
-            }
-            if (!ext_match) continue;
-
-            /* Base do arquivo sem extensão */
-            char base[160];
-            size_t blen = (size_t)(fdot - de->d_name);
-            if (blen >= sizeof(base)) blen = sizeof(base) - 1;
-            strncpy(base, de->d_name, blen);
-            base[blen] = '\0';
-
-            /* Compara com candidates case-insensitively */
-            for (int c = 0; c < cand_count; c++) {
-                if (strcasecmp(base, candidates[c]) == 0) {
-                    char full_found[512];
-                    snprintf(full_found, sizeof(full_found), "%s/%s", dir_sub[d], de->d_name);
-                    f = fopen(full_found, "rb");
-                    if (f) {
-                        if (out_found_path && max_out > 0) {
-                            strncpy(out_found_path, full_found, max_out - 1);
-                            out_found_path[max_out - 1] = '\0';
-                        }
-                        break;
-                    }
-                }
-            }
-        }
-        closedir(dp);
-    }
-
-    return f;
+    return NULL;
 }
 
 /* ─── Checagem de Capas Existentes (.jpg, .png e .c16) ────────────────────── */
@@ -1051,6 +1074,7 @@ int covers_save_png(const char *root, const char *serial, const void *data, size
         fclose(f);
         if (written == len) {
             log_info("covers_mgr: Capa salva: %s (%u bytes)", path, (unsigned)len);
+            img_dirs_forget();
             s_covers_rev++;
             return 1;
         }
@@ -1078,6 +1102,7 @@ int covers_save_emu_png(const char *cover_dir, const char *name, const void *dat
         fclose(f);
         if (written == len) {
             log_info("covers_mgr: Capa de emulador salva: %s (%u bytes)", path, (unsigned)len);
+            img_dirs_forget();
             s_covers_rev++;
             return 1;
         }
@@ -1898,6 +1923,7 @@ void covers_mgr_init(void)
     ee_sema_t lock = { .init_count = 1, .max_count = 1 };
     s_cover_lock = CreateSema(&lock);
     s_boxart_lock = CreateSema(&lock);
+    s_img_lock = CreateSema(&lock);
 
     cover_loader_start();
 
@@ -2272,6 +2298,7 @@ static void emu_session_failed_add(const char *console, const char *stem)
 
 void covers_emu_session_clear(const char *console_id)
 {
+    img_dirs_forget();
     if (!console_id || !console_id[0]) {
         s_emu_session_failure_count = 0;
         return;

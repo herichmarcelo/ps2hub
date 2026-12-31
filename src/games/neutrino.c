@@ -1019,6 +1019,16 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         }
     }
 
+    /* Saida de video do HUB (geral ou do jogo). Desligada no HUB, vale a que a pessoa fez no proprio OPL. */
+    GsmGameSetting game_gsm;
+    GsmSetting eff_gsm;
+    const LauncherConfig *lcfg = ini_get();
+    gsm_game_load(game->game_id[0] ? game->game_id : game->filename, &game_gsm);
+    gsm_resolve(lcfg ? &lcfg->gsm_global : NULL, &game_gsm, &eff_gsm);
+    int opl_field = 0;
+    int opl_vmode = gsm_opl_mode(&eff_gsm, gsm_id_is_pal(game->game_id), &opl_field);
+    if (opl_vmode < 0 && game_gsm.video == GSM_OVR_OFF) opl_vmode = 100; /* desligado de proposito para este jogo */
+
     /* Reescreve CFG/<ID>.cfg preservando chaves não gerenciadas */
     FILE *out_cfg = fopen(cfg_path, "w");
     if (out_cfg) {
@@ -1029,6 +1039,8 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
                 if (strncasecmp(line, "$EnableCheat", 12) != 0 &&
                     strncasecmp(line, "$CheatMode", 10) != 0 &&
                     strncasecmp(line, "$VMC_0", 6) != 0 &&
+                    !(opl_vmode >= 0 && (strncasecmp(line, "$GSMSource", 10) == 0 || strncasecmp(line, "$EnableGSM", 10) == 0 ||
+                                         strncasecmp(line, "$GSMVMode", 9) == 0 || strncasecmp(line, "$GSMFIELDFix", 12) == 0)) &&
                     strncasecmp(line, "$EnablePadEmu", 13) != 0 &&
                     strncasecmp(line, "$PADEMUSource", 13) != 0 &&
                     strncasecmp(line, "$PadEmuSettings", 15) != 0) {
@@ -1045,6 +1057,12 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
         fprintf(out_cfg, "$CheatMode=0\n");
         if (use_vmc && vmc_name[0]) {
             fprintf(out_cfg, "$VMC_0=%s\n", vmc_name);
+        }
+        if (opl_vmode == 100) {
+            fprintf(out_cfg, "$GSMSource=1\n$EnableGSM=0\n");
+        } else if (opl_vmode >= 0) {
+            fprintf(out_cfg, "$GSMSource=1\n$EnableGSM=1\n$GSMVMode=%d\n$GSMFIELDFix=%d\n", opl_vmode, opl_field);
+            log_info("OPL: saida de video forcada, modo %d (field %d)", opl_vmode, opl_field);
         }
         if (pademu_en) {
             fprintf(out_cfg, "$EnablePadEmu=1\n");
@@ -1119,6 +1137,7 @@ int opl_launch(const GameItem *game, const GameConfig *cfg)
     /* OPL requer inicialização limpa de IOP (não compatível com run_loader/IOP preservado). */
     watchdog_stop(); /* o vigia nao age durante a troca de programa */
     log_info("OPL: Executando LoadELFFromFile com %s...", elf_path);
+    log_play_save();
     /* LoadELFFromFile e LoadExecPS2 poem o caminho como argv[0] sozinhos: vai so argv_clean + 1 */
     /* Sem sceSifExitRpc() aqui: LoadELFFromFile ainda le o arquivo pelo IOP. Ate a 1.0.86 a chamada vinha antes
      * e o console parava em "INICIANDO COM OPL..." (docs/sources.md, "Abertura de jogos e programas"). */

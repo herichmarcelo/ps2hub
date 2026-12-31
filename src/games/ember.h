@@ -7,13 +7,13 @@
 extern "C" {
 #endif
 
-/* Localiza o executável ember.elf (ou launcher.elf) nos diretórios do sistema */
+/* Localiza o executável ember.elf nos diretórios do sistema */
 int ember_find_elf(char *out_path, int max_len);
 
 /* Retorna 1 se o motor Ember está disponível em disco/USB, 0 caso contrário */
 int ember_is_available(void);
 
-/* Inicia o jogo de PlayStation 1 usando o motor Ember */
+/* Inicia o jogo de PlayStation 1 usando o motor Ember. Retorna 1 se nao abriu e ja avisou na tela, -1 em outra falha. */
 int ember_launch(const GameItem *game);
 
 #ifdef __cplusplus

@@ -1,7 +1,8 @@
 # Mudanças do PS2 HUB nos programas do OPL
 
 O pacote do PS2 HUB leva dois programas feitos a partir do OPL. Estes arquivos têm todas as mudanças, para quem quiser ver
-ou compilar. Valem para a 2.0.6. Licença dos dois: AFL 3.0, a mesma dos originais.
+ou compilar. Valem para a 2.1.4-teste (na 2.0.6, o `OPNPS2LD.ELF` não tinha o argumento
+`gsm=`). Licença dos dois: AFL 3.0, a mesma dos originais.
 
 | Programa | Projeto de origem | Versão de origem | Mudanças |
 |---|---|---|---|

@@ -1051,7 +1051,7 @@ void games_update(float dt)
                         snprintf(s_error_msg3,  sizeof(s_error_msg3),  "Copie o Ember para SYS-LOAD/ember.");
                         return;
                     }
-                    if (ember_launch(g) != 0) {
+                    if (ember_launch(g) < 0) {
                         s_error_modal_open = 1;
                         sound_play(SFX_EDGE, 80);
                         snprintf(s_error_title, sizeof(s_error_title), "%s", "Erro ao Iniciar");

@@ -7,10 +7,13 @@
 
 extern unsigned char loader_elf[];
 
+void log_play_save(void) __attribute__((weak));
 void watchdog_stop(void) __attribute__((weak)); /* so existe no launcher.elf, nao no boot.elf */
 
 void run_loader(int argc, char *argv[])
 {
+    if (log_play_save)
+        log_play_save();
     if (watchdog_stop)
         watchdog_stop(); /* o vigia nao age durante a troca de programa */
     const u8 *e = loader_elf;
