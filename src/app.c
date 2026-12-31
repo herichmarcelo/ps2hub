@@ -371,6 +371,7 @@ void app_tick(float dt) {
     log_info("App: HDD transitou para READY! Disparando games_scan_hdd_only() "
              "na thread principal...");
     games_scan_hdd_only();
+    emu_manager_storage_changed();
     LauncherConfig *c = ini_get();
     if (c && c->cover_download) {
       covers_emu_session_clear(NULL);
@@ -386,6 +387,7 @@ void app_tick(float dt) {
     log_info("App: SMB transitou para CONNECTED! Disparando "
              "games_scan_smb_only() na thread principal...");
     games_scan_smb_only();
+    emu_manager_storage_changed();
     LauncherConfig *c = ini_get();
     if (c && c->cover_download) {
       covers_emu_session_clear(NULL);

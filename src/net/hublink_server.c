@@ -1497,12 +1497,8 @@ static void route_library(Req *r, Out *o)
     for (int i = 0; i < nc && !o->err; i++) {
         const EmuConsole *c = emu_get_console(i);
         if (!c || !c->is_available) continue;
-        const char *dir = c->roms_dir[0] ? c->roms_dir : c->dir_path;
         l.n = 0;
-        int bus = sio2_path_uses_bus(dir);
-        if (bus) sio2_lock();
-        emu_for_each_rom_console_dir(c->id, lib_cb, &l);
-        if (bus) sio2_unlock();
+        emu_for_each_rom_console_dir(c->id, lib_cb, &l); /* pega a trava do SIO2 la dentro */
         if (l.n == 0) continue;
         out_str(o, firstc ? "{\"id\":" : ",{\"id\":");
         firstc = 0;

@@ -1571,8 +1571,11 @@ void games_draw(void)
 
         const char *dev_lbl = "USB";
         if (s_games_mode == GAMES_MODE_EMU) {
-            dev_lbl = emu_get_console_name(s_emu_console_id);
-        } else {
+            bx = tag(bx, emu_get_console_name(s_emu_console_id), UI_USB_18,
+                     is_dbz ? 0xE83020 : ACID,
+                     is_dbz ? 0xF23A2A : ACID, 0);
+        }
+        {
             if (sel_game->device == DEV_MX4SIO) dev_lbl = "MX4SIO";
             else if (sel_game->device == DEV_HDD) dev_lbl = "HDD";
             else if (sel_game->device == DEV_HOST) dev_lbl = "HOST";

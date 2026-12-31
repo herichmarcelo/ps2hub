@@ -90,6 +90,9 @@ int hdd_manager_format_disk(void);
 /* Monta uma partição específica no ponto de montagem (somente se READY) */
 int hdd_manager_mount(const char *mountpoint, const char *partition_path);
 
+/* Particao montada em "pfsN:" (ex: "hdd0:__common"), ou "" */
+const char *hdd_manager_mounted_at(const char *mountpoint);
+
 /* Desmonta o ponto de montagem especificado (ex: "pfs0:") */
 int hdd_manager_umount(const char *mountpoint);
 

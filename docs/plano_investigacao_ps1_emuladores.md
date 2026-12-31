@@ -24,7 +24,17 @@ tem MMCE, então lá tudo vem do pendrive. Isso combina com "funciona no PCSX2 e
 - **Fato:** o POPSTARTER só procura o jogo em `mass:/POPS/` e `mass:/POPS0/` a `POPS9/` (`docs/sources.md:113`).
 - **Fato:** o usuário tem jogos nos quatro lugares: MMCE, MX4SIO, pendrive e rede (SMB) (resposta de 2026-12-30).
 
-### O que o HUB procura hoje (lido no código)
+- **Pedido do usuário (2026-12-30):** hoje os jogos dele estão no MMCE, mas o HUB deve funcionar com eles em qualquer
+  unidade, inclusive no HD interno do PS2 Fat.
+
+### Feito na 2.1.2-teste
+
+A lista das cinco unidades e a abertura do núcleo do RetroArch de qualquer uma (itens 1 e 2 da proposta abaixo).
+No PCSX2, com um programa que segue a mesma ordem de drivers do RetroArch, o jogo abriu do pendrive, da rede, do HD com o
+executável no pendrive e do HD com o executável no HD. A cópia a partir do MMCE foi imitada com um arquivo do pendrive.
+**Falta:** um núcleo de verdade no console, o MMCE e o MX4SIO reais.
+
+### O que o HUB procurava até a 2.1.1-teste (lido no código)
 
 - **Fato:** se existe `EMULADORES/` com algum console no MMCE, o HUB para ali e **ignora o pendrive**
   (`src/games/emu_manager.c`, `emu_manager_init`, `r == 0`). O executável do emulador também vem primeiro do MMCE

@@ -492,6 +492,7 @@ static int download_file(const char *smb_rel_path, const char *dest_local_path, 
         return -2;
     }
 
+    int bad = 0;
     if (cfg->smb_proto == 0) {
         /* SMB2 / SMB3 moderno via libsmb2 */
         if (!s_smb2_ctx) {
@@ -520,13 +521,14 @@ static int download_file(const char *smb_rel_path, const char *dest_local_path, 
         size_t done = 0;
         int nread = 0;
         while ((nread = smb2_read(s_smb2_ctx, fh, chunk, 32768)) > 0) {
-            fwrite(chunk, 1, nread, fout);
+            if (fwrite(chunk, 1, nread, fout) != (size_t)nread) { bad = 1; break; }
             done += nread;
             if (progress_cb) {
                 progress_cb(done, total_size);
             }
         }
         smb2_close(s_smb2_ctx, fh);
+        if (nread < 0 || (total_size && done != total_size)) bad = 1;
     } else {
         /* SMB1 legado via fileXio/libcglue */
         char smb_path[300];
@@ -547,17 +549,23 @@ static int download_file(const char *smb_rel_path, const char *dest_local_path, 
         size_t done = 0;
         size_t nread = 0;
         while ((nread = fread(chunk, 1, 32768, fin)) > 0) {
-            fwrite(chunk, 1, nread, fout);
+            if (fwrite(chunk, 1, nread, fout) != nread) { bad = 1; break; }
             done += nread;
             if (progress_cb) {
                 progress_cb(done, total_size);
             }
         }
         fclose(fin);
+        if (done != total_size) bad = 1;
     }
 
-    fclose(fout);
+    if (fclose(fout) != 0) bad = 1;
     free(chunk);
+    if (bad) { /* disco cheio, ou a rede caiu no meio */
+        log_error("SMB: copia incompleta de '%s' para '%s'", clean, dest_local_path);
+        remove(dest_local_path);
+        return -5;
+    }
     log_info("SMB: Download de '%s' concluido com sucesso em '%s'", clean, dest_local_path);
     return 0;
 }

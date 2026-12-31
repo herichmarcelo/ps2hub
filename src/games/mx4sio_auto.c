@@ -1,5 +1,6 @@
 #include "games/mx4sio_auto.h"
 #include "games/covers_mgr.h"
+#include "games/emu_manager.h"
 #include "games/scan.h"
 #include "gfx/gfx.h"
 #include "irx/irx_modules.h"
@@ -81,6 +82,7 @@ static void scan_card(void)
 {
     watchdog_step_main("MX4SIO: lendo os jogos do cartao");
     games_scan_mx4sio_only();
+    emu_manager_storage_changed();
     LauncherConfig *c = ini_get();
     if (c && c->cover_download && !g_games_diag) {
         covers_emu_session_clear(NULL);

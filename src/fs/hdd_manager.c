@@ -809,6 +809,12 @@ int hdd_manager_mount(const char *mountpoint, const char *partition_path)
     return mount_internal(mountpoint, partition_path);
 }
 
+const char *hdd_manager_mounted_at(const char *mountpoint)
+{
+    int idx = get_pfs_index(mountpoint);
+    return (idx >= 0 && s_pfs_mounted[idx]) ? s_pfs_target[idx] : "";
+}
+
 int hdd_manager_umount(const char *mountpoint)
 {
     if (!mountpoint)

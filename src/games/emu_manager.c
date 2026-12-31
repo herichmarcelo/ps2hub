@@ -20,6 +20,10 @@
 #include "input/pad.h"
 #include "net/net_manager.h"
 #include "net/smb_manager.h"
+#include "fs/hdd_manager.h"
+#include "irx/irx_modules.h"
+#include "games/scan.h"
+#include "util/watchdog.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +35,8 @@
 #include <sys/stat.h>
 #include <kernel.h>
 #include <loadfile.h>
+#define NEWLIB_PORT_AWARE
+#include <fileXio_rpc.h>
 
 static EmuConsole s_consoles[MAX_EMU_CONSOLES];
 static int        s_console_count = 0;
@@ -42,17 +48,107 @@ static volatile int s_boot_roms = 0;
 int emu_boot_rom_total(void) { return s_boot_roms; }
 static char       s_loaded_console[32] = {0};
 
-/* Raízes de busca para dispositivos de armazenamento */
-static const char *s_search_roots[] = {
-    "mmce0:/",
-    "mass:/",
-    "mass0:/",
+/* Pastas de ROMs de cada console: a mesma EMULADORES/<ID> pode existir em varias unidades. A primeira e
+ * s_consoles[i].roms_dir. */
+#define EMU_MAX_LOCS 12
+static char s_locs[MAX_EMU_CONSOLES][EMU_MAX_LOCS][128];
+static int  s_loc_count[MAX_EMU_CONSOLES];
+
+static volatile int s_dirty = 0; /* uma unidade apareceu depois da ultima varredura */
+
+/* Unidades que respondem agora, na ordem de preferencia. "mass:" e "mass0:" sao a mesma: so uma entra. */
+#define EMU_MAX_ROOTS 12
+typedef char EmuRoot[16];
+
+#define SIO2_CALL(bus, expr) do { if (bus) sio2_lock(); expr; if (bus) sio2_unlock(); } while (0)
+
+static int dir_exists(const char *path)
+{
+    int bus = sio2_path_uses_bus(path);
+    DIR *d;
+    SIO2_CALL(bus, d = opendir(path));
+    if (!d) return 0;
+    SIO2_CALL(bus, closedir(d));
+    return 1;
+}
+
+static int emu_roots(EmuRoot *out)
+{
+    int n = 0;
+    strcpy(out[n++], "mmce0:/");
+    if (mmce_is_loaded() && mmce1_allowed()) strcpy(out[n++], "mmce1:/");
+    strcpy(out[n++], dir_exists("mass:/") ? "mass:/" : "mass0:/");
+    for (int u = 1; u <= 3; u++) snprintf(out[n++], sizeof(EmuRoot), "mass%d:/", u);
+    if (hdd_manager_get_state() == HDD_STATE_READY) {
+        strcpy(out[n++], "pfs1:/"); /* hdd0:+OPL */
+        strcpy(out[n++], "pfs0:/"); /* hdd0:__common */
+    }
 #ifdef DEBUG_BUILD
-    "debug/",
+    strcpy(out[n++], "debug/");
 #endif
-    "./",
-    NULL
-};
+    return n;
+}
+
+static GameDevice path_device(const char *path)
+{
+    if (strncmp(path, "smb:", 4) == 0) return DEV_SMB;
+    if (strncmp(path, "pfs", 3) == 0) return DEV_HDD;
+    if (strncmp(path, "mmce", 4) == 0) return DEV_MMCE;
+    if (strncmp(path, "mc0:", 4) == 0 || strncmp(path, "mc1:", 4) == 0) return DEV_OTHER;
+    if (strncmp(path, "mass", 4) == 0) return sio2_path_uses_bus(path) ? DEV_MX4SIO : DEV_USB;
+    return DEV_HOST;
+}
+
+/* ─── Listagem de pasta, local ou da rede ─────────────────────────────────── */
+
+typedef struct { char name[159]; char is_dir; } DirEnt;
+typedef struct { DirEnt *v; int n, cap; } DirList;
+
+static void dl_add(const char *name, uint64_t size, int is_dir, void *ud)
+{
+    (void)size;
+    DirList *l = (DirList *)ud;
+    if (name[0] == '.' || strlen(name) >= sizeof(l->v[0].name)) return;
+    if (l->n == l->cap) {
+        int cap = l->cap ? l->cap * 2 : 32;
+        DirEnt *v = (DirEnt *)realloc(l->v, cap * sizeof(DirEnt));
+        if (!v) return;
+        l->v = v;
+        l->cap = cap;
+    }
+    strcpy(l->v[l->n].name, name);
+    l->v[l->n++].is_dir = (char)is_dir;
+}
+
+/* dir sem '/' no fim. Quem chama libera l->v. */
+static void dl_read(const char *dir, DirList *l)
+{
+    memset(l, 0, sizeof(*l));
+    if (strncmp(dir, "smb:", 4) == 0) {
+        if (smb_manager_is_connected()) smb_manager_list_dir(dir, dl_add, l);
+        return;
+    }
+    int bus = sio2_path_uses_bus(dir);
+    DIR *d;
+    SIO2_CALL(bus, d = opendir(dir));
+    if (!d) return;
+    for (;;) {
+        struct dirent *de;
+        SIO2_CALL(bus, de = readdir(d));
+        if (!de) break;
+        int is_dir = de->d_type == DT_DIR;
+        if (de->d_type == DT_UNKNOWN && !strrchr(de->d_name, '.')) {
+            char sub[400];
+            struct stat st;
+            int r;
+            snprintf(sub, sizeof(sub), "%s/%s", dir, de->d_name);
+            SIO2_CALL(bus, r = stat(sub, &st));
+            is_dir = r == 0 && S_ISDIR(st.st_mode);
+        }
+        dl_add(de->d_name, 0, is_dir, l);
+    }
+    SIO2_CALL(bus, closedir(d));
+}
 
 /* Tabela embutida padrão de consoles */
 static const EmuConsole s_builtin_consoles[] = {
@@ -233,13 +329,17 @@ static int contains_str_ci(const char *haystack, const char *needle)
 
 static int find_motor_in_dir(const char *dir_path, char *out_elf, size_t max_len)
 {
-    DIR *d = opendir(dir_path);
+    int bus = sio2_path_uses_bus(dir_path);
+    DIR *d;
+    SIO2_CALL(bus, d = opendir(dir_path));
     if (!d) return -1;
 
     struct dirent *de;
     int found = -1;
 
-    while ((de = readdir(d)) != NULL) {
+    for (;;) {
+        SIO2_CALL(bus, de = readdir(d));
+        if (!de) break;
         if (de->d_name[0] == '.') continue;
         /* POPS.ELF é o núcleo interno do emulador; nunca é o executável lançador */
         if (strcasecmp(de->d_name, "pops.elf") == 0) continue;
@@ -261,7 +361,7 @@ static int find_motor_in_dir(const char *dir_path, char *out_elf, size_t max_len
         }
     }
 
-    closedir(d);
+    SIO2_CALL(bus, closedir(d));
     return found;
 }
 
@@ -287,9 +387,12 @@ static int resolve_motor_elf(const char *motor_spec, char *out_elf, size_t max_l
     }
 
     /* Testa cada raiz de busca conhecida */
-    for (int r = 0; s_search_roots[r] != NULL; r++) {
+    EmuRoot roots[EMU_MAX_ROOTS];
+    int nroots = emu_roots(roots);
+    strcpy(roots[nroots++], "./");
+    for (int r = 0; r < nroots; r++) {
         char test_dir[320];
-        const char *root = s_search_roots[r];
+        const char *root = roots[r];
         size_t rlen = strlen(root);
 
         if (rlen > 0 && root[rlen - 1] == '/') {
@@ -347,11 +450,39 @@ static int emu_motor_from_ini(const char *id, char *out, size_t n)
     return 1;
 }
 
+static void add_location(int i, const char *dir)
+{
+    if (s_loc_count[i] >= EMU_MAX_LOCS || strlen(dir) >= sizeof(s_locs[i][0])) return;
+    for (int k = 0; k < s_loc_count[i]; k++)
+        if (strcasecmp(s_locs[i][k], dir) == 0) return;
+    strcpy(s_locs[i][s_loc_count[i]++], dir);
+}
+
+/* Subpasta das ROMs (ROMS ou ROM, em qualquer caixa); sem ela, a propria pasta do console */
+static void find_roms_dir(const char *full_dir, char *out, size_t n)
+{
+    DirList l;
+    int rom = -1, roms = -1;
+    dl_read(full_dir, &l);
+    for (int i = 0; i < l.n; i++) {
+        if (strcasecmp(l.v[i].name, "ROMS") == 0) roms = i;
+        else if (strcasecmp(l.v[i].name, "ROM") == 0) rom = i;
+    }
+    if (roms < 0) roms = rom;
+    if (roms >= 0) snprintf(out, n, "%s/%s", full_dir, l.v[roms].name);
+    else snprintf(out, n, "%s", full_dir);
+    free(l.v);
+}
+
 static void check_and_add_console(const char *id, const char *name, const char *exts, const char *motor, const char *full_dir)
 {
+    char roms[256];
+    find_roms_dir(full_dir, roms, sizeof(roms));
     for (int i = 0; i < s_console_count; i++) {
-        if (strcasecmp(s_consoles[i].id, id) == 0)
-            return; /* Já registrado */
+        if (strcasecmp(s_consoles[i].id, id) == 0) {
+            add_location(i, roms); /* o mesmo console em outra unidade */
+            return;
+        }
     }
 
     if (s_console_count >= MAX_EMU_CONSOLES) return;
@@ -364,32 +495,15 @@ static void check_and_add_console(const char *id, const char *name, const char *
     strncpy(c->exts, exts, sizeof(c->exts) - 1);
     strncpy(c->motor_spec, motor, sizeof(c->motor_spec) - 1);
     strncpy(c->dir_path, full_dir, sizeof(c->dir_path) - 1);
+    strncpy(c->roms_dir, roms, sizeof(c->roms_dir) - 1);
+    s_loc_count[s_console_count] = 0;
+    add_location(s_console_count, roms);
 
-    /* Define subpastas padronizadas ROMS/ e COVER/ */
-    char test_roms[320];
-    snprintf(test_roms, sizeof(test_roms), "%s/ROMS", full_dir);
-    DIR *d_roms = opendir(test_roms);
-    if (d_roms) {
-        closedir(d_roms);
-        strncpy(c->roms_dir, test_roms, sizeof(c->roms_dir) - 1);
-    } else {
-        snprintf(test_roms, sizeof(test_roms), "%s/roms", full_dir);
-        d_roms = opendir(test_roms);
-        if (d_roms) {
-            closedir(d_roms);
-            strncpy(c->roms_dir, test_roms, sizeof(c->roms_dir) - 1);
-        } else {
-            snprintf(test_roms, sizeof(test_roms), "%s/ROM", full_dir);
-            d_roms = opendir(test_roms);
-            if (d_roms) {
-                closedir(d_roms);
-                strncpy(c->roms_dir, test_roms, sizeof(c->roms_dir) - 1);
-            } else {
-                strncpy(c->roms_dir, full_dir, sizeof(c->roms_dir) - 1);
-            }
-        }
-    }
-    snprintf(c->cover_dir, sizeof(c->cover_dir), "%s/COVER", full_dir);
+    /* O HUB nao grava na rede: console que so existe la guarda as capas no pendrive */
+    if (path_device(full_dir) == DEV_SMB)
+        snprintf(c->cover_dir, sizeof(c->cover_dir), "mass:/EMULADORES/%s/COVER", id);
+    else
+        snprintf(c->cover_dir, sizeof(c->cover_dir), "%s/COVER", full_dir);
 
     /* Tenta resolver o motor ELF */
     if (strcasecmp(id, "POPS") == 0 || strcasecmp(id, "PS1") == 0) {
@@ -453,7 +567,97 @@ static void parse_sistema_ini(const char *ini_path, char *out_name, size_t n_len
     fclose(f);
 }
 
-static int count_roms_quick(const char *dir_path, const char *exts, int depth);
+/* Chama fn para cada ROM de dir (com '/' no fim) e das subpastas de primeiro nivel. fn devolve 0 para parar. */
+typedef int (*RomFn)(const EmuConsole *c, const char *dir, const char *file, void *ud);
+
+static int walk_dir(const EmuConsole *c, const char *dir, int depth, RomFn fn, void *ud)
+{
+    char base[256], with_slash[260];
+    snprintf(base, sizeof(base), "%s", dir);
+    size_t len = strlen(base);
+    if (len > 0 && base[len - 1] == '/' && (len < 2 || base[len - 2] != ':')) base[len - 1] = '\0';
+    snprintf(with_slash, sizeof(with_slash), "%s%s", base, base[0] && base[strlen(base) - 1] == '/' ? "" : "/");
+
+    int is_pops = strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0;
+    int go = 1;
+    DirList l;
+    dl_read(base, &l);
+    for (int i = 0; i < l.n && go; i++) {
+        const char *name = l.v[i].name;
+        const char *dot = strrchr(name, '.');
+        if (is_rom_extension(name, c->exts)) {
+            /* Ignora auxiliares do POPStarter; do PS1 so .cue e .vcd, para nao repetir o jogo com as trilhas (.bin) */
+            if (strncmp(name, "XX.", 3) == 0 || strcasecmp(name, "POPSTARTER.ELF") == 0) continue;
+            if (is_pops && (!dot || (strcasecmp(dot, ".cue") != 0 && strcasecmp(dot, ".vcd") != 0))) continue;
+            go = fn(c, with_slash, name, ud);
+        } else if (depth == 0 && !dot && l.v[i].is_dir) {
+            char sub[420];
+            snprintf(sub, sizeof(sub), "%s%s", with_slash, name);
+            if (strlen(sub) < sizeof(base)) go = walk_dir(c, sub, depth + 1, fn, ud);
+        }
+    }
+    free(l.v);
+    return go;
+}
+
+/* Todas as pastas do console */
+static void walk_console(int idx, RomFn fn, void *ud)
+{
+    for (int k = 0; k < s_loc_count[idx]; k++)
+        if (!walk_dir(&s_consoles[idx], s_locs[idx][k], 0, fn, ud)) return;
+}
+
+static int count_fn(const EmuConsole *c, const char *dir, const char *file, void *ud)
+{
+    (void)c; (void)dir; (void)file;
+    return ++*(int *)ud < MAX_EMU_ROMS;
+}
+
+/* Registra os consoles de <root>EMULADORES */
+static void scan_root(const char *root)
+{
+    char emu_root[320];
+    snprintf(emu_root, sizeof(emu_root), "%sEMULADORES", root);
+    DirList l;
+    dl_read(emu_root, &l);
+    if (l.n) log_info("Emu: varrendo consoles em %s", emu_root);
+    for (int i = 0; i < l.n; i++) {
+        if (!l.v[i].is_dir) continue;
+        const char *id = l.v[i].name;
+        char sub_path[480];
+        snprintf(sub_path, sizeof(sub_path), "%s/%s", emu_root, id);
+
+        /* Valores padrao: tabela embutida ou, sem ela, o nome da pasta */
+        char c_name[64] = "", c_exts[128] = "", c_motor[128] = "", c_url[256] = "";
+        for (size_t b = 0; b < NUM_BUILTIN_CONSOLES; b++) {
+            if (strcasecmp(id, s_builtin_consoles[b].id) == 0) {
+                snprintf(c_name, sizeof(c_name), "%s", s_builtin_consoles[b].name);
+                snprintf(c_exts, sizeof(c_exts), "%s", s_builtin_consoles[b].exts);
+                snprintf(c_motor, sizeof(c_motor), "%s", s_builtin_consoles[b].motor_spec);
+                break;
+            }
+        }
+        if (!c_name[0]) {
+            snprintf(c_name, sizeof(c_name), "%.63s", id);
+            snprintf(c_exts, sizeof(c_exts), "%s", "sfc,smc,swc,bin,rom,zip");
+        }
+
+        if (path_device(root) != DEV_SMB) { /* sistema.ini opcional */
+            char ini_file[512];
+            int bus = sio2_path_uses_bus(sub_path);
+            snprintf(ini_file, sizeof(ini_file), "%s/sistema.ini", sub_path);
+            SIO2_CALL(bus, parse_sistema_ini(ini_file, c_name, sizeof(c_name), c_exts, sizeof(c_exts), c_motor,
+                                             sizeof(c_motor), c_url, sizeof(c_url)));
+        }
+
+        int before = s_console_count;
+        check_and_add_console(id, c_name, c_exts, c_motor, sub_path);
+        if (s_console_count > before)
+            snprintf(s_consoles[before].boxart_url, sizeof(s_consoles[before].boxart_url), "%s", c_url);
+        watchdog_main_tick(); /* cartao ou rede lentos */
+    }
+    free(l.v);
+}
 
 void emu_manager_init(void)
 {
@@ -462,77 +666,17 @@ void emu_manager_init(void)
         return;
     }
 
-    s_console_count = 0;
+    s_dirty = 0;
     s_rom_count = 0;
     s_boot_roms = 0;
     s_loaded_console[0] = '\0';
 
-    /* 1. Procura pela pasta EMULADORES/ nos dispositivos */
-    for (int r = 0; s_search_roots[r] != NULL; r++) {
-        char emu_root[320];
-        const char *root = s_search_roots[r];
-        size_t rlen = strlen(root);
-
-        if (rlen > 0 && root[rlen - 1] == '/') {
-            snprintf(emu_root, sizeof(emu_root), "%sEMULADORES", root);
-        } else {
-            snprintf(emu_root, sizeof(emu_root), "%s/EMULADORES", root);
-        }
-
-        DIR *d = opendir(emu_root);
-        if (!d) continue;
-
-        log_info("Emu: varrendo consoles em %s", emu_root);
-        struct dirent *de;
-        while ((de = readdir(d)) != NULL) {
-            if (de->d_name[0] == '.') continue;
-
-            char sub_path[384];
-            snprintf(sub_path, sizeof(sub_path), "%s/%s", emu_root, de->d_name);
-
-            /* Verifica se de->d_name é um diretório */
-            DIR *sub_d = opendir(sub_path);
-            if (!sub_d) continue;
-            closedir(sub_d);
-
-            /* Valores padrão caso não haja sistema.ini */
-            char c_name[64] = "";
-            char c_exts[128] = "";
-            char c_motor[128] = "";
-            char c_url[256] = "";
-
-            /* Checa tabela embutida primeiro */
-            for (size_t b = 0; b < NUM_BUILTIN_CONSOLES; b++) {
-                if (strcasecmp(de->d_name, s_builtin_consoles[b].id) == 0) {
-                    strncpy(c_name, s_builtin_consoles[b].name, sizeof(c_name) - 1);
-                    strncpy(c_exts, s_builtin_consoles[b].exts, sizeof(c_exts) - 1);
-                    strncpy(c_motor, s_builtin_consoles[b].motor_spec, sizeof(c_motor) - 1);
-                    break;
-                }
-            }
-
-            /* Se não está na tabela embutida, usa nome da pasta como base */
-            if (!c_name[0]) {
-                strncpy(c_name, de->d_name, sizeof(c_name) - 1);
-                strncpy(c_exts, "sfc,smc,swc,bin,rom,zip", sizeof(c_exts) - 1);
-            }
-
-            /* Verifica override opcional via sistema.ini */
-            char ini_file[384];
-            snprintf(ini_file, sizeof(ini_file), "%s/sistema.ini", sub_path);
-            parse_sistema_ini(ini_file, c_name, sizeof(c_name), c_exts, sizeof(c_exts), c_motor, sizeof(c_motor), c_url, sizeof(c_url));
-
-            int before = s_console_count;
-            check_and_add_console(de->d_name, c_name, c_exts, c_motor, sub_path);
-            if (s_console_count > before)
-                snprintf(s_consoles[before].boxart_url, sizeof(s_consoles[before].boxart_url), "%s", c_url);
-        }
-        closedir(d);
-        /* Se encontrou consoles na raiz do dispositivo USB primário, não precisa repetir nos outros aliases */
-        if (s_console_count > 0 && r == 0) {
-            break;
-        }
-    }
+    /* 1. EMULADORES/ de todas as unidades: MMCE, pendrive, MX4SIO, HD e rede */
+    EmuRoot roots[EMU_MAX_ROOTS];
+    int nroots = emu_roots(roots);
+    for (int r = 0; r < nroots; r++) scan_root(roots[r]);
+    if (smb_manager_is_connected()) scan_root("smb:/");
+    if (s_console_count == 0) scan_root("./");
 
     /* Se não encontrou consoles em disco mas temos embutidos, registra os embutidos */
     if (s_console_count == 0) {
@@ -548,29 +692,25 @@ void emu_manager_init(void)
     /* Valida contagem de ROMs e disponibilidade de cada console UMA ÚNICA VEZ */
     for (int i = 0; i < s_console_count; i++) {
         EmuConsole *c = &s_consoles[i];
-        const char *scan_dir = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
-        if (scan_dir[0] != '\0') {
-            c->game_count = count_roms_quick(scan_dir, c->exts, 0);
-            s_boot_roms += c->game_count;
-            if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
-                static const char *ember_paths[] = {
-                    "mass:/SYS-LOAD/ember/games", "mass0:/SYS-LOAD/ember/games",
-                    "mass:/EMBER/games", "mass0:/EMBER/games", NULL
-                };
-                for (int p = 0; ember_paths[p]; p++) {
-                    int n_ember = count_roms_quick(ember_paths[p], c->exts, 0);
-                    c->game_count += n_ember;
-                    s_boot_roms += n_ember;
+        if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
+            for (int r = 0; r < nroots; r++) { /* pastas de jogos do proprio Ember */
+                static const char *const ember_dirs[] = { "SYS-LOAD/ember/games", "EMBER/games" };
+                for (int e = 0; e < 2; e++) {
+                    char dir[64];
+                    snprintf(dir, sizeof(dir), "%s%s", roots[r], ember_dirs[e]);
+                    if (dir_exists(dir)) add_location(i, dir);
                 }
             }
-        } else {
-            c->game_count = 0;
         }
+        c->game_count = 0;
+        walk_console(i, count_fn, &c->game_count);
+        s_boot_roms += c->game_count;
         c->is_available = (c->motor_elf[0] != '\0' && c->game_count > 0);
-        log_info("Emu: console [%s] '%s' -> %d ROM(s), motor: %s (%s)",
-                 c->id, c->name, c->game_count,
+        log_info("Emu: console [%s] '%s' -> %d ROM(s) em %d pasta(s), motor: %s (%s)",
+                 c->id, c->name, c->game_count, s_loc_count[i],
                  c->motor_elf[0] ? c->motor_elf : "NENHUM",
                  c->is_available ? "Pronto" : "Indisponivel");
+        watchdog_main_tick();
     }
 
     log_info("Emu: total de %d consoles registrados", s_console_count);
@@ -582,6 +722,19 @@ void emu_manager_rescan(void)
     s_rom_count = 0;
     s_loaded_console[0] = '\0';
     emu_manager_init();
+}
+
+void emu_manager_storage_changed(void)
+{
+    s_dirty = 1;
+}
+
+int emu_manager_refresh(void)
+{
+    if (!s_dirty) return 0;
+    log_info("Emu: uma unidade ficou pronta depois da varredura; lendo de novo");
+    emu_manager_rescan();
+    return 1;
 }
 
 int emu_get_console_count(void)
@@ -628,221 +781,56 @@ static int compare_rom_items(const void *a, const void *b)
     return strcasecmp(ga->title, gb->title);
 }
 
-/* Contagem rápida de ROMs sem alocações pesadas */
-static int count_roms_quick(const char *dir_path, const char *exts, int depth)
+static int list_fn(const EmuConsole *c, const char *dir, const char *file, void *ud)
 {
-    if (depth > 1 || !dir_path || !dir_path[0]) return 0;
-
-    DIR *d = opendir(dir_path);
-    if (!d) return 0;
-
-    int count = 0;
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL && count < MAX_EMU_ROMS) {
-        if (de->d_name[0] == '.') continue;
-
-        if (is_rom_extension(de->d_name, exts)) {
-            if (strncmp(de->d_name, "XX.", 3) == 0 || strcasecmp(de->d_name, "POPSTARTER.ELF") == 0)
-                continue;
-            count++;
-            continue;
-        }
-
-        if (depth == 0) {
-            const char *dot = strrchr(de->d_name, '.');
-            if (!dot) {
-                char sub[384];
-                size_t dlen = strlen(dir_path);
-                if (dlen > 0 && dir_path[dlen - 1] == '/')
-                    snprintf(sub, sizeof(sub), "%s%s", dir_path, de->d_name);
-                else
-                    snprintf(sub, sizeof(sub), "%s/%s", dir_path, de->d_name);
-
-                struct stat st;
-                if (stat(sub, &st) == 0 && S_ISDIR(st.st_mode)) {
-                    count += count_roms_quick(sub, exts, depth + 1);
-                }
-            }
-        }
-    }
-    closedir(d);
-    return count;
+    (void)ud;
+    int is_pops = strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0;
+    GameItem *g = &s_rom_list[s_rom_count];
+    memset(g, 0, sizeof(GameItem));
+    snprintf(g->filename, sizeof(g->filename), "%s", file);
+    snprintf(g->path, sizeof(g->path), "%s%s", dir, file);
+    emu_clean_title(file, g->title, sizeof(g->title));
+    emu_get_cover_id(c->id, file, g->game_id, sizeof(g->game_id));
+    g->platform = is_pops ? PLATFORM_PS1 : PLATFORM_APPS;
+    g->format   = is_pops ? FORMAT_VCD : FORMAT_ELF;
+    g->runner   = is_pops ? RUNNER_POPSTARTER : RUNNER_ELF;
+    g->device   = path_device(g->path);
+    g->size_mb  = 1;
+    return ++s_rom_count < MAX_EMU_ROMS;
 }
 
-static void scan_roms_recursive(const char *dir_path, const EmuConsole *c, int depth)
+typedef struct { EmuRomCallback cb; EmuRomDirCallback dcb; void *ud; } EachCtx;
+
+static int each_fn(const EmuConsole *c, const char *dir, const char *file, void *ud)
 {
-    if (depth > 1 || s_rom_count >= MAX_EMU_ROMS || !dir_path || !dir_path[0]) return;
-
-    DIR *d = opendir(dir_path);
-    if (!d) return;
-
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL && s_rom_count < MAX_EMU_ROMS) {
-        if (de->d_name[0] == '.') continue;
-
-        char full_entry[384];
-        size_t dlen = strlen(dir_path);
-        if (dlen > 0 && dir_path[dlen - 1] == '/') {
-            snprintf(full_entry, sizeof(full_entry), "%s%s", dir_path, de->d_name);
-        } else {
-            snprintf(full_entry, sizeof(full_entry), "%s/%s", dir_path, de->d_name);
-        }
-
-        /* 1. Arquivo de ROM */
-        if (is_rom_extension(de->d_name, c->exts)) {
-            /* Ignora auxiliares do POPStarter */
-            if (strncmp(de->d_name, "XX.", 3) == 0 || strcasecmp(de->d_name, "POPSTARTER.ELF") == 0)
-                continue;
-
-            int is_pops = (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0);
-            if (is_pops) {
-                /* Para PS1/POPS: exibe apenas .cue e .vcd para nunca duplicar jogos com arquivos de trilha (.bin, etc.) */
-                const char *dot = strrchr(de->d_name, '.');
-                if (!dot || (strcasecmp(dot, ".cue") != 0 && strcasecmp(dot, ".vcd") != 0)) {
-                    continue;
-                }
-            }
-
-            GameItem *g = &s_rom_list[s_rom_count];
-            memset(g, 0, sizeof(GameItem));
-
-            strncpy(g->filename, de->d_name, sizeof(g->filename) - 1);
-            strncpy(g->path, full_entry, sizeof(g->path) - 1);
-            emu_clean_title(de->d_name, g->title, sizeof(g->title));
-            emu_get_cover_id(c->id, de->d_name, g->game_id, sizeof(g->game_id));
-
-            g->platform = is_pops ? PLATFORM_PS1 : PLATFORM_APPS;
-            g->format   = is_pops ? FORMAT_VCD : FORMAT_ELF;
-            g->runner   = is_pops ? RUNNER_POPSTARTER : RUNNER_ELF;
-            g->device   = DEV_USB;
-            g->size_mb  = 1;
-
-            s_rom_count++;
-            continue;
-        }
-
-        /* 2. Subdiretório de 1º nível (nomes de pasta sem extensão) */
-        if (depth == 0) {
-            const char *dot = strrchr(de->d_name, '.');
-            if (!dot) {
-                struct stat st;
-                if (stat(full_entry, &st) == 0 && S_ISDIR(st.st_mode)) {
-                    scan_roms_recursive(full_entry, c, depth + 1);
-                }
-            }
-        }
-    }
-
-    closedir(d);
+    EachCtx *x = (EachCtx *)ud;
+    char title[160], game_id[48];
+    emu_clean_title(file, title, sizeof(title));
+    emu_get_cover_id(c->id, file, game_id, sizeof(game_id));
+    if (x->dcb) x->dcb(c, dir, file, game_id, title, x->ud);
+    else x->cb(c, file, game_id, title, x->ud);
+    return 1;
 }
 
-static void scan_roms_cb_helper(const char *dir_path, const EmuConsole *c, int depth, EmuRomCallback cb,
-                                EmuRomDirCallback dcb, void *userdata)
+static void each_console(const char *console_id, EachCtx *x)
 {
-    if (!dir_path || !c || (!cb && !dcb) || depth > 1) return;
-
-    DIR *d = opendir(dir_path);
-    if (!d) return;
-
-    struct dirent *de;
-    while ((de = readdir(d)) != NULL) {
-        if (de->d_name[0] == '.') continue;
-
-        char full_entry[384];
-        snprintf(full_entry, sizeof(full_entry), "%s%s", dir_path, de->d_name);
-
-        /* 1. Arquivo direto com extensao correspondente */
-        if (is_rom_extension(de->d_name, c->exts)) {
-            /* Ignora auxiliares do POPStarter */
-            if (strncmp(de->d_name, "XX.", 3) == 0 || strcasecmp(de->d_name, "POPSTARTER.ELF") == 0)
-                continue;
-
-            int is_pops = (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0);
-            if (is_pops) {
-                /* Para PS1/POPS: exibe apenas .cue e .vcd para nunca duplicar jogos com arquivos de trilha (.bin, etc.) */
-                const char *dot = strrchr(de->d_name, '.');
-                if (!dot || (strcasecmp(dot, ".cue") != 0 && strcasecmp(dot, ".vcd") != 0)) {
-                    continue;
-                }
-            }
-
-            char title[160];
-            char game_id[48];
-            emu_clean_title(de->d_name, title, sizeof(title));
-            emu_get_cover_id(c->id, de->d_name, game_id, sizeof(game_id));
-            if (dcb) dcb(c, dir_path, de->d_name, game_id, title, userdata);
-            else cb(c, de->d_name, game_id, title, userdata);
-            continue;
-        }
-
-        /* 2. Subdiretorio de 1º nivel */
-        if (depth == 0) {
-            const char *dot = strrchr(de->d_name, '.');
-            if (!dot) {
-                struct stat st;
-                if (stat(full_entry, &st) == 0 && S_ISDIR(st.st_mode)) {
-                    char sub_with_slash[384];
-                    snprintf(sub_with_slash, sizeof(sub_with_slash), "%s/", full_entry);
-                    scan_roms_cb_helper(sub_with_slash, c, depth + 1, cb, dcb, userdata);
-                }
-            }
-        }
-    }
-    closedir(d);
+    if (s_console_count == 0) emu_manager_init();
+    for (int i = 0; i < s_console_count; i++)
+        if (!console_id || !console_id[0] || strcasecmp(s_consoles[i].id, console_id) == 0) walk_console(i, each_fn, x);
 }
 
 void emu_for_each_rom_console(const char *console_id, EmuRomCallback cb, void *userdata)
 {
-    if (!cb) return;
-    if (s_console_count == 0) {
-        emu_manager_init();
-    }
-    for (int i = 0; i < s_console_count; i++) {
-        const EmuConsole *c = &s_consoles[i];
-        if (console_id && console_id[0] != '\0' && strcasecmp(c->id, console_id) != 0) {
-            continue;
-        }
-        const char *folder = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
-        if (!folder || !folder[0]) continue;
-
-        char norm[384];
-        size_t len = strlen(folder);
-        if (len > 0 && folder[len - 1] != '/') {
-            snprintf(norm, sizeof(norm), "%s/", folder);
-        } else {
-            snprintf(norm, sizeof(norm), "%s", folder);
-        }
-        scan_roms_cb_helper(norm, c, 0, cb, NULL, userdata);
-    }
+    EachCtx x = { cb, NULL, userdata };
+    if (cb) each_console(console_id, &x);
 }
 
-/* Como emu_for_each_rom_console, mas o callback recebe a pasta da ROM (com '/' no fim): pasta + nome = o caminho
- * que a tela do emulador usa (scan_roms_recursive). PS1/POPS tambem varre as pastas do Ember, como
- * emu_load_console_roms. */
+/* O callback recebe a pasta da ROM (com '/' no fim): pasta + nome = o caminho que a tela do emulador usa.
+ * A trava do SIO2 e pega aqui dentro: nao chamar com ela presa. */
 void emu_for_each_rom_console_dir(const char *console_id, EmuRomDirCallback cb, void *userdata)
 {
-    if (!cb) return;
-    if (s_console_count == 0) {
-        emu_manager_init();
-    }
-    for (int i = 0; i < s_console_count; i++) {
-        const EmuConsole *c = &s_consoles[i];
-        if (console_id && console_id[0] != '\0' && strcasecmp(c->id, console_id) != 0) continue;
-        const char *folder = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
-        if (!folder || !folder[0]) continue;
-        char norm[384];
-        size_t len = strlen(folder);
-        snprintf(norm, sizeof(norm), "%s%s", folder, (len > 0 && folder[len - 1] != '/') ? "/" : "");
-        scan_roms_cb_helper(norm, c, 0, NULL, cb, userdata);
-        if (strcasecmp(c->id, "POPS") == 0 || strcasecmp(c->id, "PS1") == 0) {
-            static const char *ember_paths[] = {
-                "mass:/SYS-LOAD/ember/games/", "mass0:/SYS-LOAD/ember/games/",
-                "mass:/EMBER/games/", "mass0:/EMBER/games/", NULL
-            };
-            for (int p = 0; ember_paths[p]; p++)
-                scan_roms_cb_helper(ember_paths[p], c, 0, NULL, cb, userdata);
-        }
-    }
+    EachCtx x = { NULL, cb, userdata };
+    if (cb) each_console(console_id, &x);
 }
 
 void emu_for_each_rom(EmuRomCallback cb, void *userdata)
@@ -877,22 +865,7 @@ void emu_load_console_roms(const char *console_id)
     strncpy(s_loaded_console, console_id, sizeof(s_loaded_console) - 1);
     s_loaded_console[sizeof(s_loaded_console) - 1] = '\0';
 
-    const char *scan_folder = (c->roms_dir[0] != '\0') ? c->roms_dir : c->dir_path;
-    scan_roms_recursive(scan_folder, c, 0);
-
-    if (strcasecmp(console_id, "POPS") == 0 || strcasecmp(console_id, "PS1") == 0) {
-        static const char *ember_paths[] = {
-            "mass:/SYS-LOAD/ember/games", "mass0:/SYS-LOAD/ember/games",
-            "mass:/EMBER/games", "mass0:/EMBER/games", NULL
-        };
-        for (int p = 0; ember_paths[p]; p++) {
-            DIR *d = opendir(ember_paths[p]);
-            if (d) {
-                closedir(d);
-                scan_roms_recursive(ember_paths[p], c, 0);
-            }
-        }
-    }
+    walk_console((int)(c - s_consoles), list_fn, NULL);
 
     /* Ordena alfabeticamente por título */
     if (s_rom_count > 1) {
@@ -936,6 +909,159 @@ int emu_check_boot_stub(void)
 
 /* ─── Lançamento de ROM ───────────────────────────────────────────────────── */
 
+/* Nucleo do RetroArch (*_libretro_ps2.elf): recebe o caminho do jogo puro em argv[1] e abre direto nele. Ele reinicia o
+ * IOP e carrega so memory card, USB, MX4SIO, CD e HD (frontend/drivers/platform_ps2.c, init_drivers): MMCE e rede nao
+ * existem para ele. No Mega Drive, qualquer executavel que nao seja o PGEN e tratado como nucleo. */
+static int is_libretro(const EmuConsole *c)
+{
+    const char *base = strrchr(c->motor_elf, '/');
+    base = base ? base + 1 : c->motor_elf;
+    if (contains_str_ci(base, "libretro") || contains_str_ci(base, "retroarch")) return 1;
+    if (strcasecmp(c->id, "WONDERSWAN") == 0) return 1;
+    return contains_str_ci(c->motor_spec, "SYS-LOAD/pgen") && !contains_str_ci(base, "pgen");
+}
+
+static int motor_can_read(int libretro, GameDevice dev)
+{
+    switch (dev) {
+    case DEV_SMB:  return 0;
+    case DEV_HDD:  return libretro;
+    case DEV_MMCE: return !libretro;
+    default:       return 1;
+    }
+}
+
+/* Caminho no formato que o programa aberto entende: mass: vira mass0:. No HD, argv[0] leva a particao, para o nucleo
+ * montar (hdd0:__common:pfs:/...), e o jogo usa o ponto montado (pfs:/...) */
+static void motor_path(const char *path, int is_argv0, char *out, size_t n)
+{
+    if (strncasecmp(path, "mass:", 5) == 0) {
+        snprintf(out, n, "mass0:%s%s", path[5] == '/' ? "" : "/", path + 5);
+    } else if (strncmp(path, "pfs", 3) == 0 && path[3] >= '0' && path[3] <= '3' && path[4] == ':') {
+        char mp[6];
+        snprintf(mp, sizeof(mp), "%.5s", path);
+        if (is_argv0) snprintf(out, n, "%s:pfs:%s", hdd_manager_mounted_at(mp), path + 5);
+        else snprintf(out, n, "pfs:%s", path + 5);
+    } else {
+        snprintf(out, n, "%s", path);
+    }
+}
+
+static const char *s_copy_title;
+static void copy_progress(size_t done, size_t total)
+{
+    static int last = -1;
+    int pct = total ? (int)((u64)done * 100 / total) : 0;
+    if (pct / 10 == last && done) return;
+    last = pct / 10;
+    char msg[48];
+    snprintf(msg, sizeof(msg), "COPIANDO O JOGO... %d%%", pct);
+    launch_show(s_copy_title, msg);
+}
+
+static int copy_local(const char *from, const char *to)
+{
+    int bf = sio2_path_uses_bus(from), bt = sio2_path_uses_bus(to), ok = 0;
+    FILE *in, *out = NULL;
+    char *buf = (char *)malloc(64 * 1024);
+    struct stat st;
+    size_t total = 0, done = 0;
+    if (!buf) return -1;
+    SIO2_CALL(bf, if (stat(from, &st) == 0) total = (size_t)st.st_size; in = fopen(from, "rb"));
+    if (in) SIO2_CALL(bt, out = fopen(to, "wb"));
+    if (out) {
+        for (;;) {
+            size_t n, w;
+            int err;
+            SIO2_CALL(bf, n = fread(buf, 1, 64 * 1024, in); err = ferror(in));
+            if (err) break;
+            if (n == 0) { ok = done > 0 && (total == 0 || done == total); break; }
+            SIO2_CALL(bt, w = fwrite(buf, 1, n, out));
+            if (w != n) break;
+            done += n;
+            copy_progress(done, total);
+            watchdog_main_tick();
+        }
+        int r;
+        SIO2_CALL(bt, r = fclose(out)); /* disco cheio tambem aparece aqui */
+        if (r != 0) ok = 0;
+    }
+    if (in) SIO2_CALL(bf, fclose(in));
+    free(buf);
+    if (out && !ok) SIO2_CALL(bt, remove(to));
+    return ok ? 0 : -1;
+}
+
+#define EMU_TMP_DIR "SYS-LOAD/hub_tmp"
+
+/* Copia o jogo para uma unidade que o emulador le. A pasta hub_tmp e so do HUB e guarda um jogo por vez. */
+static int stage_rom(const GameItem *g, int libretro, char *out, size_t n)
+{
+    EmuRoot roots[EMU_MAX_ROOTS];
+    int nroots = emu_roots(roots);
+    s_copy_title = g->title;
+    for (int r = 0; r < nroots; r++) {
+        GameDevice dev = path_device(roots[r]);
+        if (dev == DEV_MMCE || dev == DEV_HOST || !motor_can_read(libretro, dev) || !dir_exists(roots[r])) continue;
+        char dir[64];
+        int bus = sio2_path_uses_bus(roots[r]);
+        snprintf(dir, sizeof(dir), "%sSYS-LOAD", roots[r]);
+        SIO2_CALL(bus, mkdir(dir, 0777));
+        snprintf(dir, sizeof(dir), "%s" EMU_TMP_DIR, roots[r]);
+        SIO2_CALL(bus, mkdir(dir, 0777));
+        DirList l;
+        dl_read(dir, &l);
+        for (int i = 0; i < l.n; i++) {
+            char old[256];
+            if (l.v[i].is_dir) continue;
+            snprintf(old, sizeof(old), "%s/%s", dir, l.v[i].name);
+            SIO2_CALL(bus, remove(old));
+        }
+        free(l.v);
+        snprintf(out, n, "%s/%s", dir, g->filename);
+        copy_progress(0, 0);
+        int ret = g->device == DEV_SMB ? smb_manager_download_file(g->path, out, copy_progress) : copy_local(g->path, out);
+        log_info("Emu: copia de %s para %s: %d", g->path, out, ret);
+        if (ret == 0) return 0;
+    }
+    return -1;
+}
+
+/* argv[0] do programa: dele saem a pasta de configuracao e a unidade que o nucleo espera ficar pronta. Se o executavel
+ * esta onde o proprio emulador nao le (MMCE), ou o jogo esta no HD e ele nao, vale a unidade do jogo. */
+static void motor_home(const char *elf, const char *rom, int libretro, char *out, size_t n)
+{
+    GameDevice de = path_device(elf), dr = path_device(rom);
+    char home[320];
+    snprintf(home, sizeof(home), "%s", elf);
+    if (!motor_can_read(libretro, de) || (dr == DEV_HDD && strncmp(elf, rom, 5) != 0)) {
+        const char *base = strrchr(elf, '/');
+        const char *colon = strchr(rom, ':');
+        base = base ? base + 1 : elf;
+        const char *par = base > elf ? base - 1 : elf; /* pasta do executavel, so o ultimo nome */
+        while (par > elf && par[-1] != '/' && par[-1] != ':') par--;
+        int plen = base > elf ? (int)(base - 1 - par) : 0;
+        if (colon) {
+            char dir[256];
+            int rl = (int)(colon - rom) + 1, bus = sio2_path_uses_bus(rom);
+            snprintf(dir, sizeof(dir), "%.*s/SYS-LOAD", rl, rom);
+            SIO2_CALL(bus, mkdir(dir, 0777));
+            snprintf(dir, sizeof(dir), "%.*s/SYS-LOAD/%.*s", rl, rom, plen, par);
+            SIO2_CALL(bus, mkdir(dir, 0777));
+            snprintf(home, sizeof(home), "%s/%s", dir, base);
+        }
+    }
+    motor_path(home, 1, out, n);
+}
+
+static int file_opens(const char *path)
+{
+    int bus = sio2_path_uses_bus(path);
+    FILE *f;
+    SIO2_CALL(bus, f = fopen(path, "rb"); if (f) fclose(f));
+    return f != NULL;
+}
+
 int emu_launch_game(const char *console_id, const GameItem *game)
 {
     if (!console_id || !game) return -1;
@@ -943,6 +1069,10 @@ int emu_launch_game(const char *console_id, const GameItem *game)
     /* Lançamento dedicado de jogos PS1 (POPStarter ou Ember) */
     if (strcasecmp(console_id, "POPS") == 0 || strcasecmp(console_id, "PS1") == 0 ||
         game->platform == PLATFORM_PS1 || game->runner == RUNNER_POPSTARTER || game->runner == RUNNER_EMBER) {
+        if (game->device == DEV_SMB || game->device == DEV_HDD) {
+            popstarter_show_error_modal("JOGO DE PS1 NESTA UNIDADE", "Por enquanto o PS1 abre so do pendrive ou de cartao.");
+            return -1;
+        }
         GameConfig cfg;
         game_config_load(game->game_id[0] ? game->game_id : game->filename, &cfg);
         const char *dot = strrchr(game->filename, '.');
@@ -962,21 +1092,16 @@ int emu_launch_game(const char *console_id, const GameItem *game)
         return -1;
     }
 
-    /* 1. Confere se o executável ELF do motor existe */
-    FILE *f_elf = fopen(c->motor_elf, "rb");
-    if (!f_elf) {
+    /* 1. Confere se o executavel e a ROM existem */
+    if (!file_opens(c->motor_elf)) {
         log_error("Emu: arquivo ELF do motor nao encontrado: %s", c->motor_elf);
         return -1;
     }
-    fclose(f_elf);
-
-    /* 2. Confere se o arquivo da ROM existe */
-    FILE *f_rom = fopen(game->path, "rb");
-    if (!f_rom) {
+    if (game->device != DEV_SMB && !file_opens(game->path)) {
         log_error("Emu: arquivo de ROM nao encontrado: %s", game->path);
         return -2;
     }
-    fclose(f_rom);
+    int libretro = is_libretro(c);
 
     /* 3. Feedback visual imediato de boot antes de gravações em disco */
     char launch_str[128];
@@ -994,63 +1119,35 @@ int emu_launch_game(const char *console_id, const GameItem *game)
         log_info("Emu: salvo no ini console='%s', jogo='%s'", cfg->last_emu_console, cfg->last_emu_game);
     }
 
-    /* 4. Normaliza caminhos para o emulador (FatFs do SNESticle requer partição mass0:) */
-    char snes_rom_path[512];
-    if (strncasecmp(game->path, "mass:/", 6) == 0) {
-        snprintf(snes_rom_path, sizeof(snes_rom_path), "mass0:/%s", game->path + 6);
-    } else if (strncasecmp(game->path, "mass:", 5) == 0 && (game->path[5] < '0' || game->path[5] > '9')) {
-        snprintf(snes_rom_path, sizeof(snes_rom_path), "mass0:%s", game->path + 5);
-    } else {
-        snprintf(snes_rom_path, sizeof(snes_rom_path), "%s", game->path);
+    /* 5. O jogo precisa estar numa unidade que o emulador le depois de aberto */
+    char rom_src[512];
+    snprintf(rom_src, sizeof(rom_src), "%s", game->path);
+    if (!motor_can_read(libretro, game->device) && stage_rom(game, libretro, rom_src, sizeof(rom_src)) != 0) {
+        popstarter_show_error_modal("O JOGO NAO PODE SER ABERTO DAQUI",
+                                    "Este emulador nao le esta unidade. Ligue um pendrive com espaco livre.");
+        launch_resume_tasks();
+        return -3;
     }
 
-    char snes_motor_elf[256];
-    if (strncasecmp(c->motor_elf, "mass:/", 6) == 0) {
-        snprintf(snes_motor_elf, sizeof(snes_motor_elf), "mass0:/%s", c->motor_elf + 6);
-    } else if (strncasecmp(c->motor_elf, "mass:", 5) == 0 && (c->motor_elf[5] < '0' || c->motor_elf[5] > '9')) {
-        snprintf(snes_motor_elf, sizeof(snes_motor_elf), "mass0:%s", c->motor_elf + 5);
-    } else {
-        snprintf(snes_motor_elf, sizeof(snes_motor_elf), "%s", c->motor_elf);
-    }
+    char rom_path[512], motor_arg0[400];
+    motor_path(rom_src, 0, rom_path, sizeof(rom_path));
+    motor_home(c->motor_elf, rom_src, libretro, motor_arg0, sizeof(motor_arg0));
 
-    /* Prepara o arquivo autoload.txt na pasta do ELF */
-    char autoload_path[320];
-    strncpy(autoload_path, c->motor_elf, sizeof(autoload_path) - 1);
-    char *slash = strrchr(autoload_path, '/');
-    if (slash) {
-        *(slash + 1) = '\0';
-        strncat(autoload_path, "autoload.txt", sizeof(autoload_path) - strlen(autoload_path) - 1);
-    } else {
-        snprintf(autoload_path, sizeof(autoload_path), "autoload.txt");
-    }
-
-    FILE *fa = fopen(autoload_path, "wb");
-    if (fa) {
-        fprintf(fa, "%s\n", snes_rom_path);
-        fclose(fa);
-        log_info("Emu: autoload.txt gravado em %s com caminho: %s", autoload_path, snes_rom_path);
-    }
-
-    /* Se o motor estava em mass:, também grava em mass0: para garantir */
-    if (strncasecmp(autoload_path, "mass:/", 6) == 0) {
-        char alt_autoload[320];
-        snprintf(alt_autoload, sizeof(alt_autoload), "mass0:/%s", autoload_path + 6);
-        FILE *fa2 = fopen(alt_autoload, "wb");
-        if (fa2) {
-            fprintf(fa2, "%s\n", snes_rom_path);
-            fclose(fa2);
+    /* autoload.txt (SNESticle e PGEN), na pasta do ELF e na raiz do pendrive. O nucleo do RetroArch usa so argv[1]. */
+    if (!libretro) {
+        char autoload[3][320];
+        snprintf(autoload[0], sizeof(autoload[0]), "%s", c->motor_elf);
+        char *slash = strrchr(autoload[0], '/');
+        snprintf(slash ? slash + 1 : autoload[0], 16, "autoload.txt");
+        strcpy(autoload[1], "mass0:/autoload.txt");
+        for (int i = 0; i < 2; i++) {
+            int bus = sio2_path_uses_bus(autoload[i]);
+            FILE *fa;
+            SIO2_CALL(bus, fa = fopen(autoload[i], "wb"); if (fa) { fprintf(fa, "%s\n", rom_path); fclose(fa); });
         }
     }
 
-    /* Também grava na raiz do pendrive para máxima compatibilidade */
-    FILE *fa_root = fopen("mass0:/autoload.txt", "wb");
-    if (!fa_root) fa_root = fopen("mass:/autoload.txt", "wb");
-    if (fa_root) {
-        fprintf(fa_root, "%s\n", snes_rom_path);
-        fclose(fa_root);
-    }
-
-    /* 5. Encerra subsistemas antes do boot */
+    /* 6. Encerra subsistemas antes do boot */
     smb_manager_shutdown();
     net_manager_shutdown();
     launch_wait_hdd("PS2 HUB");
@@ -1058,16 +1155,16 @@ int emu_launch_game(const char *console_id, const GameItem *game)
     pad_shutdown();
     gfx_shutdown();
 
-    /* 6. Monta argv e executa */
-    char arg_rom[512];
-    if (strncasecmp(console_id, "WONDERSWAN", 10) == 0 || strstr(c->motor_elf, "_libretro") ||
-        strstr(c->motor_elf, "_LIBRETRO")) {
-        /* Nucleo do RetroArch (*_libretro_ps2.elf) e Oswan: caminho da ROM puro em argv[1] (sem "rom=").
-         * RetroArch: frontend/drivers/platform_ps2.c, frontend_ps2_get_env() usa argv[1] como content_path. */
-        snprintf(arg_rom, sizeof(arg_rom), "%s", snes_rom_path);
-    } else {
-        snprintf(arg_rom, sizeof(arg_rom), "rom=%s", snes_rom_path);
+    if (hdd_manager_get_state() == HDD_STATE_READY) { /* o emulador reinicia o IOP: o que falta gravar no HD vai agora */
+        if (hdd_manager_mounted_at("pfs0:")[0]) fileXioSync("pfs0:", 0);
+        if (hdd_manager_mounted_at("pfs1:")[0]) fileXioSync("pfs1:", 0);
     }
+
+    /* 7. Monta argv e executa: caminho puro para o nucleo do RetroArch, "rom=" para os outros */
+    char arg_rom[520], load_elf[256];
+    snprintf(arg_rom, sizeof(arg_rom), "%s%s", libretro ? "" : "rom=", rom_path);
+    if (strncasecmp(c->motor_elf, "mass:", 5) == 0) motor_path(c->motor_elf, 0, load_elf, sizeof(load_elf));
+    else snprintf(load_elf, sizeof(load_elf), "%s", c->motor_elf);
 
     /* 
      * Convenção do 2nd-stage loader (loader.c):
@@ -1080,17 +1177,17 @@ int emu_launch_game(const char *console_id, const GameItem *game)
      * Dessa forma o SNESticle recebe argc=2: argv[0]=ELF, argv[1]=rom=...
      */
     char *argv[4];
-    argv[0] = snes_motor_elf;
-    argv[1] = snes_motor_elf;
+    argv[0] = load_elf;
+    argv[1] = motor_arg0;
     argv[2] = arg_rom;
     argv[3] = NULL;
     int argc = 3;
 
-    log_info("Emu: Executando %s com argv[1]=%s", argv[0], argv[2]);
+    log_info("Emu: Executando %s com argv[0]=%s argv[1]=%s", argv[0], argv[1], argv[2]);
     run_loader(argc, argv);
 
     /* Fallback com LoadExecPS2 caso run_loader retorne */
     log_warn("Emu: run_loader retornou. Tentando fallback LoadExecPS2...");
-    LoadExecPS2(snes_motor_elf, 2, argv + 1);
+    LoadExecPS2(load_elf, 2, argv + 1);
     return 0;
 }

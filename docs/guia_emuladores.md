@@ -13,7 +13,13 @@ Cada fato traz a fonte: arquivo e linha do código ou linha do log do PCSX2. O q
 
 ## 1. Pastas
 
-O HUB procura a pasta `EMULADORES/` na raiz destes dispositivos, nesta ordem: `mmce0:/`, `mass:/`, `mass0:/` e `./`.
+O HUB junta os jogos da pasta `EMULADORES/` de todas as unidades (desde a 2.1.2-teste): MMCE, pendrive, MX4SIO, HD
+interno e rede. No HD, a pasta fica na raiz da partição `+OPL` ou `__common`. Na rede, na raiz do compartilhamento.
+O executável é procurado em `SYS-LOAD/` na mesma ordem, menos na rede.
+
+O núcleo do RetroArch (Mega Drive e WonderSwan) só lê pendrive, MX4SIO e HD. Se o jogo está no MMCE ou na rede, o HUB
+copia o jogo para `SYS-LOAD/hub_tmp`, numa dessas unidades, e abre de lá. Sem nenhuma delas, ele avisa e não abre. As
+gravações e a configuração do núcleo ficam na unidade usada, em `SYS-LOAD/<pasta do emulador>/retroarch`.
 
 ```text
 (raiz do pendrive ou do cartão MMCE)
@@ -38,7 +44,7 @@ O HUB procura a pasta `EMULADORES/` na raiz destes dispositivos, nesta ordem: `m
 Regras:
 - **O nome da pasta é o ID do console.** `EMULADORES/WONDERSWAN` vira o console `WONDERSWAN`. Maiúsculas e minúsculas
   não importam.
-- **Pasta das ROMs.** O HUB testa `ROMS/`, `roms/` e `ROM/`, nessa ordem. Se nenhuma existir, usa a própria pasta do
+- **Pasta das ROMs.** O HUB testa `ROMS/`, `roms/` e `ROM/`, em qualquer caixa de letra. Se nenhuma existir, usa a própria pasta do
   console. A busca desce no máximo um nível de subpasta. Fonte: `src/games/emu_manager.c`, `check_and_add_console`.
 - **Pasta das capas.** É sempre `<pasta do console>/COVER`. O HUB grava as capas lá.
 - **Disponível.** Um console só aparece como DISPONÍVEL se tiver executável e pelo menos 1 ROM. Fonte: `emu_manager.c`,
@@ -51,7 +57,7 @@ Regras:
 | ID da pasta | Extensões das ROMs | Executável padrão | Como a ROM vai para o emulador |
 |---|---|---|---|
 | `SNES` | sfc, smc, swc, fig, zip, gz | `SYS-LOAD/snesticle/*.elf` | `rom=<caminho>` em argv[1] e `autoload.txt` |
-| `MEGADRIVE` | bin, gen, md, smd, zip, gz | `SYS-LOAD/pgen/*.elf` | `rom=<caminho>`, ou caminho puro se o executável for do RetroArch |
+| `MEGADRIVE` | bin, gen, md, smd, zip, gz | `SYS-LOAD/pgen/*.elf` | caminho puro em argv[1] (núcleo do RetroArch); `rom=<caminho>` se o arquivo tiver `pgen` no nome |
 | `WONDERSWAN` | ws, wsc, pc2, zip | `SYS-LOAD/wonderswan/*.elf` | caminho puro em argv[1] |
 | `POPS` / `PS1` | cue, vcd | `SYS-LOAD/pops/POPSTARTER.ELF` | pelo POPStarter ou pelo Ember (seção 3) |
 

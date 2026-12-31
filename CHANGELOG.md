@@ -4,6 +4,23 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.2-teste] - 2026-12-30
+
+Versão de teste, com tudo da 2.1.1-teste. Conferida só no PCSX2, com um programa que imita o núcleo do RetroArch.
+
+### Novo
+- **Emuladores em qualquer unidade.** O HUB junta os jogos de `EMULADORES/` do MMCE, pendrive, MX4SIO, HD interno
+  (partições `+OPL` e `__common`) e rede. A tela mostra de onde vem cada jogo.
+- **Mega Drive e WonderSwan abrem direto de qualquer lugar.** O núcleo do RetroArch não lê o MMCE nem a rede: nesses
+  casos o HUB copia o jogo para `SYS-LOAD/hub_tmp`, no pendrive, MX4SIO ou HD, e abre de lá.
+
+### Corrigido
+- Com uma pasta `EMULADORES/` no MMCE, o HUB ignorava os jogos do pendrive.
+- Cópia de arquivo da rede com o disco cheio era dada como concluída.
+
+### Falta
+- PS1 no HD e na rede: aparece na lista, mas ainda não abre (o HUB avisa).
+
 ## [2.1.1-teste] - 2026-12-30
 
 Versão de teste, com tudo da 2.0.8. Conferida só no PCSX2, com um servidor de teste que exige senha e assinatura.

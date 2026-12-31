@@ -425,7 +425,7 @@ static void pick_draw(int gw, int gh)
 
 void emulators_init(void)
 {
-    emu_manager_init();
+    if (!emu_manager_refresh()) emu_manager_init();
     s_sel = 0;
     s_anim_sel = 0.0f;
     s_warn_modal = 0;
@@ -466,6 +466,19 @@ void emulators_update(float dt)
     }
 
     if (pick_update()) return;
+
+    /* HD, MX4SIO ou rede ficaram prontos com esta tela aberta: le de novo e fica no mesmo console */
+    {
+        const EmuConsole *cur = emu_get_console(s_sel);
+        char id[32];
+        snprintf(id, sizeof(id), "%s", cur ? cur->id : "");
+        if (emu_manager_refresh()) {
+            total = emu_get_console_count();
+            s_sel = 0;
+            for (int i = 0; i < total; i++)
+                if (strcasecmp(emu_get_console(i)->id, id) == 0) s_sel = i;
+        }
+    }
 
     /* SELECT: escolher o executavel do emulador do console selecionado */
     if (pad_pressed(PAD_SELECT) && !pad_held(PAD_L2 | PAD_R2) && total > 0) {

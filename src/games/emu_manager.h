@@ -25,6 +25,9 @@ typedef struct {
 void emu_manager_init(void);
 void emu_manager_rescan(void);
 void emu_scan_console(const char *console_id);
+/* HD, MX4SIO ou rede ficaram prontos: a tela dos emuladores le as unidades de novo (emu_manager_refresh, 1 = leu) */
+void emu_manager_storage_changed(void);
+int  emu_manager_refresh(void);
 
 /* Consultas de consoles */
 int emu_get_console_count(void);
