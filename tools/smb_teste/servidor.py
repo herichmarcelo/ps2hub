@@ -197,7 +197,7 @@ class Conn:
             f[3] = True; cl = d[2]; ents = []
             for x in ['.', '..'] + sorted(os.listdir(f[0])):
                 p = os.path.join(f[0], x); isd = os.path.isdir(p); sz = 0 if isd else os.path.getsize(p); w = u16(x)
-                e = struct.pack('<IQQQQQQII', 0, FT, FT, FT, FT, sz, sz, 16 if isd else 32, len(w))
+                e = struct.pack('<IIQQQQQQII', 0, 0, FT, FT, FT, FT, sz, sz, 16 if isd else 32, len(w))
                 e += {1: b'', 2: bytes(4), 3: bytes(30), 37: bytes(4 + 1 + 1 + 24 + 2 + 8), 38: bytes(4 + 4 + 8)}.get(cl, b'') + w
                 ents.append(e)
             out = b''
