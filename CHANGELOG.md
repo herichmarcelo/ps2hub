@@ -4,6 +4,23 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.1-teste] - 2026-12-30
+
+Versão de teste, com tudo da 2.0.8. Conferida só no PCSX2, com um servidor de teste que exige senha e assinatura.
+
+### Novo
+- **Jogos da rede (SMB) também pelo Neutrino.** Antes o HUB mandava todos para o OPL. Agora vale o motor escolhido em
+  △ > Motor ou nas Configurações. Usa o Neutrino de sempre, com o driver de rede ao lado (`neutrino-smb.elf`).
+- O HUB ainda usa o OPL para `.zso`, SMB1, servidor por nome e controle USB, e diz o motivo na tela.
+
+### Corrigido
+- **Tela preta quando o PC não responde:** o HUB confere o PC antes de abrir o jogo e mostra um aviso.
+- **Senha recusada:** o jogo não é aberto, para não gastar tentativas e bloquear a conta do Windows.
+- **Porta da rede:** a lista de jogos usava sempre a 445, mesmo com outra configurada.
+
+### Mudou
+- O Neutrino novo (NULD 1.6) saiu do pacote: não abriu jogos no console de teste.
+
 ## [2.1.0-teste] - 2026-12-30
 
 Versão de teste, com tudo da 2.0.8. Não substitui a versão normal.

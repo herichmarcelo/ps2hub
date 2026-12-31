@@ -576,7 +576,7 @@ static ConfigItem s_tab3_items[] = {
     },
     {
         "Versao do Neutrino",
-        "Novo: o do NULD 1.6, ainda em teste. Se algum jogo nao abrir com ele, volte para Atual.",
+        "Deixe em Atual. O Novo (NULD 1.6) nao abriu jogos no console de teste.",
         0, 2,
         { "Atual (padrao)", "Novo (teste)" }
     }

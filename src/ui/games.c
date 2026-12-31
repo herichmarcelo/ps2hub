@@ -17,6 +17,7 @@
 #include "games/gsm.h"
 #include "games/neutrino.h"
 #include "games/opl_smb.h"
+#include "input/usb_pad_mgr.h"
 #include "games/popstarter.h"
 #include "games/ember.h"
 #include "games/covers_mgr.h"
@@ -959,22 +960,28 @@ void games_update(float dt)
                 filer_launch_elf(g->path);
                 return;
             } else if (g->platform == PLATFORM_PS2) {
-                if (g->device == DEV_SMB) {
+                game_config_load(g->game_id, &s_current_cfg);
+                game_config_apply_ps2_default(&s_current_cfg);
+
+                char why[80] = "";
+                unsigned char pad_block[PAD_BLOCK_SIZE];
+                int smb_pad = g->device == DEV_SMB && s_current_cfg.runner == 0 && !s_current_cfg.runner_set &&
+                              usb_pad_mgr_connected() && usb_pad_mgr_get_block(g->game_id, pad_block);
+                if (smb_pad) /* so o OPL leva o controle USB para dentro do jogo */
+                    snprintf(why, sizeof(why), "%s", "Controle USB ligado: abrindo pelo OPL");
+                if (g->device == DEV_SMB && (s_current_cfg.runner == 1 || smb_pad || !neutrino_smb_can_run(g, why, sizeof(why)))) {
                     const char *media = (strstr(g->path, "/CD/") != NULL) ? "CD" : "DVD";
-                    int ret = launch_opl_smb(g->filename, g->game_id, media);
+                    int ret = launch_opl_smb(g->filename, g->game_id, media, why);
                     if (ret != 0) {
                         s_error_modal_open = 1;
                         sound_play(SFX_EDGE, 80);
                         snprintf(s_error_title, sizeof(s_error_title), "%s", "Erro OPL SMB");
                         snprintf(s_error_msg1,  sizeof(s_error_msg1),  "%.79s", opl_smb_last_error());
-                        snprintf(s_error_msg2,  sizeof(s_error_msg2),  "%s", "Esperado: <base_SYS-LOAD>/opl/OPNPS2LD.ELF");
-                        snprintf(s_error_msg3,  sizeof(s_error_msg3),  "%s", "Sem fallback para outros modos.");
+                        snprintf(s_error_msg2,  sizeof(s_error_msg2),  "%s", ret == -2 ? "Esperado: <base_SYS-LOAD>/opl/OPNPS2LD.ELF" : "");
+                        snprintf(s_error_msg3,  sizeof(s_error_msg3),  "%s", "");
                     }
                     return;
                 }
-
-                game_config_load(g->game_id, &s_current_cfg);
-                game_config_apply_ps2_default(&s_current_cfg);
 
                 int is_zso = (strstr(g->filename, ".zso") != NULL || strstr(g->filename, ".ZSO") != NULL);
                 int use_opl = (s_current_cfg.runner == 1 || is_zso);
@@ -1010,7 +1017,7 @@ void games_update(float dt)
 
                 /* Lançamento padrão com Neutrino */
                 char elf_path[256];
-                if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
+                if (g->device != DEV_SMB && neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
                     s_error_modal_open = 1;
                     sound_play(SFX_EDGE, 80);
                     snprintf(s_error_title, sizeof(s_error_title), "%s", i18n("err.neutrino_title"));

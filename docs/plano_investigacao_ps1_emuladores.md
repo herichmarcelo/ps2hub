@@ -1,0 +1,91 @@
+# Plano de investigação: PS1, Mega Drive e WonderSwan no console
+
+Criado em 2026-12-30, a partir do que o usuário viu no PS2. **Nada foi corrigido ainda.**
+
+- **Fato:** visto no código, num arquivo ou num teste, com o lugar indicado.
+- **Suspeita:** ainda sem prova. Cada uma diz o que a provaria.
+
+## O que foi visto
+
+| Item | PCSX2 | Console |
+|---|---|---|
+| PS1 pelo Ember | já abriu (planilha de 2026-12-12) | trava |
+| PS1 pelo POPSTARTER | tela preta (planilha) | o VCD não abre |
+| Mega Drive (executável do RetroArch) | sem registro | o jogo não abre direto pelo HUB |
+| WonderSwan (executável do RetroArch) | abriu, segundo o usuário | para na tela "Load Core" |
+
+## Pista principal: de onde o jogo é lido
+
+O HUB procura `EMULADORES/` primeiro no cartão do MMCE e só depois no pendrive (`docs/guia_emuladores.md:16`). O PCSX2 não
+tem MMCE, então lá tudo vem do pendrive. Isso combina com "funciona no PCSX2 e não no console".
+
+- **Fato:** o RetroArch reinicia o IOP ao abrir e carrega só memory card, USB, MX4SIO, CD e HD. Não há MMCE na lista
+  (`frontend/drivers/platform_ps2.c`, `reset_IOP` e `init_drivers`, lido em 2026-12-30).
+- **Fato:** o POPSTARTER só procura o jogo em `mass:/POPS/` e `mass:/POPS0/` a `POPS9/` (`docs/sources.md:113`).
+- **Falta saber:** onde estão os jogos e os executáveis no PS2 do usuário. O log responde.
+
+## Fase 0: juntar provas no console (vem antes de tudo)
+
+Abrir um jogo de cada, um por vez. Depois de cada tentativa, desligar, ligar, entrar no HUB e copiar do pendrive o
+`launcher_prev.log`. Uma foto da tela onde parou ajuda.
+
+| Ordem | Jogo | Linhas que interessam |
+|---|---|---|
+| 1 | WonderSwan | `Emu: Executando ... com argv[1]=...` |
+| 2 | Mega Drive | a mesma |
+| 3 | PS1 pelo POPSTARTER | bloco `[POPSTARTER DIAGNOSTICO]` |
+| 4 | PS1 pelo Ember | bloco `[EMBER LAUNCH DIAGNOSTICO]` |
+
+Anotar também: se o pendrive é FAT32 ou exFAT, e o nome exato do executável em `SYS-LOAD/pgen` e `SYS-LOAD/wonderswan`.
+
+## Fase 1: WonderSwan e Mega Drive (RetroArch)
+
+O alvo é um só: escolher o jogo no HUB e ele abrir direto, sem o menu do RetroArch.
+
+- **Fato:** o RetroArch usa `argv[1]` como o jogo a abrir (`frontend_ps2_get_env`), e o HUB já manda o caminho puro ali.
+- **Fato:** no Mega Drive isso só acontece se o nome do executável tiver `_libretro` (`src/games/emu_manager.c:1063`). Com
+  outro nome, o HUB manda `rom=<caminho>`, que o RetroArch não entende.
+
+| Suspeita | Como provar | Correção, se for isso |
+|---|---|---|
+| Jogo ou executável no MMCE | o log mostra `mmce0:`; o mesmo jogo no pendrive abre | abrir a partir do pendrive, ou avisar na tela antes de abrir |
+| Executável do Mega Drive renomeado | o log mostra `argv[1]=rom=...` | reconhecer o RetroArch pelo conteúdo do arquivo, não pelo nome |
+| O executável é o RetroArch completo, sem núcleo dentro | o menu abre sem núcleo carregado | usar o executável do núcleo (`picodrive_libretro_ps2.elf`) |
+| Pendrive demora a responder depois do reinício | repetir com outro pendrive | a definir |
+
+Teste no PCSX2 antes do console: os dois núcleos, com o jogo no pendrive, com e sem `_libretro` no nome.
+
+## Fase 2: POPSTARTER
+
+- **Fato:** o HUB manda a pasta onde o VCD está, por exemplo `mass0:/EMULADORES/PS1/ROMS/XX.jogo.ELF`
+  (`src/games/popstarter.c`, passos 3 e 4). O POPSTARTER não olha essa pasta.
+- **Fato:** o HUB copia o `POPS_IOX.PAK` para `mass:/POPS/`, mas não o VCD (passo 6b).
+
+| Suspeita | Como provar | Correção, se for isso |
+|---|---|---|
+| VCD fora de `mass:/POPS/` | o mesmo VCD em `mass:/POPS/` abre pelo HUB | listar e abrir de `mass:/POPS/`, e oferecer mover o VCD para lá |
+| Pendrive em exFAT | o mesmo teste num pendrive FAT32 abre | avisar na tela |
+| `POPS_IOX.PAK` errado ou ausente | bloco de diagnóstico do log | avisar qual arquivo falta |
+
+Os arquivos da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`, BIOS) continuam fora do pacote.
+
+## Fase 3: Ember
+
+- **Fato:** o HUB troca bytes do `ember.elf` em cinco lugares para ele aceitar qualquer pasta (`src/games/ember.c`).
+- **Fato:** o Ember abre com os drivers do HUB ainda ligados.
+- **Fato:** se falta a `bios.bin`, o HUB anota o erro no log e abre mesmo assim.
+
+| Suspeita | Como provar | Correção, se for isso |
+|---|---|---|
+| Os drivers do HUB atrapalham os do Ember no MMCE | o mesmo jogo no pendrive abre | reiniciar o IOP antes de abrir |
+| As trocas de bytes não servem para a versão do arquivo | abrir o `ember.elf` original com o jogo em `games/` | só trocar bytes na versão conhecida |
+| BIOS ausente ou recusada | linhas `Ember: bios.bin` do log | parar e avisar na tela |
+
+## Ordem sugerida
+
+1. Fase 0, no console: é o que separa as suspeitas.
+2. Fase 1: um só conserto pode resolver dois emuladores.
+3. Fase 2: a causa mais provável já está no código.
+4. Fase 3: é a mais incerta.
+
+Cada correção é testada no PCSX2 e só conta como pronta depois do console.

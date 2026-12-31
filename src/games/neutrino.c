@@ -172,11 +172,9 @@ static int is_new_neutrino(const char *elf_path)
     return strstr(elf_path, NEW_DIR) != NULL;
 }
 
-int neutrino_find_elf(char *out_path, int max_len)
+static int find_new_elf(char *out_path, int max_len)
 {
-    int i;
-    const LauncherConfig *sys = ini_get();
-    for (i = 0; sys && sys->neutrino_new && s_neutrino_search_paths[i]; i++) {
+    for (int i = 0; s_neutrino_search_paths[i]; i++) {
         char path[128];
         const char *old = s_neutrino_search_paths[i], *dir = strstr(old, OLD_DIR);
         if (!dir)
@@ -189,6 +187,15 @@ int neutrino_find_elf(char *out_path, int max_len)
             return 0;
         }
     }
+    return -1;
+}
+
+int neutrino_find_elf(char *out_path, int max_len)
+{
+    int i;
+    const LauncherConfig *sys = ini_get();
+    if (sys && sys->neutrino_new && find_new_elf(out_path, max_len) == 0)
+        return 0;
     if (sys && sys->neutrino_new)
         log_warn("Neutrino novo: a pasta " NEW_DIR " nao foi encontrada, vale o atual");
     for (i = 0; s_neutrino_search_paths[i]; i++) {
@@ -410,7 +417,7 @@ static void convert_to_neutrino_dvd_arg(const char *full_path, GameDevice dev, c
     if (strncmp(full_path, "host:", 5) == 0) {
         snprintf(out_arg, max_len, "-dvd=host:%s", full_path + 5);
     } else if (strncmp(full_path, "smb:/", 5) == 0) {
-        snprintf(out_arg, max_len, "-dvd=udpbd:%s", full_path + 5);
+        snprintf(out_arg, max_len, "-dvd=smb:%s", full_path + 5);
     } else {
         snprintf(out_arg, max_len, "-dvd=%.*s", max_len - 6, full_path);
     }
@@ -449,6 +456,118 @@ static int count_fragments(const char *path)
     return n;
 }
 
+/* ─── Jogos da rede (SMB) ──────────────────────────────────────────────────────
+ * neutrino-smb.elf e o carregador do Neutrino atual com o driver SMB, na mesma pasta dele
+ * (modules/neutrino_hub/montar_rede.sh). Os outros jogos continuam no neutrino.elf. */
+
+static int find_smb_elf(char *out_path, int max_len)
+{
+    for (int i = 0; s_neutrino_search_paths[i]; i++) {
+        char path[128];
+        const char *old = s_neutrino_search_paths[i], *dir = strstr(old, OLD_DIR);
+        if (!dir)
+            continue;
+        snprintf(path, sizeof(path), "%.*s" OLD_DIR "neutrino-smb.elf", (int)(dir - old), old);
+        if (file_exists(path)) {
+            snprintf(out_path, max_len, "%s", path);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+#define NEUTRINO_SMB_MAX_PATH 127 /* SMB_NAME_MAX do smb_conn.h do Neutrino */
+
+int neutrino_smb_can_run(const GameItem *game, char *why, int max_len)
+{
+    const LauncherConfig *cfg = ini_get();
+    const char *ext = strrchr(game->path, '.'), *w = NULL;
+    int a, b, c, d;
+    char x, elf[256];
+
+    if (ext && strcasecmp(ext, ".zso") == 0)
+        w = "Jogo ZSO: abrindo pelo OPL";
+    else if (!cfg || cfg->smb_proto != 0)
+        w = "Rede em SMB1: abrindo pelo OPL";
+    else if (sscanf(cfg->smb_server, "%d.%d.%d.%d%c", &a, &b, &c, &d, &x) != 4)
+        w = "Servidor por nome, sem IP: abrindo pelo OPL";
+    else if (strlen(game->path) > NEUTRINO_SMB_MAX_PATH + 5)
+        w = "Nome do jogo longo demais para o Neutrino: abrindo pelo OPL";
+    else if (find_smb_elf(elf, sizeof(elf)) != 0)
+        w = "Falta SYS-LOAD/neutrino/neutrino-smb.elf: abrindo pelo OPL";
+    if (w)
+        log_warn("Neutrino pela rede: %s", w);
+    snprintf(why, max_len, "%s", w ? w : "");
+    return !w;
+}
+
+/* Texto entre aspas de um arquivo TOML */
+static void toml_text(char *out, int max_len, const char *in)
+{
+    int n = 0;
+    for (; *in && n < max_len - 2; in++) {
+        if (*in == '"' || *in == '\\')
+            out[n++] = '\\';
+        out[n++] = *in;
+    }
+    out[n] = '\0';
+}
+
+/* O Neutrino le o endereco e o login de config/bsd-smb.toml. Como no conf_network.cfg do OPL, a senha fica nesse
+ * arquivo, nunca no log. So grava se mudou. */
+static int write_smb_config(const char *elf_path)
+{
+    const LauncherConfig *cfg = ini_get();
+    char path[300], user[64], pass[64], share[64], login[448];
+    static char text[1536], old[1536];
+
+    snprintf(path, sizeof(path), "%s", elf_path);
+    char *slash = strrchr(path, '/');
+    if (!slash) return -1;
+    snprintf(slash + 1, sizeof(path) - (slash + 1 - path), "config/bsd-smb.toml");
+
+    toml_text(user, sizeof(user), cfg->smb_user[0] ? cfg->smb_user : "guest");
+    toml_text(pass, sizeof(pass), cfg->smb_password);
+    toml_text(share, sizeof(share), cfg->smb_share[0] ? cfg->smb_share : "ps2smb");
+    const char *ip = net_manager_get_ip();
+    int port = (cfg->smb_port > 0 && cfg->smb_port != 139) ? cfg->smb_port : 445; /* 139 e do SMB1 */
+    snprintf(login, sizeof(login),
+             "args = [\"ip=%s\", \"mask=%s\", \"gw=%s\", \"srv=%s\", \"port=%d\", \"user=%s\", \"pass=%s\", \"share=%s\"]\n",
+             ip, net_manager_get_netmask(), net_manager_get_gateway(), cfg->smb_server, port, user, pass, share);
+    int len = snprintf(text, sizeof(text),
+             "# Gravado pelo PS2 HUB ao abrir um jogo da rede\n"
+             "name = \"SMB driver\"\n"
+             "depends = [\"i_dev9_hidden\"]\n"
+             "[[module]]\nfile = \"iomanX.irx\"\nenv = [\"LE\"]\n"
+             "[[module]]\nfile = \"fileXio.irx\"\nenv = [\"LE\"]\n"
+             "[[module]]\nfile = \"smap_smb.irx\"\nenv = [\"LE\", \"EE\"]\n"
+             "[[module]]\nfile = \"ministack_smb.irx\"\nargs = [\"ip=%s\"]\nenv = [\"LE\", \"EE\"]\n"
+             "[[module]]\nfile = \"smb_ioman.irx\"\n%senv = [\"LE\"]\n"
+             "[[module]]\nfile = \"smb_fhi.irx\"\n%senv = [\"EE\"]\n", ip, login, login);
+    if (len <= 0 || len >= (int)sizeof(text)) return -1;
+
+    int bus = sio2_path_uses_bus(path), ok, same = 0;
+    if (bus) sio2_lock();
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        same = (int)fread(old, 1, sizeof(old), f) == len && memcmp(old, text, len) == 0;
+        fclose(f);
+    }
+    ok = same;
+    if (!same && (f = fopen(path, "wb"))) {
+        ok = (int)fwrite(text, 1, len, f) == len;
+        ok &= fclose(f) == 0;
+    }
+    if (bus) sio2_unlock();
+    memset(text, 0, sizeof(text));
+    memset(old, 0, sizeof(old));
+    memset(login, 0, sizeof(login));
+    memset(pass, 0, sizeof(pass));
+    log_info("Neutrino pela rede: %s %s (PS2 %s, servidor %s:%d/%s)", path,
+             same ? "ja estava em dia" : ok ? "gravado" : "NAO gravado", ip, cfg->smb_server, port, share);
+    return ok ? 0 : -1;
+}
+
 static const char *s_title;
 
 static void writing_ee_core(void)
@@ -470,9 +589,25 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
 
     memset(&s_error, 0, sizeof(s_error));
 
-    if (neutrino_find_elf(elf_path, sizeof(elf_path)) != 0) {
+    const int smb = (game->device == DEV_SMB || strncmp(game->path, "smb:", 4) == 0);
+    if ((smb ? find_smb_elf(elf_path, sizeof(elf_path)) : neutrino_find_elf(elf_path, sizeof(elf_path))) != 0) {
         log_error("Impossivel iniciar: neutrino.elf nao encontrado!");
         return -1;
+    }
+    if (smb && !net_manager_is_connected()) {
+        snprintf(s_error.title, sizeof(s_error.title), "Rede desligada");
+        snprintf(s_error.line1, sizeof(s_error.line1), "O jogo esta na rede e o PS2 nao esta conectado.");
+        snprintf(s_error.line2, sizeof(s_error.line2), "Confira o cabo e Configuracoes > Rede.");
+        return -2;
+    }
+    if (smb) {
+        launch_show(game->title, "CONFERINDO O PC DOS JOGOS...");
+        if (!smb_manager_server_answers()) {
+            snprintf(s_error.title, sizeof(s_error.title), "Sem acesso ao PC dos jogos");
+            snprintf(s_error.line1, sizeof(s_error.line1), "Endereco: %.40s", ini_get()->smb_server);
+            snprintf(s_error.line2, sizeof(s_error.line2), "Confira o PC, o endereco, o usuario e a senha.");
+            return -2;
+        }
     }
 
     /* Antes de parar qualquer tarefa: se o jogo nao tem como abrir, o HUB explica e continua */
@@ -499,6 +634,14 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     const char *igr_note = "Para voltar ao HUB no jogo: L1+L2+R1+R2+START+SELECT";
     launch_show_note(game->title, starting, igr_note);
     launch_stop_tasks("Neutrino");
+
+    if (smb && write_smb_config(elf_path) != 0) {
+        snprintf(s_error.title, sizeof(s_error.title), "Nao gravou a rede do Neutrino");
+        snprintf(s_error.line1, sizeof(s_error.line1), "Arquivo: SYS-LOAD/neutrino/config/bsd-smb.toml");
+        snprintf(s_error.line2, sizeof(s_error.line2), "Confira se ha espaco e se o cartao aceita gravar.");
+        launch_resume_tasks();
+        return -2;
+    }
 
     /* Volta ao HUB pelos botoes: programa do memory card, se houver, senao menu do PS2 */
     const char *igr_exit = "rom0:OSDSYS";
@@ -535,8 +678,8 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         bsd = "mmce"; /* sistema de arquivos: sem -bsdfs */
     else if (strncmp(game->path, "hdd0:", 5) == 0 || game->device == DEV_HDD)
         bsd = "ata";
-    else if (strncmp(game->path, "smb:", 4) == 0 || game->device == DEV_SMB)
-        bsd = "udpbd";
+    else if (smb)
+        bsd = "smb"; /* sistema de arquivos: sem -bsdfs */
     else if (game->device == DEV_MX4SIO) /* pela midia, nao pela letra: mass1: pode ser um segundo pendrive */
         bsd = "mx4sio";
     else if (strncmp(game->path, "mass:", 5) == 0 || strncmp(game->path, "mass0:", 6) == 0 || game->device == DEV_USB)
@@ -548,7 +691,7 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
     argv[argc] = args_storage[argc];
     argc++;
 
-    if (strcmp(bsd, "mmce") != 0) { /* -bsdfs so vale para dispositivos de bloco (README do Neutrino) */
+    if (strcmp(bsd, "mmce") != 0 && !smb) { /* -bsdfs so vale para dispositivos de bloco (README do Neutrino) */
         snprintf(args_storage[argc], MAX_ARG_LEN, "-bsdfs=exfat");
         argv[argc] = args_storage[argc];
         argc++;
@@ -569,6 +712,11 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
         if (cfg->mc_mode == 1) vmc_mode = VMC_MODE_PER_GAME;
         else if (cfg->mc_mode == 2) vmc_mode = VMC_MODE_DISABLED;
         else if (cfg->mc_mode == 3) vmc_mode = VMC_MODE_SHARED;
+    }
+
+    if (smb && vmc_mode != VMC_MODE_DISABLED) {
+        log_info("Neutrino pela rede: sem cartao virtual (VMC), vale o cartao fisico");
+        vmc_mode = VMC_MODE_DISABLED;
     }
 
     if (vmc_mode != VMC_MODE_DISABLED &&
@@ -618,7 +766,7 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
 
     /* -qb (Quick Boot): usa os drivers que o HUB ja carregou. No MX4SIO vale sempre: sem ele o jogo nao abriu
      * num SCPH-70012 (RiptOPL, src/platform/sysneutrino.cpp:1332). */
-    if (!cfg || cfg->fast_boot || game->device == DEV_MX4SIO) {
+    if (!smb && (!cfg || cfg->fast_boot || game->device == DEV_MX4SIO)) { /* na rede o Neutrino precisa carregar o driver dele */
         snprintf(args_storage[argc], MAX_ARG_LEN, "-qb");
         argv[argc] = args_storage[argc];
         argc++;
@@ -658,7 +806,7 @@ int neutrino_launch(const GameItem *game, const GameConfig *cfg)
 
     /* Conquistas: o agente do Neutrino do NULD (raagent.irx) manda a memoria ao cliente no celular. A rede do HUB
      * ainda esta ligada aqui; ela desliga logo antes do run_loader. */
-    if (game->platform == PLATFORM_PS2 && sys_cfg && sys_cfg->ra_enabled && !new_core && argc + 2 <= MAX_ARGS) {
+    if (game->platform == PLATFORM_PS2 && sys_cfg && sys_cfg->ra_enabled && !new_core && !smb && argc + 2 <= MAX_ARGS) {
         if (!file_contains(elf_path, "-ra=")) {
             log_warn("Conquistas: este neutrino.elf nao aceita -ra= (precisa do Neutrino do pacote)");
         } else {

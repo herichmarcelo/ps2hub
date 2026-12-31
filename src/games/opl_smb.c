@@ -456,7 +456,7 @@ static void sync_opl_network_cfg(const char *opl_elf_path, const unsigned char *
     }
 }
 
-int launch_opl_smb(const char *iso, const char *gameid, const char *media)
+int launch_opl_smb(const char *iso, const char *gameid, const char *media, const char *note)
 {
     char elf_path[320];
     char err_msg[256];
@@ -482,8 +482,15 @@ int launch_opl_smb(const char *iso, const char *gameid, const char *media)
     log_info("  argv[3] = %s", argv_exec[3]);
     log_info("  argv[4] = %s", argv_exec[4]);
 
+    launch_show(iso, "CONFERINDO O PC DOS JOGOS...");
+    if (!smb_manager_server_answers()) {
+        set_err(err_msg, sizeof(err_msg), "Sem acesso ao PC dos jogos. Confira o PC, o endereco, o usuario e a senha.");
+        log_error("OPL-SMB: %s", err_msg);
+        return -7;
+    }
+
     /* Feedback visual de boot */
-    launch_show(iso, "INICIANDO VIA OPL (SMB)...");
+    launch_show_note(iso, "INICIANDO VIA OPL (SMB)...", note && note[0] ? note : NULL);
 
     /* Controle USB no jogo: so com um ligado agora e com perfil, como em opl_launch */
     unsigned char pad_block[PAD_BLOCK_SIZE];

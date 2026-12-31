@@ -63,6 +63,10 @@ int smb_manager_download_file(const char *smb_rel_path, const char *dest_local_p
 int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len);
 
 /* Finaliza o subsistema SMB antes de transferir controle a outro ELF */
+/* 1 se o PC dos jogos aceita conexao agora e o login nao foi recusado. Sem isto, com o PC desligado, o motor do jogo fica
+ * na tela preta tentando conectar */
+int smb_manager_server_answers(void);
+
 void smb_manager_shutdown(void);
 
 /* Streaming direto de arquivos SMB (SMB1 e SMB2/SMB3) para o HMS Media Player */

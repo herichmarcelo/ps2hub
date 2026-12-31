@@ -31,4 +31,7 @@ int opl_gui_find_elf(char *out_path, int max_len);
 /* Prepara argumentos BDM/mini, CFG/<ID>.cfg, CHT e executa o jogo via OPL */
 int opl_launch(const GameItem *game, const GameConfig *cfg);
 
+/* 1 se o Neutrino pode abrir este jogo da rede (SMB). Se nao, why diz o motivo, para a tela */
+int neutrino_smb_can_run(const GameItem *game, char *why, int max_len);
+
 #endif

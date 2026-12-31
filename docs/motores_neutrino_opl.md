@@ -1,6 +1,6 @@
 # Os dois motores: Neutrino e OPL
 
-Vale para a versão 2.0.6. O **motor** é o programa que o HUB usa para rodar um jogo de PS2 a partir de um arquivo, no
+Vale para a versão 2.0.6. O que mudou na 2.1.1-teste está marcado. O **motor** é o programa que o HUB usa para rodar um jogo de PS2 a partir de um arquivo, no
 lugar do disco. O HUB tem dois. Depois que o jogo começa, o HUB já saiu da memória: quem trabalha é o motor.
 
 ## 1. Qual usar
@@ -11,7 +11,7 @@ lugar do disco. O HUB tem dois. Depois que o jogo começa, o HUB já saiu da mem
 | Jogar com **controle USB** | **OPL** |
 | Trapaças (cheats) | **OPL** |
 | Arquivo **`.zso`** | **OPL**, escolhido pelo HUB |
-| Jogo pela **rede** (SMB) | **OPL de rede**, escolhido pelo HUB |
+| Jogo pela **rede** (SMB) | O motor escolhido (**2.1.1-teste**). Até a 2.0.8, sempre o OPL de rede |
 | Modo de vídeo (GSM) definido no HUB | **Neutrino** |
 | Conquistas (em teste) | **Neutrino** |
 | Voltar ao HUB pelos botões | **Neutrino** |
@@ -27,7 +27,7 @@ lugar do disco. O HUB tem dois. Depois que o jogo começa, o HUB já saiu da mem
 |---|---|---|
 | Arquivo | `SYS-LOAD/neutrino/neutrino.elf` | `SYS-LOAD/opl/RIPTOPL.ELF` e `OPNPS2LD.ELF` (rede) |
 | Pendrive, MX4SIO e MMCE | Sim | Sim |
-| Rede SMB | Não | Sim, pelo `OPNPS2LD.ELF` |
+| Rede SMB | Sim, pelo `neutrino-smb.elf` (**2.1.1-teste**, falta testar no console) | Sim, pelo `OPNPS2LD.ELF` |
 | HD interno | O HUB passa o jogo ao Neutrino | O HUB só abre o menu do OPL |
 | ISO | Sim | Sim |
 | ZSO | Não pelo HUB | Sim |
@@ -41,6 +41,17 @@ lugar do disco. O HUB tem dois. Depois que o jogo começa, o HUB já saiu da mem
 
 "Sim" quer dizer que o recurso existe no código. O que já foi provado no console está no [`CHANGELOG.md`](../CHANGELOG.md)
 e em [`sources.md`](sources.md).
+
+### Jogos da rede desde a 2.1.1-teste
+
+O jogo segue o motor escolhido. O HUB troca para o OPL, e diz por quê na tela, quando:
+- o arquivo é `.zso`;
+- a rede está em SMB1, ou o servidor está por nome em vez de IP;
+- há um controle USB com perfil ligado e o jogo não tem motor próprio escolhido;
+- falta o `SYS-LOAD/neutrino/neutrino-smb.elf`.
+
+Antes de abrir, o HUB confere se o PC responde. Se não responder, ou se recusar o usuário e a senha, o jogo não abre e a
+tela diz o motivo. Memory card virtual e conquistas não valem na rede pelo Neutrino.
 
 ## 3. Neutrino
 

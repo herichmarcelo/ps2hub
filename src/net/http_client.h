@@ -28,6 +28,9 @@ int http_get_url(const char *url, char *buf, int max_buf, int *body_offset, int 
  * cb != 0 desiste e devolve HTTP_ERR_CANCELLED. */
 int http_get_url_cb(const char *url, char *buf, int max_buf, int *body_offset, int *body_len, HttpProgressCb cb, void *user);
 
+/* 0 se o endereco IPv4 aceita conexao TCP nesta porta dentro do prazo; senao HTTP_ERR_* */
+int http_tcp_probe(const char *ip, int port, int timeout_sec);
+
 /* Realiza requisição HTTP/HTTPS direta especificando parâmetros */
 int http_request(const char *host, int port, int is_https, const char *path, char *buf, int max_buf, int *body_offset, int *body_len);
 

@@ -232,6 +232,20 @@ static int connect_with_timeout(int s, const struct sockaddr *addr, socklen_t ad
     return 0;
 }
 
+int http_tcp_probe(const char *ip, int port, int timeout_sec)
+{
+    struct sockaddr_in sin;
+    int s = socket(AF_INET, SOCK_STREAM, 0), r;
+    if (s < 0) return HTTP_ERR_CONNECT;
+    memset(&sin, 0, sizeof(sin));
+    sin.sin_family = AF_INET;
+    sin.sin_port = htons(port);
+    sin.sin_addr.s_addr = inet_addr(ip);
+    r = connect_with_timeout(s, (struct sockaddr *)&sin, sizeof(sin), timeout_sec);
+    close(s);
+    return r;
+}
+
 /* ─── DNS Cache e Resolução Direta (Compatível com PCSX2 Sockets e Hardware Real) ─ */
 
 typedef struct {

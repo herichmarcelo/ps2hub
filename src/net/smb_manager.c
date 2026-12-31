@@ -1,4 +1,5 @@
 #include "net/smb_manager.h"
+#include "net/http_client.h"
 #include "net/net_manager.h"
 #include "irx/irx_modules.h"
 #include "games/iso9660.h"
@@ -204,7 +205,12 @@ static void smb_worker_thread(void *arg)
                     smb2_set_password(s_smb2_ctx, cfg->smb_password);
                 }
 
-                int ret = smb2_connect_share(s_smb2_ctx, cfg->smb_server, cfg->smb_share, user);
+                char server[80]; /* a libsmb2 usa a 445 se a porta nao vier junto do endereco; a 139 e do SMB1 */
+                if (cfg->smb_port > 0 && cfg->smb_port != 445 && cfg->smb_port != 139)
+                    snprintf(server, sizeof(server), "%s:%d", cfg->smb_server, cfg->smb_port);
+                else
+                    snprintf(server, sizeof(server), "%s", cfg->smb_server);
+                int ret = smb2_connect_share(s_smb2_ctx, server, cfg->smb_share, user);
                 if (ret < 0) {
                     const char *err = smb2_get_error(s_smb2_ctx);
                     log_warn("SMB2: Erro ao conectar share '%s/%s': %s (ret=%d)",
@@ -722,6 +728,34 @@ int smb_manager_extract_iso_id(const char *subpath, char *out_id, size_t max_len
 
 /* Limite de 5 s da libsmb2 (smb2_set_timeout) mais 1 s do poll interno dela */
 #define SMB_CONNECT_WAIT_MS 6000
+
+int smb_manager_server_answers(void)
+{
+    const LauncherConfig *cfg = ini_get();
+    int a, b, c, d;
+    char x;
+    /* Login recusado: outro programa tentando de novo so gasta tentativas, e o Windows bloqueia a conta */
+    if (s_smb_state == SMB_STATE_AUTH_FAILED) {
+        log_warn("SMB: login recusado pelo PC; o jogo nao sera aberto");
+        return 0;
+    }
+    if (s_smb_state == SMB_STATE_CONNECTED && s_smb2_ctx && smb_lock(2000)) {
+        int alive = s_smb2_ctx && smb2_echo(s_smb2_ctx) == 0;
+        smb_unlock();
+        if (alive) {
+            log_info("SMB: o servidor respondeu pela conexao do HUB");
+            return 1;
+        }
+    }
+    if (!cfg || sscanf(cfg->smb_server, "%d.%d.%d.%d%c", &a, &b, &c, &d, &x) != 4)
+        return 1; /* por nome: quem abre o jogo resolve */
+    clock_t t0 = clock();
+    int port = cfg->smb_port > 0 ? cfg->smb_port : 445;
+    int r = http_tcp_probe(cfg->smb_server, port, 4);
+    log_info("SMB: servidor %s:%d %s (%d ms)", cfg->smb_server, port, r == 0 ? "responde" : "NAO responde",
+             (int)(((long long)(clock() - t0) * 1000) / CLOCKS_PER_SEC));
+    return r == 0;
+}
 
 void smb_manager_shutdown(void)
 {

@@ -40,7 +40,7 @@ int opl_smb_build_argv(const char *elf_path,
  * Retorna 0 apenas se nunca deveria retornar (execucao bem-sucedida substitui o processo),
  * ou negativo em erro (sempre com log claro; opcionalmente preenche err_out).
  */
-int launch_opl_smb(const char *iso, const char *gameid, const char *media);
+int launch_opl_smb(const char *iso, const char *gameid, const char *media, const char *note); /* note: por que o OPL, ou NULL */
 
 /* Opcao de debug (padrao 0 = desligado): pular encerramento de rede/SMB antes do ELF */
 #ifndef OPL_SMB_DEBUG_SKIP_NET_SHUTDOWN
