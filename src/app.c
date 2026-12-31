@@ -78,12 +78,11 @@ void app_init(void) {
            (unsigned)((clock() - t_emu) * 1000 / CLOCKS_PER_SEC));
   boot_mark("emuladores");
   intro_stop();
-  filemanager_init();
   utilities_init();
   text_editor_init();
   downloads_init();
-  settings_init();
   wizard_init();
+  /* Gerenciador e Configuracoes leem pastas e o Neutrino: ficam para a primeira vez que a tela abrir (app_goto) */
   boot_mark("outras telas");
 
   LauncherConfig *cfg = ini_get();
@@ -160,6 +159,11 @@ void app_goto(ScreenId id) {
     }
     log_info("Jogos: tela pronta (%d jogos)", games_get_count(PLATFORM_ALL));
   } else if (id == SCREEN_FILEMANAGER) {
+    static int s_files_ready = 0;
+    if (!s_files_ready) {
+      s_files_ready = 1;
+      filemanager_init();
+    }
     filemanager_diag_reset();
     watchdog_step_main("Gerenciador: entrada rede");
     log_info("Gerenciador: rede inicio");
@@ -179,6 +183,11 @@ void app_goto(ScreenId id) {
     downloads_init();
     net_manager_ensure_started();
   } else if (id == SCREEN_SETTINGS) {
+    static int s_settings_ready = 0;
+    if (!s_settings_ready) {
+      s_settings_ready = 1;
+      settings_init();
+    }
     settings_video_sync(); /* uma escolha de resolucao que nao foi aplicada nao fica na lista */
     net_manager_ensure_started();
   } else if (id == SCREEN_WIZARD) {

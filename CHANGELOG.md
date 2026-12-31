@@ -4,6 +4,16 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.3-teste] - 2026-12-30
+
+Versão de teste, com tudo da 2.1.2-teste. Conferida só no PCSX2: o ganho de tempo no console ainda não foi medido.
+
+### Mudou
+- **O HUB guarda o código das ISOs já lidas** em `jogos_lidos.txt`, na pasta dele. A partir da segunda vez, só abre as
+  ISOs novas ou trocadas. Pode apagar o arquivo: ele lê tudo de novo.
+- O Gerenciador de arquivos e as Configurações carregam na primeira vez que são abertos, e não mais ao ligar.
+- A mesma pasta de jogos não é mais lida duas vezes por ter dois nomes (`mass0:DVD` e `mass:/DVD`).
+
 ## [2.1.2-teste] - 2026-12-30
 
 Versão de teste, com tudo da 2.1.1-teste. Conferida só no PCSX2, com um programa que imita o núcleo do RetroArch.

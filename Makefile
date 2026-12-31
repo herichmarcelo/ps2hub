@@ -64,6 +64,7 @@ EE_OBJS = \
 	src/fs/boot_installer.o \
 	src/boot_stub_elf.o \
 	src/games/iso9660.o \
+	src/games/iso_cache.o \
 	src/games/scan.o \
 	src/games/covers_mgr.o \
 	src/games/boxart_index.o \

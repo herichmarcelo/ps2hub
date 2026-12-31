@@ -1,5 +1,6 @@
 #include "games/scan.h"
 #include "games/iso9660.h"
+#include "games/iso_cache.h"
 #include "games/covers_mgr.h"
 #include "fs/hdd_manager.h"
 #include "irx/irx_modules.h"
@@ -85,6 +86,8 @@ static int already_listed(const char *filename, GameDevice dev)
     return 0;
 }
 
+static int s_quiet = 0; /* codigo veio do arquivo: sem linha no log (cada linha abre e fecha o arquivo no pendrive) */
+
 static void add_game(const char *title, const char *game_id, const char *path,
                      const char *filename, GamePlatform plat, GameFormat fmt,
                      GameRunner runner, GameDevice dev, u32 size_mb)
@@ -94,15 +97,6 @@ static void add_game(const char *title, const char *game_id, const char *path,
 
     if (already_listed(filename, dev))
         return;
-
-    /* Calcula tamanho real do arquivo via stat se possível. MMCE e MX4SIO: scan_directory ja mediu com a trava
-     * do barramento; aqui seria um acesso sem ela, junto com a tarefa de capas. */
-    if (dev != DEV_SMB && !sio2_path_uses_bus(path)) {
-        struct stat st;
-        if (stat(path, &st) == 0 && st.st_size > 0) {
-            size_mb = (u32)(st.st_size / (1024 * 1024));
-        }
-    }
 
     GameItem *g = &s_games[s_total_games++];
     strncpy(g->title, title, sizeof(g->title) - 1);
@@ -123,8 +117,9 @@ static void add_game(const char *title, const char *game_id, const char *path,
     g->device = dev;
     g->size_mb = size_mb;
 
-    log_info("Jogo detectado [%d]: '%s' (ID: %s, %u MB, Dev=%d)",
-             s_total_games, g->title, g->game_id, g->size_mb, (int)dev);
+    if (!s_quiet)
+        log_info("Jogo detectado [%d]: '%s' (ID: %s, %u MB, Dev=%d)",
+                 s_total_games, g->title, g->game_id, g->size_mb, (int)dev);
     if ((unsigned)dev <= DEV_MMCE) s_dev_count[dev]++; /* depois do item pronto */
 }
 
@@ -138,18 +133,19 @@ int games_scan_dev_count(GameDevice dev)
  * A trava nunca fica presa durante a recursao. */
 #define SIO2_CALL(bus, expr) do { if (bus) sio2_lock(); expr; if (bus) sio2_unlock(); } while (0)
 
-static void scan_directory(const char *base_path, int depth, GameDevice dev)
+/* 1 se a pasta existe */
+static int scan_directory(const char *base_path, int depth, GameDevice dev)
 {
     DIR *d;
     struct dirent *ent;
     int bus = sio2_path_uses_bus(base_path);
 
     if (depth > 4 || s_total_games >= MAX_GAMES)
-        return;
+        return 0;
 
     SIO2_CALL(bus, d = opendir(base_path));
     if (!d)
-        return;
+        return 0;
 
     log_info("Varrendo pasta: %s", base_path);
 
@@ -173,9 +169,19 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
                 char id[GAME_ID_LEN] = {0};
                 clean_title(ent->d_name, title, sizeof(title));
 
-                /* 1. Extrai ID do SYSTEM.CNF via 64-bit ISO9660 */
-                int id_ret;
-                SIO2_CALL(bus, id_ret = iso9660_extract_id(full_path, id, sizeof(id)));
+                struct stat iso_st;
+                int st_ret;
+                SIO2_CALL(bus, st_ret = stat(full_path, &iso_st));
+                u64 iso_size = (st_ret == 0 && iso_st.st_size > 0) ? (u64)iso_st.st_size : 0;
+                u32 iso_time = iso_size ? (u32)iso_st.st_mtime : 0;
+
+                /* 1. Codigo ja lido em outro boot; senao, extrai do SYSTEM.CNF via 64-bit ISO9660 */
+                int id_ret = 0;
+                s_quiet = iso_cache_get(ent->d_name, iso_size, iso_time, id, sizeof(id));
+                if (!s_quiet) {
+                    SIO2_CALL(bus, id_ret = iso9660_extract_id(full_path, id, sizeof(id)));
+                    iso_cache_put(ent->d_name, iso_size, iso_time, id_ret == 0 ? id : "");
+                }
                 if (id_ret != 0 || id[0] == '\0') {
                     /* 2. Fallback: extrai do nome do arquivo (OPL naming) */
                     if (!iso9660_name_serial(ent->d_name, id, sizeof(id))) {
@@ -184,11 +190,8 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
                 }
 
                 unsigned int mb = 0;
-                struct stat iso_st;
-                int st_ret;
-                SIO2_CALL(bus, st_ret = stat(full_path, &iso_st));
-                if (st_ret == 0 && iso_st.st_size > 0) {
-                    mb = (unsigned int)((u64)iso_st.st_size / (1024ULL * 1024ULL));
+                if (iso_size) {
+                    mb = (unsigned int)(iso_size / (1024ULL * 1024ULL));
                 } else {
                     s64 sz64 = 0;
                     if (bus) sio2_lock();
@@ -204,6 +207,7 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
 
                 add_game(title, id, full_path, ent->d_name,
                          PLATFORM_PS2, FORMAT_ISO, RUNNER_NEUTRINO, dev, mb);
+                s_quiet = 0;
             }
             continue;
         }
@@ -230,6 +234,7 @@ static void scan_directory(const char *base_path, int depth, GameDevice dev)
     }
 
     SIO2_CALL(bus, closedir(d));
+    return 1;
 }
 
 void games_scan_init(void)
@@ -246,6 +251,8 @@ int games_scan_quick(void)
 
     /* O driver do MX4SIO entra depois do boot (games/mx4sio_auto.c); aqui so ve se o cartao ja apareceu */
     mx4sio_poll();
+
+    int boot_dvd = 0; /* DVD da pasta do HUB ja lida: "DVD" e "./DVD" sao a mesma */
 
     /* 1. Se g_boot_path estiver definido, escaneia relativo ao executável */
     if (g_boot_path[0] != '\0') {
@@ -277,26 +284,32 @@ int games_scan_quick(void)
 
         char path_buf[300];
         snprintf(path_buf, sizeof(path_buf), "%s/DVD", base);
-        scan_directory(path_buf, 0, dev);
+        boot_dvd = scan_directory(path_buf, 0, dev);
 
         snprintf(path_buf, sizeof(path_buf), "%s/CD", base);
         scan_directory(path_buf, 0, dev);
     }
 
     /* 2. Unidades BDM (USB e MX4SIO em mass0..mass3 + alias mass:) */
+    int mass0 = 0;
     for (int unit = 0; unit < 4; unit++) {
         GameDevice dev = mx4sio_is_mass_unit(unit) ? DEV_MX4SIO : DEV_USB;
         char dir_buf[24];
-        snprintf(dir_buf, sizeof(dir_buf), "mass%d:DVD", unit);
-        scan_directory(dir_buf, 0, dev);
-        snprintf(dir_buf, sizeof(dir_buf), "mass%d:/DVD", unit);
-        scan_directory(dir_buf, 0, dev);
-        snprintf(dir_buf, sizeof(dir_buf), "mass%d:CD", unit);
-        scan_directory(dir_buf, 0, dev);
-        snprintf(dir_buf, sizeof(dir_buf), "mass%d:/CD", unit);
-        scan_directory(dir_buf, 0, dev);
+        int any = 0;
+        /* A mesma pasta com e sem a barra: a segunda forma so se a primeira nao abriu */
+        for (int cd = 0; cd < 2; cd++) {
+            const char *name = cd ? "CD" : "DVD";
+            snprintf(dir_buf, sizeof(dir_buf), "mass%d:%s", unit, name);
+            int ok = scan_directory(dir_buf, 0, dev);
+            if (!ok) {
+                snprintf(dir_buf, sizeof(dir_buf), "mass%d:/%s", unit, name);
+                ok = scan_directory(dir_buf, 0, dev);
+            }
+            any |= ok;
+        }
+        if (unit == 0) mass0 = any;
     }
-    {
+    if (!mass0) { /* mass: e o mesmo que mass0: */
         GameDevice dev0 = mx4sio_is_mass_unit(0) ? DEV_MX4SIO : DEV_USB;
         scan_directory("mass:DVD",  0, dev0);
         scan_directory("mass:/DVD", 0, dev0);
@@ -332,8 +345,10 @@ int games_scan_quick(void)
     };
 
     for (int i = 0; s_quick_targets[i].path; i++) {
+        if (boot_dvd && !strchr(s_quick_targets[i].path, ':')) continue;
         scan_directory(s_quick_targets[i].path, 0, s_quick_targets[i].dev);
     }
+    iso_cache_flush();
 
     log_info("Varredura rapida concluida: %d jogo(s) encontrado(s)", s_total_games);
     return s_total_games;
@@ -381,6 +396,7 @@ int games_scan_hdd_only(void)
         }
     }
 
+    iso_cache_flush();
     int added = s_total_games - prev_count;
     log_info("Varredura HDD concluida: %d novo(s) jogo(s) adicionado(s) (total=%d)", added, s_total_games);
     return added;
@@ -403,6 +419,7 @@ int games_scan_mx4sio_only(void)
         scan_directory(dir, 0, DEV_MX4SIO);
     }
 
+    iso_cache_flush();
     int added = s_total_games - prev_count;
     log_info("Varredura MX4SIO concluida: %d novo(s) jogo(s) adicionado(s) (total=%d)", added, s_total_games);
     return added;

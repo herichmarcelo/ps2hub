@@ -591,13 +591,18 @@ static void draw_tools_icon_custom(int x, int y, int size, unsigned color)
     gfx_rect((int)(sx2 - 4), (int)(sy2 - 4), 9, 9, color);
 }
 
-static void poll_mc_info(void)
+static void mc_ready(void)
 {
     static int s_inited = 0;
     if (!s_inited) {
         mcInit(MC_TYPE_MC);
         s_inited = 1;
     }
+}
+
+static void poll_mc_info(void)
+{
+    mc_ready();
 
     for (int port = 0; port < 2; port++) {
         int type = MC_TYPE_NONE;
@@ -642,7 +647,7 @@ void utilities_init(void)
     s_modal_action = 0;
     s_toast_timer  = 0;
     s_mc_polled    = 0;
-    poll_mc_info();
+    mc_ready(); /* os cartoes sao consultados ao entrar na aba deles */
     s_hdd_part_count = 0;
     s_hdd_scanned    = 0;
     s_hdd_sel_part   = 0;
