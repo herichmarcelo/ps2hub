@@ -22,11 +22,42 @@ tem MMCE, então lá tudo vem do pendrive. Isso combina com "funciona no PCSX2 e
 - **Fato:** o RetroArch reinicia o IOP ao abrir e carrega só memory card, USB, MX4SIO, CD e HD. Não há MMCE na lista
   (`frontend/drivers/platform_ps2.c`, `reset_IOP` e `init_drivers`, lido em 2026-12-30).
 - **Fato:** o POPSTARTER só procura o jogo em `mass:/POPS/` e `mass:/POPS0/` a `POPS9/` (`docs/sources.md:113`).
-- **Falta saber:** onde estão os jogos e os executáveis no PS2 do usuário. O log responde.
+- **Fato:** o usuário tem jogos nos quatro lugares: MMCE, MX4SIO, pendrive e rede (SMB) (resposta de 2026-12-30).
+
+### O que o HUB procura hoje (lido no código)
+
+- **Fato:** se existe `EMULADORES/` com algum console no MMCE, o HUB para ali e **ignora o pendrive**
+  (`src/games/emu_manager.c`, `emu_manager_init`, `r == 0`). O executável do emulador também vem primeiro do MMCE
+  (`resolve_motor_elf`).
+- **Fato:** `EMULADORES/` não é procurada no MX4SIO, a não ser que o cartão seja a unidade `mass0:`, nem na rede.
+- **Fato:** os arquivos do POPSTARTER não são procurados no MMCE (`src/games/popstarter.c`,
+  `find_file_in_candidate_paths`).
+
+Com isso, um jogo que está no MMCE e no pendrive abre sempre pelo MMCE. No RetroArch, é o lugar que não funciona.
+
+### Quem consegue ler de onde
+
+| Motor | Pendrive | MX4SIO | MMCE | Rede (SMB) |
+|---|---|---|---|---|
+| RetroArch (Mega Drive, WonderSwan) | sim | tem o driver; falta testar pelo HUB | **não** | **não** |
+| POPSTARTER | só em `mass:/POPS/` | sem prova | sem prova; o HUB nem procura | tem modo próprio de rede? conferir |
+| Ember | sim | o `.cfg` dele cita; falta testar pelo HUB | o `.cfg` dele cita; tela preta na planilha | não aparece no `.cfg` |
+
+### Proposta
+
+1. **Listar os quatro lugares** e mostrar em cada jogo de onde ele vem.
+2. **RetroArch, jogo no MMCE ou na rede:** copiar o jogo e o executável para uma pasta temporária no pendrive ou no MX4SIO
+   e abrir de lá. São arquivos pequenos. Sem pendrive nem MX4SIO, avisar na tela em vez de abrir o menu do RetroArch.
+3. **POPSTARTER:** só oferecer onde ele funciona. Um VCD tem centenas de MB, então não dá para copiar a cada partida.
+4. **PS1 em outros lugares:** Ember, depois de resolver a trava dele.
 
 ## Fase 0: juntar provas no console (vem antes de tudo)
 
-Abrir um jogo de cada, um por vez. Depois de cada tentativa, desligar, ligar, entrar no HUB e copiar do pendrive o
+Primeiro teste, sem mexer no HUB: renomear a pasta `EMULADORES` do cartão MMCE para `EMULADORES_`, e `SYS-LOAD/wonderswan` e
+`SYS-LOAD/pgen` do mesmo jeito. Com jogo e executável no pendrive, abrir o WonderSwan. Se abrir direto, a causa está
+provada. Depois é só voltar os nomes.
+
+Em seguida, com os nomes de volta, abrir um jogo de cada, um por vez. Depois de cada tentativa, desligar, ligar, entrar no HUB e copiar do pendrive o
 `launcher_prev.log`. Uma foto da tela onde parou ajuda.
 
 | Ordem | Jogo | Linhas que interessam |
@@ -77,14 +108,14 @@ Os arquivos da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`, BIOS) continuam
 
 | Suspeita | Como provar | Correção, se for isso |
 |---|---|---|
-| Os drivers do HUB atrapalham os do Ember no MMCE | o mesmo jogo no pendrive abre | reiniciar o IOP antes de abrir |
+| Os drivers do HUB atrapalham os do Ember no MMCE | o mesmo jogo no pendrive abre | abrir pelo `launcher.elf` do próprio Ember, ou reiniciar o IOP antes |
 | As trocas de bytes não servem para a versão do arquivo | abrir o `ember.elf` original com o jogo em `games/` | só trocar bytes na versão conhecida |
 | BIOS ausente ou recusada | linhas `Ember: bios.bin` do log | parar e avisar na tela |
 
 ## Ordem sugerida
 
 1. Fase 0, no console: é o que separa as suspeitas.
-2. Fase 1: um só conserto pode resolver dois emuladores.
+2. Fase 1, com a lista dos quatro lugares: um só conserto pode resolver dois emuladores.
 3. Fase 2: a causa mais provável já está no código.
 4. Fase 3: é a mais incerta.
 
