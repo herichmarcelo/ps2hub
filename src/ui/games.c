@@ -2502,19 +2502,11 @@ void games_draw(void)
             }
 
             if (s_opt_row == 2 || s_opt_row == 3) {
-                const char *gw = i18n("gsm.warn_short");
-                int gww = gfx_text_width(&gfx_font_mono, gw);
-                if (gww > pw) {
-                    char gl1[88] = {0}, gl2[88] = {0};
-                    snprintf(gl1, sizeof(gl1), "%.80s", gw);
-                    if (strlen(gw) > 80) snprintf(gl2, sizeof(gl2), "%.80s", gw + 80);
-                    gfx_rect(px, py + ph + 6, pw, gl2[0] ? 40 : 24, BG);
-                    gfx_text(&gfx_font_mono, px + 14, py + ph + 9, gl1, 0xFFCA28);
-                    if (gl2[0]) gfx_text(&gfx_font_mono, px + 14, py + ph + 26, gl2, 0xFFCA28);
-                } else {
-                    gfx_rect(px, py + ph + 6, pw, 24, BG);
-                    gfx_text(&gfx_font_mono, px + (pw - gww) / 2, py + ph + 9, gw, 0xFFCA28);
-                }
+                /* Em 480i sobram 40 linhas embaixo do painel */
+                int hy = (py + ph + 6 + 40 <= gfx_h()) ? py + ph + 6 : gfx_h() - 40;
+                gfx_rect(px, hy, pw, 40, BG);
+                ui_text_wrap(&gfx_font_mono, px + 14, hy + 2, pw - 28, 17, 2,
+                             i18n(s_opt_row == 2 ? "gsm.help_video" : "gsm.help_compat"), 0xFFCA28);
             }
         }
     }

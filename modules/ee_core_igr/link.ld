@@ -20,6 +20,11 @@ services_start        = 0x86c88;
 services_exit         = 0x86cac;
 ee_core_load_module   = 0x8766c;
 
+/* gsm_api.c: a mesma conta de tela do original */
+gsm_disable_bpc       = 0x88444;
+gsm_mod_DISPLAY       = 0x88464;
+gsm_update_scaling    = 0x886e0;
+
 ENTRY(_ee_core_start)
 _ee_core_start        = 0x841f8;
 
@@ -31,7 +36,14 @@ PHDRS
 
 SECTIONS
 {
-    .core 0x84000 : { *(.core) } :core
+    .core 0x84000 : {
+        *(.core)
+        ASSERT(ABSOLUTE(.) == 0x88aa8, "tratador do GSM fora do lugar");
+        *gsm_access.o(.text.ps2hub_gsm_access)
+        ASSERT(ABSOLUTE(.) <= 0x89160, "gsm_access.c nao cabe no lugar do tratador antigo");
+        . = 0x89160 - 0x84000;
+        *(.core2)
+    } :core
     .core_bss 0x8d240 (NOLOAD) : { . += 0x90e88 - 0x8d240; } :core
 
     /* Area livre do ee_core: vai ate a pilha, em 0x94000 */

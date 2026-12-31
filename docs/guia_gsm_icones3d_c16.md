@@ -7,7 +7,9 @@ Este documento descreve a arquitetura, os arquivos modificados/criados, os forma
 ## 1. Integração do GSM (via Neutrino `-gsm=<v>[:<c>]`)
 
 ### O que faz
-Permite forçar o modo de saída de vídeo (`480p/576p`, `240p/288p`, `1080i x1/x2/x3`) e o ajuste de compatibilidade (`1`, `2`, `3`) **somente para jogos de PS2 iniciados pelo Neutrino**, de forma global ou por jogo, sem alterar a resolução interna do jogo nem portar código legado do OPL.
+Permite forçar o modo de saída de vídeo (`480p/576p`, `240p/288p`, `1080i x1/x2/x3`) e o ajuste de compatibilidade (`1`, `2`, `3`) para jogos de PS2 (no Neutrino e, desde a 2.1.4-teste, também no OPL), de forma global ou por jogo, sem alterar a resolução interna do jogo.
+
+No Neutrino, quem faz isso durante o jogo é o `ee_core.elf`. A correção de travas da 2.1.5-teste está em `modules/ee_core_igr/ORIGIN.md`.
 
 ### Arquivos envolvidos
 - `src/games/gsm.h` / `src/games/gsm.c` — modelo `GsmSetting`, parser seguro de `.ini`, formatação por tabela fixa (`gsm_format_arg`), resolução de prioridade (`gsm_resolve`) e persistência por jogo (`gsm.ini`).

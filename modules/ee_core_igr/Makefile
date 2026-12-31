@@ -13,8 +13,9 @@ all: check
 	$(EECC) $(EECFLAGS) -c exit.c -o exit.o
 	$(EECC) $(EECFLAGS) -c restart.c -o restart.o
 	$(EECC) $(EECFLAGS) -c screen.c -o screen.o
+	$(EECC) $(EECFLAGS) -I. -ffunction-sections -fno-jump-tables -fno-strict-aliasing -c gsm_access.c -o gsm_access.o
 	$(EECC) -G0 -DEE_CORE='"$(EE_CORE)"' -c core.S -o core.o
-	$(EECC) $(EELDFLAGS) -o $(OUT) core.o exit.o restart.o screen.o -L$(PS2SDK)/ee/lib -lpatches
+	$(EECC) $(EELDFLAGS) -o $(OUT) core.o exit.o restart.o screen.o gsm_access.o -L$(PS2SDK)/ee/lib -lpatches
 
 check:
 	@echo "$(EE_CORE_SHA256)  $(EE_CORE)" | sha256sum -c - >/dev/null 2>&1 || { \

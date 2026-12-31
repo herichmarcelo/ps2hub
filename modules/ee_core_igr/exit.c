@@ -23,8 +23,9 @@ void services_exit(void);
 int ee_core_load_module(const char *path, int arg_len, const char *args, int *result, int function, int dont_wait);
 
 /* O HUB procura o texto PS2HUB-IGR para saber se este arquivo e do pacote dele (src/games/igr.c). O HUB 1.0.87
- * e o 1.0.88 procuram PS2HUB-IGR1: por isso o numero nao muda. O rN e a revisao: r3 = HUB 1.0.90, r4 = HUB 1.0.91. */
-const char ps2hub_igr_marker[] __attribute__((used)) = "PS2HUB-IGR1 r4";
+ * e o 1.0.88 procuram PS2HUB-IGR1: por isso o numero nao muda. O rN e a revisao: r3 = HUB 1.0.90, r4 = HUB 1.0.91,
+ * r5 = HUB 2.1.5. */
+const char ps2hub_igr_marker[] __attribute__((used)) = "PS2HUB-IGR1 r5";
 
 #define USER_MEM_START 0x00100000
 #define USER_MEM_END 0x02000000

@@ -564,13 +564,13 @@ static ConfigItem s_tab3_items[] = {
     },
     {
         "GSM (Saida de Video)",
-        "Forca o modo de saida de video nos jogos PS2 via Neutrino (-gsm). Padrao: Desligado.",
+        "Vale para todos os jogos de PS2, no Neutrino e no OPL. Cada jogo pode ter o seu em Triangulo. Padrao: Desligado.",
         0, 6,
         { "Desligado", "480p/576p (fp2)", "240p/288p (fp1)", "1080i x1", "1080i x2", "1080i x3" }
     },
     {
         "GSM Compatibilidade",
-        "Ajuste de field flipping do GSM (1/2/3). Use apenas se a imagem tremer ou cortar.",
+        "Corrige a imagem de alguns jogos quando o video e forcado.",
         0, 4,
         { "Nenhuma", "1 (GSM/OPL)", "2", "3" }
     },
@@ -2205,6 +2205,12 @@ void settings_draw(void)
             }
         }
 
+        /* Sem o painel da direita (480i/480p), a ajuda do GSM fica entre a lista e o rodape, se couber */
+        int help_y = list_y + max_visible * (row_h + row_gap) - row_gap + 2;
+        if (!has_det && s_active_tab == 3 && (s_sel_row == 7 || s_sel_row == 8) && help_y + 34 <= footer_y)
+            ui_text_wrap(&gfx_font_mono, list_x, help_y, list_w, 16, 2,
+                         i18n(s_sel_row == 7 ? "gsm.help_video" : "gsm.help_compat"), 0xFFCA28);
+
         /* 4. Painel Lateral Direito (apenas quando ha largura >= 880px) */
         if (has_det) {
         int det_x = compact ? (list_x + list_w + 18) : 810;
@@ -2350,7 +2356,7 @@ void settings_draw(void)
                 if (s_active_tab == 3 && (s_sel_row == 7 || s_sel_row == 8)) {
                     wy += 10;
                     wy += 18 * ui_text_wrap(&gfx_font_mono, det_x + 16, wy, det_w - 32, 18, (det_y + det_h - 6 - wy) / 18,
-                                            i18n("gsm.warn_short"), 0xFFCA28);
+                                            i18n(s_sel_row == 7 ? "gsm.help_video" : "gsm.help_compat"), 0xFFCA28);
                 }
 
                 int my = det_y + (compact ? det_h - 30 : 350); /* centro da mascara */

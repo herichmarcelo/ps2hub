@@ -4,6 +4,20 @@ Todas as alterações notáveis neste projeto serão documentadas neste arquivo.
 O formato é baseado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/),
 e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [2.1.5-teste] - 2026-12-30
+
+Versão de teste, com tudo da 2.1.4-teste. Conferida só no PCSX2, que não simula as paradas de vídeo que o GSM usa num PS2.
+
+### Corrigido
+- **Neutrino com vídeo forçado (GSM):** o jogo parava numa tela piscando se mexesse no vídeo com uma instrução que o
+  Neutrino não conhecia. Vale para pendrive, MX4SIO, MMCE e rede. A correção vem do NULD 1.6, de danielnuld. O HUB troca o
+  arquivo do cartão sozinho ao abrir o primeiro jogo.
+- Em 480i, a ajuda do GSM saía da tela no △ e não aparecia nas Configurações.
+
+### Mudou
+- Nomes mais claros no GSM: `480p/576p (mais nitido)`, `1080i x2 (4:3)`, `1080i x3 (tela larga)`, `Tipo 1 (tente primeiro)`.
+- A ajuda diz o que fazer se a tela ficar preta, tremer ou mostrar metade da imagem. O GSM continua desligado de fábrica.
+
 ## [2.1.4-teste] - 2026-12-30
 
 Versão de teste, com tudo da 2.1.3-teste. Conferida só no PCSX2, que não tem MMCE.
