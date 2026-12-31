@@ -132,7 +132,11 @@ Os arquivos da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`, BIOS) continuam
   preta não foi provada. A 2.1.4-teste usa o Ember 0.81 original, do jeito que o autor documenta.
 - **Top Gun (SLES, 50 Hz):** no PCSX2 abre pelo OPL da rede, com e sem 576p forçado. **Suspeita** no console: o adaptador
   não aceita 576i.
-- **WonderSwan:** o jogo do teste tem 8 MB. **Suspeita:** falta de memória. Para provar, abrir um jogo de até 2 MB.
+- **WonderSwan:** a causa não foi achada. O One Piece, de 8 MB, abre no PCSX2, com 32 MB de memória como no console, em
+  três versões do núcleo: 1.22.2, 17/12/2026 e 29/12/2026. Também abre copiado para `hub_tmp`, como o HUB faz com o MMCE.
+  Isso enfraquece a suspeita de falta de memória. O núcleo do console (1959668 bytes) é outra versão, que não está mais
+  no site oficial e não foi testada. A tela ficou preta de 11 a 22 s antes da imagem no PCSX2; o tempo do console não
+  foi medido. **Próximo teste:** trocar pelo núcleo de 29/12/2026 e esperar 1 minuto.
 - **Abrir sem copiar:** o núcleo lê pendrive e MX4SIO. Para MMCE ou SMB seria preciso recompilar os núcleos do RetroArch
   com o driver `mmceman` ou o de rede.
 
