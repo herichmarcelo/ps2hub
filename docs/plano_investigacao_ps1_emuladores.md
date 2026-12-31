@@ -137,6 +137,8 @@ Os arquivos da Sony (`POPS.ELF`, `POPS_IOX.PAK`, `IOPRP252.IMG`, BIOS) continuam
   Isso enfraquece a suspeita de falta de memória. O núcleo do console (1959668 bytes) é outra versão, que não está mais
   no site oficial e não foi testada. A tela ficou preta de 11 a 22 s antes da imagem no PCSX2; o tempo do console não
   foi medido. **Próximo teste:** trocar pelo núcleo de 29/12/2026 e esperar 1 minuto.
+  **Resultado (30/12/2026):** com o núcleo de 29/12/2026, o jogo abriu no console. Detalhes no
+  [guia de engenharia](ENGENHARIA_PS2_HUB.md), seção 5.6.
 - **Abrir sem copiar:** o núcleo lê pendrive e MX4SIO. Para MMCE ou SMB seria preciso recompilar os núcleos do RetroArch
   com o driver `mmceman` ou o de rede.
 

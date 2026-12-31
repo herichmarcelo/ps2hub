@@ -146,6 +146,8 @@ capas=https://github.com/usuario/repositorio/tree/main/Named_Boxarts
    - **SNESticle (e Mega Drive com executável que não é RetroArch):** argv[1] = `rom=mass0:/EMULADORES/.../jogo.sfc`;
    - **WonderSwan e qualquer núcleo do RetroArch** (nome com `_libretro`): argv[1] = `mass0:/EMULADORES/.../jogo.wsc`.
 
+O passo a passo do SNESticle, do argumento até o jogo, está no [guia de engenharia](ENGENHARIA_PS2_HUB.md), seção 5.7.
+
 **Por que o RetroArch serve.** Em `frontend/drivers/platform_ps2.c`, a função `frontend_ps2_get_env()` usa argv[1] como o
 jogo a abrir. O mesmo arquivo reinicia o IOP sozinho (`SifIopReset`).
 
@@ -200,12 +202,13 @@ jogo a abrir. O mesmo arquivo reinicia o IOP sozinho (`SifIopReset`).
 | Item | Console (SCPH-90001) | PCSX2 |
 |---|---|---|
 | Mega Drive, `picodrive`, com o jogo no MMCE | **funciona**: Aladdin e Alex Kidd, copiados antes para outra unidade | funciona com um programa que imita o núcleo |
-| WonderSwan, `mednafen_wswan` | **funciona**, por relato do usuário em 30/12/2026. Antes havia dado tela preta, e não foi anotado qual núcleo estava em uso | One Piece abriu com 3 versões do núcleo, em 11 a 22 s |
+| WonderSwan, `mednafen_wswan` | **funciona**, com o núcleo oficial de 29/12/2026. Com um núcleo mais antigo, dava tela preta | One Piece abriu com 3 versões do núcleo, em 11 a 22 s |
 | Capas `.c16` dos emuladores | falta conferir as do Mega Drive | funcionam, pelo link do `launcher.ini` |
 | SNES, SNESticle | falta conferir se o jogo abre sozinho | funciona |
 | PS1, Ember 0.81 | falta testar; a versão antiga deu tela preta | funciona |
 | PS1, POPStarter | não abre os jogos do MMCE | sem prova nova |
 | NES | sem executável no pacote | sem executável no pacote |
 
-O WonderSwan mostra tela preta enquanto carrega: espere pelo menos 30 segundos. Causas e solução estão no
+O WonderSwan mostra tela preta enquanto carrega: espere pelo menos 30 segundos. Se não abrir, troque o núcleo por um mais
+novo. Causas e solução estão no
 [guia de engenharia](ENGENHARIA_PS2_HUB.md), seção 5.6.

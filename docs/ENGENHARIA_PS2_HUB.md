@@ -29,7 +29,7 @@ O console de teste é **um só**: SCPH-90001 (BIOS 2.30), sem HD, com o HUB no M
 | Listar jogos da rede (SMB2) | Console (log) | Conectou e leu o código do jogo |
 | Abrir jogo da rede pelo OPL | Console | Funcionou com o controle USB na 2.0.5-teste. O Top Gun (europeu) deu tela preta |
 | Mega Drive, com o jogo no MMCE | Console | Aladdin e Alex Kidd, copiados antes para outra unidade |
-| WonderSwan | Console, por relato | Ver 5.6: não foi registrado qual núcleo estava em uso |
+| WonderSwan | Console, por relato | Com o núcleo oficial de 29/12/2026 (seção 5.6) |
 | Atualização pela internet | Console | Da linha 2.0 para a 2.0.6 |
 | Servidor FTP | Console (log) | Usado para trazer os logs do PS2 |
 | HUB Link (app do celular) | Console | O pareamento funcionou; as demais telas ainda não foram conferidas |
@@ -196,15 +196,82 @@ Aqui o HUB é a tela, e o núcleo (`*_libretro_ps2.elf`) é só o motor. Mega Dr
   3. `motor_home()` monta um `argv[0]` em uma unidade que o núcleo enxerga.
   4. O jogo vai puro em `argv[1]`, e o núcleo abre direto nele.
 - **Mega Drive, console:** Aladdin e Alex Kidd abriram com o jogo no MMCE.
-- **WonderSwan, console:** a primeira tentativa copiou o jogo e deu tela preta. Em 30/12/2026 o usuário relatou que abriu
-  certo. O relato veio depois da entrega de um núcleo mais novo, mas **não foi anotado qual estava em uso**, então não dá
-  para dizer que a troca foi a solução.
+- **WonderSwan, console:** com o núcleo antigo, o HUB copiou o jogo e a tela ficou preta. Com o núcleo de 29/12/2026, o jogo
+  abriu (relato do usuário em 30/12/2026).
 - **WonderSwan, PCSX2:** One Piece (8 MB) abriu com três versões do núcleo, com 32 MB de memória, também a partir de
   `hub_tmp`. A imagem levou de **11 a 22 segundos** para aparecer: tela preta nesse tempo não é travamento.
 - **Limite:** o jogo no MMCE ou na rede exige outra unidade com espaço livre. Ler direto do MMCE pede pôr o `mmceman`
   dentro do núcleo e recompilá-lo.
 
-### 5.7 PS1
+#### O que foi feito no núcleo do WonderSwan
+
+**O núcleo não foi modificado nem recompilado.** Ele foi trocado pela compilação oficial mais nova do RetroArch para PS2.
+
+| | Antigo (tela preta) | Novo (abriu) |
+|---|---|---|
+| Arquivo | `mednafen_wswan_libretro_ps2.elf` | o mesmo nome |
+| Tamanho | 1.959.668 bytes | 2.652.644 bytes |
+| Origem | desconhecida; não está mais no site oficial | [compilações diárias do RetroArch](https://buildbot.libretro.com/nightly/playstation/ps2/latest/), 29/12/2026 |
+| SHA-256 | não foi guardado | `0be0bfd3647f09370113044f57d7d31ec01111444d8245ff54a798594fa9c804` |
+
+Como se chegou à troca:
+
+1. O log mostrou que o núcleo e o jogo estavam no MMCE, que o RetroArch não lê. O HUB passou a copiar o jogo e a entregar o
+   caminho em `argv[1]`. Isso resolveu o Mega Drive, mas o WonderSwan ainda dava tela preta.
+2. Suspeita de falta de memória: o One Piece, de 8 MB, abriu no PCSX2 com os mesmos 32 MB. A suspeita perdeu força.
+3. Suspeita da cópia: o jogo também abriu no PCSX2 a partir de `hub_tmp`. O caminho do HUB estava certo.
+4. Sobrou a versão do núcleo. Três versões oficiais abriram no PCSX2: 1.22.2, 17/12/2026 e 29/12/2026.
+5. O usuário trocou o arquivo no console pelo de 29/12/2026, e o jogo abriu.
+
+**O que isso prova:** a troca do núcleo foi a última mudança antes de funcionar, então o antigo é a causa provável. Não se sabe
+qual era o defeito dele, porque ele não foi testado no PCSX2 nem comparado por dentro.
+
+**Para repetir:** guarde uma cópia do arquivo antigo, copie o novo para `SYS-LOAD/wonderswan/` e confira o SHA-256. O site oficial
+troca as compilações todo dia: uma mais nova terá outro SHA-256 e não é a que foi testada. O núcleo não vai no pacote do HUB.
+
+### 5.7 SNES: como o SNESticle abre o jogo pelo argumento
+
+O SNESticle original abre sempre na lista de arquivos. O do pacote tem código nosso (`mainloop_launch.cpp`) que recebe o
+caminho do jogo e abre direto nele. O patch completo está em [`modules/snesticle_patches`](../modules/snesticle_patches/LEIAME.md).
+
+```text
+HUB        monta  argv[0] = mass0:/SYS-LOAD/snesticle/SNESticleRevive v1.1.1.elf
+                  argv[1] = rom=mass0:/EMULADORES/SNES/jogo.sfc
+           grava o mesmo caminho em autoload.txt (reserva)
+           desliga rede, som e controle, e chama o loader
+SNESticle  main()                   guarda o caminho; ainda não abre nada
+           MainLoopInit()           liga o vídeo e os drivers
+           MainLoopLaunchResolve()  liga a unidade do jogo e espera até 5 s
+           abre o jogo; se falhar, mostra o motivo e volta para a lista
+```
+
+**No HUB** (`src/games/emu_manager.c`):
+
+1. `mass:/` vira `mass0:/`, o nome que o SNESticle usa.
+2. O SNESticle lê pendrive, MX4SIO e MMCE. Se o jogo está no HD ou na rede, o HUB copia antes para `SYS-LOAD/hub_tmp`.
+3. O loader consome o primeiro argumento. Por isso o HUB manda três, e o SNESticle recebe dois.
+
+**No SNESticle:**
+
+1. Ele procura `rom=` em **todos** os argumentos, porque alguns programas não mandam o próprio nome em `argv[0]`. Um caminho
+   sem `rom=` também serve, se tiver unidade (`mass0:`) e não terminar em `.elf`.
+2. Sem argumento, ele lê a primeira linha do `autoload.txt` e apaga o arquivo. Se o argumento chegou, o `autoload.txt` não é
+   lido e fica na pasta. Aberto depois sem argumento, o SNESticle ainda vai abrir aquele jogo uma vez.
+3. O jogo só abre depois do vídeo e dos drivers. Abrir dentro de `main()` seria cedo demais: a unidade ainda não existe.
+4. **MMCE:** vem desligado no SNESticle, e divide o barramento SIO2 com o MX4SIO. Para um jogo em `mmce0:`, ele liga o driver
+   do MMCE e não liga o do MX4SIO. Vale só para aquela sessão.
+5. **L2+R2+START+SELECT** salva e abre `mc0:/BOOT/BOOT.ELF`, que volta ao HUB. Sem esse arquivo, abre o menu do PS2.
+
+| Motor | O que vai em `argv[1]` | Reserva |
+|---|---|---|
+| SNESticle | `rom=mass0:/pasta/jogo.sfc` | `autoload.txt` |
+| Núcleo do RetroArch | `mass0:/pasta/jogo.wsc` | nenhuma |
+
+**Prova:** no PCSX2, o jogo abre pelo HUB. No console, uma versão antiga abria o emulador sem o jogo quando ele estava no MMCE.
+A correção está no pacote, mas **ainda falta confirmar no console**. Se falhar, a mensagem na tela e a linha
+`Emu: Executando` do `launcher_prev.log` mostram o caminho usado.
+
+### 5.8 PS1
 
 - **Ember 0.81** vai no pacote sem mudança nenhuma, com a licença, que não permite versões modificadas. Os jogos ficam em
   `EMBER/games/<nome>/`, com `.cue` e `.bin`. Ele usa os drivers que o HUB já carregou, por isso o IOP não é reiniciado.
@@ -212,7 +279,7 @@ Aqui o HUB é a tela, e o núcleo (`*_libretro_ps2.elf`) é só o motor. Mega Dr
 - **Nenhum dos dois foi confirmado no console.** Plano em
   [`plano_investigacao_ps1_emuladores.md`](plano_investigacao_ps1_emuladores.md).
 
-### 5.8 Controle USB
+### 5.9 Controle USB
 
 - **Problema 1:** o dongle era reconhecido, mas o controle não respondia.
 - **Causa provável:** ele se apresenta como três interfaces HID, e o driver lia só a primeira. No teste simulado, um
@@ -225,7 +292,7 @@ Aqui o HUB é a tela, e o núcleo (`*_libretro_ps2.elf`) é só o motor. Mega Dr
 - **Limite:** o Neutrino não tem essa peça. Dados em
   [`suporte_controles_usb_hid.md`](suporte_controles_usb_hid.md).
 
-### 5.9 SIF0 com a rede ligada
+### 5.10 SIF0 com a rede ligada
 
 - **Problema:** as respostas de arquivo e controle e os quadros da rede chegam pela mesma interrupção. A rotina de rede do
   PS2SDK religava o canal antes de a outra ler a resposta dela.
@@ -233,7 +300,7 @@ Aqui o HUB é a tela, e o núcleo (`*_libretro_ps2.elf`) é só o motor. Mega Dr
   da fila e só religa o canal se ele estiver parado.
 - **Prova:** modelo no PC (`tools/sif0_teste`) e PCSX2, onde agiu 29 vezes durante 12 downloads de capa.
 
-### 5.10 Vídeo e adaptadores HDMI
+### 5.11 Vídeo e adaptadores HDMI
 
 - O menu em 480p, 576p, 720p e 1080i sai em **YPbPr**. Em 480i e 576i segue a escolha do console.
 - **Defeito corrigido:** depois de testar um modo HD, a volta para 480i continuava em YPbPr e deixava sem imagem quem usa
@@ -242,7 +309,7 @@ Aqui o HUB é a tela, e o núcleo (`*_libretro_ps2.elf`) é só o motor. Mega Dr
 - Os dois adaptadores do usuário tremem em 480p, também no RiptOPL. Não é defeito do HUB.
 - O modo HD não confirmado com START volta sozinho; ligar segurando SELECT força 480i.
 
-### 5.11 Capas
+### 5.12 Capas
 
 - Formato próprio `.c16`: cabeçalho de 16 bytes e pixels prontos para o GS, sem descompactar no PS2.
   [`guia_capas_c16.md`](guia_capas_c16.md) tem o formato.
@@ -253,7 +320,7 @@ Aqui o HUB é a tela, e o núcleo (`*_libretro_ps2.elf`) é só o motor. Mega Dr
 - **Lição:** a rotina usava 35 KB de variáveis em uma pilha de 32 KB. Isso corrompia a memória vizinha e aparecia como
   queda da **rede**, longe da causa.
 
-### 5.12 Tempo para ligar
+### 5.13 Tempo para ligar
 
 No log do console, ligar levava **18 s**, com 78 ISOs no pendrive. Quase metade era abrir cada ISO para ler o código.
 
@@ -261,7 +328,7 @@ No log do console, ligar levava **18 s**, com 78 ISOs no pendrive. Quase metade 
 - Telas pesadas carregam na primeira vez que são abertas.
 - O log traz uma linha `BOOT-TEMPO resumo` com o tempo de cada etapa. **O tempo novo ainda não foi medido no console.**
 
-### 5.13 Atualização pela internet
+### 5.14 Atualização pela internet
 
 - A release traz `update.txt`, com nomes, tamanhos e SHA-256, e `update.sig`, assinatura ECDSA P-256 dele.
 - O HUB não confere o certificado HTTPS. Por isso nada é instalado sem a assinatura e os hashes conferirem.
@@ -269,7 +336,7 @@ No log do console, ligar levava **18 s**, com 78 ISOs no pendrive. Quase metade 
 - **Limites:** até 8 arquivos, de até 6 MB. Pastas novas não chegam por aqui: o jogo da rede pelo Neutrino e o Ember 0.81
   exigem o zip. O HUB compara só os números: quem está na `2.1.5-teste` **não** recebe aviso da `2.1.5`.
 
-### 5.14 FTP e HUB Link
+### 5.15 FTP e HUB Link
 
 - FTP: porta 21, dados em 50000 a 50063, usuário `ps2` e senha sorteada na TV. Só funciona com a tela aberta.
 - HUB Link: HTTP na 47989 e descoberta por UDP na 47990. Pareia com o código da TV e depois usa um token.
@@ -330,7 +397,7 @@ O log do HUB termina quando o outro programa assume. Tela preta **depois** dessa
 | The Thing pelo Neutrino | Pisca cores e não abre |
 | MX4SIO depois da volta do jogo | Correção feita, falta conferir |
 
-**Pronto no código, falta o console:** jogo da rede pelo Neutrino, GSM novo, início mais rápido, capas dos emuladores,
+**Pronto no código, falta o console:** SNES abrindo direto no jogo, jogo da rede pelo Neutrino, GSM novo, início mais rápido, capas dos emuladores,
 player com MMCE e rede, conquistas.
 
 **Não existe ainda:** PS1 no HD e na rede, `.zso` e memory card virtual na rede pelo Neutrino, controle USB no Neutrino,
@@ -338,7 +405,7 @@ leitura direta do MMCE pelos núcleos do RetroArch, Bluetooth.
 
 ## 9. Licenças e créditos
 
-O HUB é **GPL-3.0**. Partes de fora mantêm a licença delas: NULD (GPL-3.0), OPL e RiptOPL (AFL-3.0), PS2SDK (AFL-2.0),
+O HUB é **GPL-3.0**. Partes de fora mantêm a licença delas: NULD (GPL-3.0), OPL e RiptOPL (AFL-3.0), SNESticle Revive (GPL-3.0), PS2SDK (AFL-2.0),
 Neutrino e Ember (cada um com a própria, no pacote). O projeto não distribui BIOS, jogos nem arquivos da Sony.
 
 Muito do que funciona veio de estudar o trabalho de outros: **danielnuld** (GSM, SIF0, drivers de rede do Neutrino),
@@ -352,5 +419,6 @@ Muito do que funciona veio de estudar o trabalho de outros: **danielnuld** (GSM,
 - [`guia_gsm_icones3d_c16.md`](guia_gsm_icones3d_c16.md): opções do GSM.
 - [`conquistas.md`](conquistas.md): RetroAchievements.
 - [`modules/ee_core_igr/ORIGIN.md`](../modules/ee_core_igr/ORIGIN.md),
-  [`modules/mx4sio_bd/ORIGIN.md`](../modules/mx4sio_bd/ORIGIN.md) e
-  [`modules/opl_patches/LEIAME.md`](../modules/opl_patches/LEIAME.md): origem e mudanças de cada peça.
+  [`modules/mx4sio_bd/ORIGIN.md`](../modules/mx4sio_bd/ORIGIN.md),
+  [`modules/opl_patches/LEIAME.md`](../modules/opl_patches/LEIAME.md) e
+  [`modules/snesticle_patches/LEIAME.md`](../modules/snesticle_patches/LEIAME.md): origem e mudanças de cada peça.

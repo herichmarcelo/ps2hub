@@ -1,0 +1,552 @@
+diff --git a/Makefile b/Makefile
+index 96852b9..b4a6f93 100644
+--- a/Makefile
++++ b/Makefile
+@@ -394,6 +394,7 @@ SRCS := \
+ 	src/platform/ps2/lowlevel/libxpad.c \
+ 	src/app/main.cpp \
+ 	src/platform/ps2/system/mainloop.cpp \
++	src/platform/ps2/system/mainloop_launch.cpp \
+ 	src/modules/mcsave/mcsave_ee.c \
+ 	src/platform/ps2/memcard/memcard.cpp \
+ 	src/common/render/memspace.cpp \
+diff --git a/docs/HUB_LAUNCH.md b/docs/HUB_LAUNCH.md
+new file mode 100644
+index 0000000..4bb91a6
+--- /dev/null
++++ b/docs/HUB_LAUNCH.md
+@@ -0,0 +1,39 @@
++# Launching a ROM from a hub / launcher
++
++SNESticle can open a ROM directly, skipping the file browser, when an external
++launcher asks for it. Two ways, first match wins.
++
++## 1. Arguments
++
++    SNESticle.elf rom=mass0:/EMULADORES/SNES/Game.sfc
++    SNESticle.elf mass0:/EMULADORES/SNES/Game.sfc
++
++The `rom=` form is the safest: it works whether or not the launcher repeats the
++ELF name as `argv[0]`. In the positional form the argument must contain a device
++prefix (`mass0:`, `mc0:`, ...) and must not end in `.elf`.
++
++## 2. autoload.txt
++
++If no argument is given, the emulator looks for `autoload.txt` in the folder it
++was started from. The first non-empty line is the ROM path:
++
++    mass0:/EMULADORES/SNES/Game.sfc
++
++The file is deleted as soon as it is read, so a later manual start shows the
++normal browser. Use this when the launcher cannot pass arguments.
++
++## Behaviour
++
++- The USB driver is started on demand and the drive is waited for (up to 5 s).
++- Save RAM is loaded like a ROM opened from the browser.
++- If the ROM cannot be opened, the reason is shown and the browser opens.
++- Return to the hub: **L2 + R2 + START + SELECT**. Only active in a launched
++  session. It saves SRAM and runs `mc0:/BOOT/BOOT.ELF` (or `mc1:`), which is
++  where a launcher normally keeps its memory-card stub. If that file is
++  missing, the PS2 browser opens instead.
++- The existing six-button exit (L1+L2+R1+R2+START+SELECT) is unchanged.
++
++## Not covered
++
++Returning directly to an ELF on `mass:` is not done: the exit uses the
++`LoadExecPS2` path the project already had, which reads from the memory card.
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index d2d1537..37d68b3 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -35,6 +35,7 @@
+ #include "types.h"
+ #include "console.h"
+ #include "mainloop.h"
++#include "mainloop_launch.h"
+ 
+ extern "C" {
+ #include "excepHandler.h"
+@@ -225,12 +226,20 @@ int main(int argc, char **argv)
+ 
+ 	if (argc > 0 && argv && argv[0] && argv[0][0])
+ 	{
+-		strncpy(_Main_BootPath, argv[0], sizeof(_Main_BootPath) - 1);
+-		_Main_BootPath[sizeof(_Main_BootPath) - 1] = 0;
++		if (strncasecmp(argv[0], "rom=", 4) != 0)
++		{
++			strncpy(_Main_BootPath, argv[0], sizeof(_Main_BootPath) - 1);
++			_Main_BootPath[sizeof(_Main_BootPath) - 1] = 0;
++		}
+ 	}
+ 
+ 	MainSetBootDir(_Main_pBootPath);
+ 
++	/* Hub launch: remember a ROM passed by argv (rom=<path> or positional).
++	   Nothing is opened here; MainLoopInit() resolves it after the video
++	   exists and the storage driver can be started safely. */
++	MainLoopLaunchSetArgs(argc, argv);
++
+ 	DLog("[boot] main: argc=%d path='%s' dir='%s'",
+ 	     argc, _Main_pBootPath, _Main_BootDir);
+ 
+diff --git a/src/platform/ps2/system/embedded_irx.cpp b/src/platform/ps2/system/embedded_irx.cpp
+index f97f162..86ed315 100644
+--- a/src/platform/ps2/system/embedded_irx.cpp
++++ b/src/platform/ps2/system/embedded_irx.cpp
+@@ -657,6 +657,25 @@ extern "C" int MmceLoadEmbeddedIrx(void)
+     return 0;
+ }
+ 
++extern "C" int MmceLoadForLaunch(void)
++{
++    int was_enabled = s_mmce_enabled;
++    int ret;
++
++    if (s_mmce_loaded) return 0;
++    if (s_storage_sio2_backend == STORAGE_SIO2_MX4SIO)
++    {
++        s_mmce_last_error = EMBEDDED_IRX_ERROR_RESTART_REQUIRED;
++        return s_mmce_last_error;
++    }
++
++    s_mmce_enabled = 1;
++    ret = MmceLoadEmbeddedIrx();
++    if (ret < 0)
++        s_mmce_enabled = was_enabled;
++    return ret;
++}
++
+ extern "C" int MmceProbeAvailableSlots(void)
+ {
+     int slot;
+diff --git a/src/platform/ps2/system/embedded_irx.h b/src/platform/ps2/system/embedded_irx.h
+index 21a8cae..f1b461e 100644
+--- a/src/platform/ps2/system/embedded_irx.h
++++ b/src/platform/ps2/system/embedded_irx.h
+@@ -120,6 +120,11 @@ int  MmceGetAvailableSlots(void);
+ int  MmceIsLoaded(void);
+ int  MmceGetLastError(void);
+ int  MmceNeedsRestart(void);
++/* Hub launch: sobe o mmceman para uma ROM pedida em mmce0:/mmce1:, mesmo com o
++   suporte a MMCE desligado na config (o padrao).  Liga o suporte so' nesta
++   sessao; a config so' muda se o usuario salvar.  <0 se nao deu (ex.: MX4SIO
++   ja carregado: os dois usam o SIO2 e nao convivem). */
++int  MmceLoadForLaunch(void);
+ 
+ /* Mass (USB): a stack USB sobe no primeiro acesso a mass:/; este flag
+    controla a listagem de mass0:/mass1:. SMB (smb:) e' listado por opcao,
+diff --git a/src/platform/ps2/system/mainloop_init.cpp b/src/platform/ps2/system/mainloop_init.cpp
+index 5f6f40b..fa73428 100644
+--- a/src/platform/ps2/system/mainloop_init.cpp
++++ b/src/platform/ps2/system/mainloop_init.cpp
+@@ -20,6 +20,7 @@
+ #include "mainloop_state.h"
+ #include "mainloop_browser.h"
+ #include "mainloop_load.h"
++#include "mainloop_launch.h"
+ #include "mainloop.h"
+ 
+ #include "types.h"
+@@ -341,7 +342,10 @@ Bool MainLoopInit()
+     /* MX4SIO (SD via SIO2) carrega AQUI, depois da config -- nunca no boot.
+        So' se o suporte a Mass estiver ligado (padrao on).  Best-effort:
+        em quem nao tem o adaptador, so' nao acha hardware. */
+-    Mx4sioLoadIfEnabled();
++    /* Hub launch de uma ROM no MMCE: o MX4SIO nao sobe agora, senao o MMCE
++       nao poderia subir depois (os dois usam o SIO2). */
++    if (!MainLoopLaunchWantsMmce())
++        Mx4sioLoadIfEnabled();
+     /* state.cfg can live on USB/MX4SIO/MMCE as well as a memory card. Load it
+        only after the configured removable-storage backend is available. */
+     MainLoopStateSettingsLoad();
+@@ -503,8 +507,21 @@ TextureUpload(&_OutTex, _fbTexture[0]->GetLinePtr(0));
+ 
+ 	// load snes palette
+         _MainLoopLoadSnesPalette("mc0:/SNESticle/default.snpal");
+-	// load rom
+-        _MainLoopExecuteFile(_pRomFile, TRUE);
++	// load rom: a hub launch request (argv / autoload.txt) wins over the
++	// compile-time default; with neither, the browser opens as before
++	{
++		const Char *pLaunchRom = MainLoopLaunchResolve();
++		if (pLaunchRom)
++		{
++			if (!_MainLoopExecuteFile(pLaunchRom, TRUE))
++				MainLoopModalPrintf(60 * 3, "%s\n%s", pLaunchRom,
++				                    MainLoopGetLastLoadError());
++		}
++		else
++		{
++			_MainLoopExecuteFile(_pRomFile, TRUE);
++		}
++	}
+         _bMenu = _pSystem ? FALSE : TRUE;
+         if (_MainLoop_bAudioReady)
+         {
+diff --git a/src/platform/ps2/system/mainloop_input.cpp b/src/platform/ps2/system/mainloop_input.cpp
+index 00537a3..c1d4a5c 100644
+--- a/src/platform/ps2/system/mainloop_input.cpp
++++ b/src/platform/ps2/system/mainloop_input.cpp
+@@ -18,6 +18,7 @@
+ #include "mainloop_ui.h"
+ #include "mainloop_shared.h"
+ #include "mainloop.h"
++#include "mainloop_launch.h"
+ #include "input.h"
+ #include "memcard.h"
+ #include "prof.h"
+@@ -289,6 +290,17 @@ void _MainLoopInputProcess(Uint32 buttons)
+     {
+         MainLoopRequestSystemAction(MAINLOOP_SYSTEM_BROWSER);
+         return;
++    }
++    /* Back to the hub: L2 + R2 + START + SELECT.  L2/R2 do not exist on a
++       SNES pad, so no game can trigger it by accident.  Reuses the existing
++       BOOT.ELF exit (mc0:/BOOT/BOOT.ELF), which saves SRAM first and falls
++       back to the PS2 browser if the stub is missing. */
++    if (MainLoopLaunchActive() &&
++        (buttons & (PAD_L2 | PAD_R2 | PAD_START | PAD_SELECT)) ==
++        (PAD_L2 | PAD_R2 | PAD_START | PAD_SELECT))
++    {
++        MainLoopRequestSystemAction(MAINLOOP_SYSTEM_BOOT_ELF);
++        return;
+     }
+ 	if (!(buttons & PAD_L2) ||
+ 	    !(buttons & (PAD_CROSS | PAD_CIRCLE)))
+diff --git a/src/platform/ps2/system/mainloop_launch.cpp b/src/platform/ps2/system/mainloop_launch.cpp
+new file mode 100644
+index 0000000..c82dc0a
+--- /dev/null
++++ b/src/platform/ps2/system/mainloop_launch.cpp
+@@ -0,0 +1,290 @@
++/*
++ * Description:
++ *   Hub launch support: opens a ROM requested by an external launcher.
++ *   See mainloop_launch.h for the argv / autoload.txt conventions.
++ */
++
++#include <stdio.h>
++#include <string.h>
++#include <strings.h>
++#include <unistd.h>
++
++#define NEWLIB_PORT_AWARE
++#include <io_common.h>
++#include <fileXio.h>
++#include <fileXio_rpc.h>
++#undef NEWLIB_PORT_AWARE
++
++#include "types.h"
++#include "mainloop_launch.h"
++#include "mainloop_ui.h"
++#include "embedded_irx.h"
++
++#define LAUNCH_PATH_MAX        512
++#define LAUNCH_AUTOLOAD_NAME   "autoload.txt"
++#define LAUNCH_MASS_RETRIES    (50)       /* x100 ms = 5 s for the drive to mount */
++#define LAUNCH_MASS_RETRY_USEC (100000)
++
++extern char *MainGetBootDir();
++
++static char s_ArgRom[LAUNCH_PATH_MAX] = { 0 };
++static char s_RomPath[LAUNCH_PATH_MAX] = { 0 };
++static Bool s_bActive = FALSE;
++
++static void _NormalizeRomPath(char *pDst, const char *pSrc, size_t nDst)
++{
++	if (!pSrc || !pDst || nDst == 0) return;
++	/* Se o caminho começar com "mass:" (sem o dígito 0-9), mapeia para "mass0:" */
++	if (strncasecmp(pSrc, "mass:/", 6) == 0) {
++		snprintf(pDst, nDst, "mass0:/%s", pSrc + 6);
++	} else if (strncasecmp(pSrc, "mass:", 5) == 0 && (pSrc[5] < '0' || pSrc[5] > '9')) {
++		snprintf(pDst, nDst, "mass0:%s", pSrc + 5);
++	} else {
++		snprintf(pDst, nDst, "%s", pSrc);
++	}
++}
++
++static Bool _LaunchEndsWithElf(const char *p)
++{
++	size_t n = strlen(p);
++	return n >= 4 && strcasecmp(p + n - 4, ".elf") == 0;
++}
++
++static Bool _LaunchHasDevice(const char *p)
++{
++	return strchr(p, ':') != NULL;
++}
++
++/* argv may or may not repeat the ELF name as argv[0] depending on the
++   launcher, so every entry is inspected and ELF paths are skipped. */
++void MainLoopLaunchSetArgs(int argc, char **argv)
++{
++	int i;
++
++	s_ArgRom[0] = 0;
++	if (!argv)
++		return;
++
++	for (i = 0; i < argc; i++)
++	{
++		const char *a = argv[i];
++
++		if (!a || !a[0])
++			continue;
++
++		if (!strncasecmp(a, "rom=", 4))
++		{
++			_NormalizeRomPath(s_ArgRom, a + 4, sizeof(s_ArgRom));
++			return;
++		}
++
++		if (!s_ArgRom[0] && i > 0 && !_LaunchEndsWithElf(a) && _LaunchHasDevice(a))
++			_NormalizeRomPath(s_ArgRom, a, sizeof(s_ArgRom));
++	}
++}
++
++/* "mass0:/EMULADORES/SNES/x.sfc" -> "mass0:/" */
++static Bool _LaunchDeviceRoot(const char *pPath, char *pRoot, int nRoot)
++{
++	char normPath[LAUNCH_PATH_MAX];
++	_NormalizeRomPath(normPath, pPath, sizeof(normPath));
++
++	const char *pColon = strchr(normPath, ':');
++	size_t n;
++
++	if (!pColon)
++		return FALSE;
++
++	n = (size_t)(pColon - normPath) + 1;
++	if (n + 2 > (size_t)nRoot)
++		return FALSE;
++
++	memcpy(pRoot, normPath, n);
++	pRoot[n] = '/';
++	pRoot[n + 1] = 0;
++	return TRUE;
++}
++
++static Bool _LaunchIsMass(const char *p)
++{
++	return strncasecmp(p, "mass", 4) == 0;
++}
++
++static Bool _LaunchIsMmce(const char *p)
++{
++	return strncasecmp(p, "mmce", 4) == 0;
++}
++
++Bool MainLoopLaunchWantsMmce()
++{
++	return _LaunchIsMmce(s_ArgRom) ? TRUE : FALSE;
++}
++
++/* Same lazy start the browser does when the user opens a mass: path, then a
++   bounded wait for the drive: right after the driver loads the device node
++   often exists before the filesystem is mounted. */
++static Bool _LaunchPrepareDevice(const char *pPath)
++{
++	char root[32];
++	int  attempt;
++
++	if (_LaunchIsMass(pPath))
++	{
++		if (!UsbBdmIsLoaded() && !Mx4sioIsLoaded())
++		{
++			MainLoopModalPrintf(1, "USB: Starting driver...");
++			if (UsbBdmLoadEmbeddedIrx() < 0)
++			{
++				MainLoopModalPrintf(180, "USB: Driver failed (%d)",
++				                    UsbBdmGetLastError());
++				return FALSE;
++			}
++		}
++
++		if (!_LaunchDeviceRoot(pPath, root, sizeof(root)))
++			return FALSE;
++
++		char root_noslash[32];
++		strncpy(root_noslash, root, sizeof(root_noslash) - 1);
++		root_noslash[sizeof(root_noslash) - 1] = 0;
++		size_t rlen = strlen(root_noslash);
++		if (rlen > 0 && root_noslash[rlen - 1] == '/')
++			root_noslash[rlen - 1] = 0;
++
++		for (attempt = 0; attempt < LAUNCH_MASS_RETRIES; ++attempt)
++		{
++			int dfd = fileXioDopen(root_noslash);
++			if (dfd < 0)
++				dfd = fileXioDopen(root);
++			if (dfd >= 0)
++			{
++				fileXioDclose(dfd);
++				return TRUE;
++			}
++			usleep(LAUNCH_MASS_RETRY_USEC);
++		}
++		return FALSE;
++	}
++
++	/* MMCE: o suporte vem desligado na config, e sem o mmceman o mmce0: nao
++	   existe -- a ROM nao abria e o browser aparecia (PS2 HUB 1.0.90, teste no
++	   SCPH-90001 com o HUB no SD2PSX). */
++	if (_LaunchIsMmce(pPath))
++	{
++		if (!MmceIsLoaded())
++		{
++			MainLoopModalPrintf(1, "MMCE: Starting driver...");
++			if (MmceLoadForLaunch() < 0)
++			{
++				MainLoopModalPrintf(180, "MMCE: Driver failed (%d)",
++				                    MmceGetLastError());
++				return FALSE;
++			}
++		}
++
++		if (!_LaunchDeviceRoot(pPath, root, sizeof(root)))
++			return FALSE;
++
++		for (attempt = 0; attempt < LAUNCH_MASS_RETRIES; ++attempt)
++		{
++			int dfd = fileXioDopen(root);
++			if (dfd >= 0)
++			{
++				fileXioDclose(dfd);
++				return TRUE;
++			}
++			usleep(LAUNCH_MASS_RETRY_USEC);
++		}
++		return FALSE;
++	}
++
++	return TRUE; /* mc0:/host:/cdfs: are handled by the normal load path */
++}
++
++/* First non-empty line of <elf dir>/autoload.txt, trimmed; the file is
++   removed so it cannot fire twice. */
++static Bool _LaunchReadAutoload(char *pOut, int nOut)
++{
++	char  path[LAUNCH_PATH_MAX];
++	char  line[LAUNCH_PATH_MAX];
++	FILE *f = NULL;
++	Bool  bGot = FALSE;
++
++	const char *test_paths[] = {
++		NULL, /* preenchido dinamicamente com MainGetBootDir() */
++		"mass0:/SYS-LOAD/snesticle/" LAUNCH_AUTOLOAD_NAME,
++		"mass:/SYS-LOAD/snesticle/" LAUNCH_AUTOLOAD_NAME,
++		"mass0:/" LAUNCH_AUTOLOAD_NAME,
++		"mass:/" LAUNCH_AUTOLOAD_NAME,
++		NULL
++	};
++
++	snprintf(path, sizeof(path), "%s%s", MainGetBootDir(), LAUNCH_AUTOLOAD_NAME);
++	test_paths[0] = path;
++
++	for (int i = 0; test_paths[i] != NULL; i++)
++	{
++		const char *cur = test_paths[i];
++		if (_LaunchIsMass(cur) && !_LaunchPrepareDevice(cur))
++			continue;
++
++		f = fopen(cur, "rb");
++		if (f)
++		{
++			snprintf(path, sizeof(path), "%s", cur);
++			break;
++		}
++	}
++
++	if (!f)
++		return FALSE;
++
++	while (fgets(line, sizeof(line), f))
++	{
++		size_t n = strlen(line);
++
++		while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == '\n' ||
++		                 line[n - 1] == ' '  || line[n - 1] == '\t'))
++			line[--n] = 0;
++
++		if (n == 0)
++			continue;
++
++		_NormalizeRomPath(pOut, line, nOut);
++		bGot = TRUE;
++		break;
++	}
++
++	fclose(f);
++	remove(path);
++	return bGot;
++}
++
++const Char *MainLoopLaunchResolve()
++{
++	s_RomPath[0] = 0;
++
++	if (s_ArgRom[0])
++		_NormalizeRomPath(s_RomPath, s_ArgRom, sizeof(s_RomPath));
++	else if (!_LaunchReadAutoload(s_RomPath, sizeof(s_RomPath)))
++		return NULL;
++
++	if (!s_RomPath[0])
++		return NULL;
++
++	char normRom[LAUNCH_PATH_MAX];
++	_NormalizeRomPath(normRom, s_RomPath, sizeof(normRom));
++	snprintf(s_RomPath, sizeof(s_RomPath), "%s", normRom);
++
++	s_bActive = TRUE;
++
++	if (!_LaunchPrepareDevice(s_RomPath))
++		MainLoopModalPrintf(180, "Launch: drive not ready\n%s", s_RomPath);
++
++	return s_RomPath;
++}
++
++Bool MainLoopLaunchActive()
++{
++	return s_bActive;
++}
+diff --git a/src/platform/ps2/system/mainloop_launch.h b/src/platform/ps2/system/mainloop_launch.h
+new file mode 100644
+index 0000000..34bc59a
+--- /dev/null
++++ b/src/platform/ps2/system/mainloop_launch.h
+@@ -0,0 +1,34 @@
++/*
++ * Description:
++ *   Hub launch support for the PlayStation 2 runtime: a ROM requested by an
++ *   external launcher (argv or an autoload.txt next to the ELF) is opened
++ *   directly instead of showing the file browser.
++ *
++ * Launch conventions (first match wins):
++ *   1. argv:   SNESticle.elf rom=mass0:/EMULADORES/SNES/Game.sfc
++ *              SNESticle.elf mass0:/EMULADORES/SNES/Game.sfc      (positional)
++ *   2. file:   <elf dir>/autoload.txt, first non-empty line = ROM path.
++ *              The file is deleted after it is read, so a later manual start
++ *              opens the normal browser.
++ */
++
++#pragma once
++
++#include "types.h"
++
++/* Call once from main(), before MainLoopInit(). Copies the strings it needs. */
++void MainLoopLaunchSetArgs(int argc, char **argv);
++
++/* Call from MainLoopInit() where the ROM would be loaded.  Brings the needed
++   storage driver up, waits for the drive and returns the ROM path to load,
++   or NULL when nothing was requested.  The pointer stays valid for the
++   lifetime of the program. */
++const Char *MainLoopLaunchResolve();
++
++/* TRUE when the current session was started by a launcher request. */
++Bool MainLoopLaunchActive();
++
++/* TRUE when the ROM passed by argv is on an MMCE card (mmce0:/mmce1:).  Used
++   before the storage drivers come up: MMCE and MX4SIO share the SIO2 and only
++   one of them can be loaded, so a MMCE launch must not start MX4SIO first. */
++Bool MainLoopLaunchWantsMmce();
